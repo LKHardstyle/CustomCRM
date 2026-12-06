@@ -8,6 +8,7 @@ import { CompanyPicker } from "../components/CompanyPicker.tsx";
 import { EmployeeForm } from "../components/EmployeeForm.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
 import { toFailure } from "../forms.ts";
+import { useCanArchive } from "../signedInUser.ts";
 
 export function CompanyPage({ companyId }: { companyId: string }): ReactElement {
   const company = useQuery({
@@ -54,6 +55,7 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
     },
   });
 
+  const canArchive = useCanArchive();
   const archive = useMutation({
     mutationFn: () => api.archiveCompany(company.id, company.version),
     onSuccess: async () => {
@@ -91,22 +93,24 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
             >
               Edit
             </button>
-            <button
-              type="button"
-              className="danger"
-              disabled={archive.isPending}
-              onClick={() => {
-                if (
-                  window.confirm(
-                    `Archive ${company.name} and its ${String(company.employeeCount)} employee(s)?`,
-                  )
-                ) {
-                  archive.mutate();
-                }
-              }}
-            >
-              Archive
-            </button>
+            {canArchive ? (
+              <button
+                type="button"
+                className="danger"
+                disabled={archive.isPending}
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `Archive ${company.name} and its ${String(company.employeeCount)} employee(s)?`,
+                    )
+                  ) {
+                    archive.mutate();
+                  }
+                }}
+              >
+                Archive
+              </button>
+            ) : null}
           </div>
         )}
       </header>
@@ -235,6 +239,7 @@ function EmployeeRow({ employee }: { employee: Employee }): ReactElement {
     },
   });
 
+  const canArchive = useCanArchive();
   const archive = useMutation({
     mutationFn: () => api.archiveEmployee(employee.id, employee.version),
     onSuccess: () => invalidateContacts(queryClient),
@@ -285,16 +290,18 @@ function EmployeeRow({ employee }: { employee: Employee }): ReactElement {
             >
               Move
             </button>
-            <button
-              type="button"
-              className="danger"
-              disabled={archive.isPending}
-              onClick={() => {
-                if (window.confirm(`Archive ${name}?`)) archive.mutate();
-              }}
-            >
-              Archive
-            </button>
+            {canArchive ? (
+              <button
+                type="button"
+                className="danger"
+                disabled={archive.isPending}
+                onClick={() => {
+                  if (window.confirm(`Archive ${name}?`)) archive.mutate();
+                }}
+              >
+                Archive
+              </button>
+            ) : null}
           </div>
         </div>
       )}
