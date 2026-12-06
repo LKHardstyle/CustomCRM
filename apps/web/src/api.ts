@@ -39,7 +39,7 @@ export class ApiError extends Error {
 
 /** What the API told the app about the session, as it happens. */
 export type SessionEvent =
-  /** A signed-in request went through, so the idle limit moved forward. */
+  /** The API took a signed-in request (even one it refused), so the idle limit moved forward. */
   | "activity"
   /** A request answered 401: the session has ended (or never existed). */
   | "ended";
@@ -83,7 +83,7 @@ function whenVisible(signal: AbortSignal | undefined): Promise<void> {
   });
 }
 
-interface RequestInit {
+interface RequestOptions {
   method?: string;
   body?: unknown;
   signal?: AbortSignal | undefined;
@@ -97,7 +97,7 @@ interface RequestInit {
 async function request<T extends z.ZodType>(
   schema: T,
   path: string,
-  init: RequestInit = {},
+  init: RequestOptions = {},
 ): Promise<z.output<T>> {
   await whenVisible(init.signal);
   const res = await fetch(`/api${path}`, {
@@ -113,12 +113,13 @@ async function request<T extends z.ZodType>(
     ...(init.signal === undefined ? {} : { signal: init.signal }),
   });
 
+  // Like the API: any answer but 401 to a signed-in request counts as activity.
   if (res.status === 401) emit("ended");
+  else if (init.activity ?? true) emit("activity");
   if (!res.ok) {
     const parsed = problemSchema.safeParse(await res.json().catch(() => undefined));
     throw new ApiError(res.status, parsed.success ? parsed.data : undefined);
   }
-  if (init.activity ?? true) emit("activity");
   // Every response is validated: the client never trusts shapes blindly.
   return schema.parse(res.status === 204 ? null : await res.json());
 }

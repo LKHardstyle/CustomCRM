@@ -1,8 +1,9 @@
 import { roleLabels } from "@customcrm/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
-import { useEffect, useId, useState, type ReactElement } from "react";
-import { api, ApiError, onSessionEvent } from "../api.ts";
+import { useCallback, useEffect, useId, useState, type ReactElement } from "react";
+import { api, ApiError } from "../api.ts";
+import { useSessionEvent } from "../useSessionEvent.ts";
 import { SignedInUserContext } from "../signedInUser.ts";
 import { useIdleWarning } from "../useIdleWarning.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
@@ -50,20 +51,20 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
   const signedOut =
     session.data === undefined && session.error instanceof ApiError && session.error.status === 401;
 
+  const signInAgain = useCallback(() => {
+    leave(signInUrl(location.href));
+  }, [leave, location.href]);
+
   useEffect(() => {
-    if (signedOut) leave(signInUrl(location.href));
-  }, [signedOut, leave, location.href]);
+    if (signedOut) signInAgain();
+  }, [signedOut, signInAgain]);
 
   // Was signed in, and a request has since answered 401.
-  const [ended, setEnded] = useState(false);
-  useEffect(
-    () =>
-      onSessionEvent((event) => {
-        if (event === "ended") setEnded(true);
-      }),
-    [],
-  );
-  const sessionEnded = ended && session.data !== undefined;
+  const [anyRequestUnauthorized, setAnyRequestUnauthorized] = useState(false);
+  useSessionEvent("ended", () => {
+    setAnyRequestUnauthorized(true);
+  });
+  const sessionEnded = anyRequestUnauthorized && session.data !== undefined;
   const idleWarning = useIdleWarning(session, !sessionEnded);
 
   const signOut = useMutation({
@@ -114,13 +115,7 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
           working to stay signed in.
         </p>
       ) : null}
-      {sessionEnded ? (
-        <SessionEndedDialog
-          onSignIn={() => {
-            leave(signInUrl(location.href));
-          }}
-        />
-      ) : null}
+      {sessionEnded ? <SessionEndedDialog onSignIn={signInAgain} /> : null}
       <main>
         <SignedInUserContext value={user}>
           <Outlet />

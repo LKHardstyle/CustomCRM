@@ -1,10 +1,13 @@
 import { IDLE_LIMIT_SECONDS, IDLE_WARNING_SECONDS, type SessionStatus } from "@customcrm/shared";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { onSessionEvent } from "./api.ts";
+import { useSessionEvent } from "./useSessionEvent.ts";
 
 /** Ask again a moment after the limit, so the API has certainly ended the session. */
 const PAST_LIMIT_MS = 1000;
+
+/** After a check fails (the API can't be reached), try again this much later. */
+const RETRY_MS = 30_000;
 
 /**
  * Whether to warn the User that their session is about to end for inactivity.
@@ -17,15 +20,11 @@ const PAST_LIMIT_MS = 1000;
  */
 export function useIdleWarning(session: UseQueryResult<SessionStatus>, enabled: boolean): boolean {
   const [lastActivityAt, setLastActivityAt] = useState<number | undefined>(undefined);
-  useEffect(
-    () =>
-      onSessionEvent((event) => {
-        if (event === "activity") setLastActivityAt(Date.now());
-      }),
-    [],
-  );
+  useSessionEvent("activity", () => {
+    setLastActivityAt(Date.now());
+  });
 
-  const { data, dataUpdatedAt, refetch } = session;
+  const { data, dataUpdatedAt, errorUpdatedAt, isError, refetch } = session;
   const activitySinceCheck = lastActivityAt !== undefined && lastActivityAt > dataUpdatedAt;
   const warning =
     enabled &&
@@ -44,12 +43,12 @@ export function useIdleWarning(session: UseQueryResult<SessionStatus>, enabled: 
       () => {
         void refetch();
       },
-      Math.max(0, checkAt - Date.now()),
+      Math.max(isError ? RETRY_MS : 0, checkAt - Date.now()),
     );
     return () => {
       clearTimeout(timer);
     };
-  }, [enabled, deadline, warning, refetch]);
+  }, [enabled, deadline, warning, refetch, isError, errorUpdatedAt]);
 
   return warning;
 }

@@ -105,6 +105,11 @@ export interface ActiveSession {
   idleExpiresAt: Date;
 }
 
+/** Whole seconds left until an active session reaches the idle limit. */
+export function idleSecondsLeft(idleExpiresAt: Date, now: Date): number {
+  return Math.max(0, Math.floor((idleExpiresAt.getTime() - now.getTime()) / 1000));
+}
+
 /**
  * The active User behind a session ID, or undefined if there is no such session. A session idle
  * for more than the idle limit is ended here. With `activity`, the request counts as activity

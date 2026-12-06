@@ -384,6 +384,19 @@ describe("idle limit", () => {
     });
   });
 
+  it("counts a refused request as activity, as the API does", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // The company is gone, so the only requests after "who am I" answer 404.
+    mockApi({ "GET /api/auth/me": () => Response.json(session(ADA, 290)) });
+    renderAt(`/companies/${COMPANY.id}`);
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.path === `/api/companies/${COMPANY.id}`)).toBe(true);
+    });
+    await vi.waitFor(() => {
+      expect(warning()).toBeNull();
+    });
+  });
+
   it("warns when the idle limit approaches without activity", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
     let secondsLeft = 3600;

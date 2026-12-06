@@ -8,7 +8,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../db/database.ts";
 import { missingCsrfHeader, roleRequired, unauthorized } from "../http/errors.ts";
-import { resumeSession } from "./sessions.ts";
+import { resumeSession, type ActiveSession } from "./sessions.ts";
 
 export const SESSION_COOKIE = "crm_session";
 
@@ -78,6 +78,15 @@ export function registerGuard(app: FastifyInstance, db: Db, clock: () => Date): 
     request.user = session.user;
     request.idleExpiresAt = session.idleExpiresAt;
   });
+}
+
+/** The signed-in User's session on a route that requires one. */
+export function signedInSession(request: {
+  user: User | null;
+  idleExpiresAt: Date | null;
+}): ActiveSession {
+  if (request.user === null || request.idleExpiresAt === null) throw unauthorized();
+  return { user: request.user, idleExpiresAt: request.idleExpiresAt };
 }
 
 /** The signed-in User on a route that requires one. */

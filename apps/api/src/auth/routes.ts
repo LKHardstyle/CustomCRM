@@ -14,9 +14,15 @@ import { z } from "zod";
 import type { Db } from "../db/database.ts";
 import { HttpProblem } from "../http/errors.ts";
 import { EntraUnavailable, type EntraConnection } from "./entra.ts";
-import { SESSION_COOKIE, signedInUser } from "./guard.ts";
+import { SESSION_COOKIE, signedInSession } from "./guard.ts";
 import { createSecretBox } from "./secret-box.ts";
-import { deactivateUser, endSession, recordSignIn, startSession } from "./sessions.ts";
+import {
+  deactivateUser,
+  endSession,
+  idleSecondsLeft,
+  recordSignIn,
+  startSession,
+} from "./sessions.ts";
 
 /** Sign-in through Entra ID: the connection, the two groups, and the secret for sealing. */
 export interface EntraSignIn {
@@ -257,10 +263,8 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
         schema: { response: { 200: sessionStatusSchema, ...errors } },
       },
       (request) => {
-        const user = signedInUser(request);
-        const expiresAt = request.idleExpiresAt?.getTime() ?? 0;
-        const left = Math.max(0, expiresAt - options.clock().getTime());
-        return { user, idleExpiresInSeconds: Math.floor(left / 1000) };
+        const { user, idleExpiresAt } = signedInSession(request);
+        return { user, idleExpiresInSeconds: idleSecondsLeft(idleExpiresAt, options.clock()) };
       },
     );
 
