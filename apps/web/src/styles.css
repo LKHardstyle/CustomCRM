@@ -166,3 +166,24 @@ td {
   overflow: hidden;
   clip: rect(0 0 0 0);
 }
+.idle-warning {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  text-align: center;
+  background: #f59e0b33;
+  border-bottom: 1px solid #f59e0b88;
+}
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: #0008;
+}
+.dialog {
+  max-width: 28rem;
+  background: Canvas;
+  color: CanvasText;
+}

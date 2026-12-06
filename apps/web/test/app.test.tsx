@@ -42,6 +42,9 @@ const ADA: User = {
   role: "admin",
 };
 
+/** Answer of "who am I": the User and the time left until the idle limit. */
+const session = (user: User = ADA, idleExpiresInSeconds = 3600) => ({ user, idleExpiresInSeconds });
+
 type Handler = (url: URL, init: RequestInit) => Response;
 
 let calls: { method: string; path: string; body: unknown; headers: Headers }[];
@@ -50,7 +53,7 @@ let leave: ReturnType<typeof vi.fn<(url: string) => void>>;
 /** Stubs the API. Unless a test says otherwise, Ada is signed in as an Admin. */
 function mockApi(handlers: Record<string, Handler>): void {
   const all: Record<string, Handler> = {
-    "GET /api/auth/me": () => Response.json({ user: ADA }),
+    "GET /api/auth/me": () => Response.json(session()),
     ...handlers,
   };
   vi.stubGlobal(
@@ -91,6 +94,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -210,7 +214,7 @@ describe("company page", () => {
 
   it("hides the archive buttons from a Member", async () => {
     mockApi({
-      "GET /api/auth/me": () => Response.json({ user: { ...ADA, role: "member" } }),
+      "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
       [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
       [`GET /api/companies/${COMPANY.id}/employees`]: () =>
         Response.json({ items: [EMPLOYEE], total: 1 }),
@@ -302,7 +306,7 @@ describe("sign-in outcomes", () => {
 describe("development sign-in", () => {
   beforeEach(() => {
     mockApi({
-      "POST /api/auth/dev-sign-in": () => Response.json({ user: ADA }),
+      "POST /api/auth/dev-sign-in": () => Response.json(session()),
       "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }),
       [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
       [`GET /api/companies/${COMPANY.id}/employees`]: () => Response.json({ items: [], total: 0 }),
@@ -359,5 +363,88 @@ describe("requests", () => {
     await screen.findByRole("heading", { name: "Acme GmbH" });
     const create = calls.find((c) => c.method === "POST" && c.path === "/api/companies");
     expect(create?.headers.get("x-crm-csrf")).toBe("1");
+  });
+});
+
+describe("idle limit", () => {
+  const warning = () => screen.queryByText(/Your session will end soon/);
+
+  it("warns 5 minutes before the idle limit; continuing to work dismisses it", async () => {
+    mockApi({
+      "GET /api/auth/me": () => Response.json(session(ADA, 290)),
+      "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }),
+    });
+    renderAt("/");
+    expect(await screen.findByText(/Your session will end soon/)).toBeDefined();
+
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("searchbox"), "Acme");
+    await vi.waitFor(() => {
+      expect(warning()).toBeNull();
+    });
+  });
+
+  it("warns when the idle limit approaches without activity", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let secondsLeft = 3600;
+    mockApi({
+      "GET /api/auth/me": () => Response.json(session(ADA, secondsLeft)),
+      "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }),
+    });
+    renderAt("/");
+    await screen.findByRole("link", { name: "Acme GmbH" });
+    expect(warning()).toBeNull();
+
+    secondsLeft = 300;
+    await vi.advanceTimersByTimeAsync(55 * 60_000);
+    expect(await screen.findByText(/Your session will end soon/)).toBeDefined();
+  });
+
+  it("doesn't warn while another tab keeps the session alive", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setTimeout", "clearTimeout", "Date"] });
+    mockApi({
+      // Another tab is working, so whenever this one asks, the full hour is left.
+      "GET /api/auth/me": () => Response.json(session(ADA, 3600)),
+      "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }),
+    });
+    renderAt("/");
+    await screen.findByRole("link", { name: "Acme GmbH" });
+    await vi.advanceTimersByTimeAsync(56 * 60_000);
+    expect(calls.filter((c) => c.path === "/api/auth/me").length).toBeGreaterThan(1);
+    expect(warning()).toBeNull();
+  });
+
+  it("tells the User their session has ended and brings them back to the same page", async () => {
+    mockApi({
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/employees`]: () =>
+        Response.json({ items: [EMPLOYEE], total: 1 }),
+      [`PATCH /api/companies/${COMPANY.id}`]: unauthorized,
+    });
+    renderAt(`/companies/${COMPANY.id}?tab=people`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Save company" }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("Your session has ended, sign in again");
+    expect(leave).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Sign in again" }));
+    expect(leave).toHaveBeenCalledWith(
+      `/api/auth/sign-in?returnTo=${encodeURIComponent(`/companies/${COMPANY.id}?tab=people`)}`,
+    );
+  });
+
+  it("makes no API requests while its tab is hidden", async () => {
+    let visibility: DocumentVisibilityState = "hidden";
+    vi.spyOn(document, "visibilityState", "get").mockImplementation(() => visibility);
+    mockApi({ "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }) });
+    renderAt("/");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(calls).toEqual([]);
+
+    visibility = "visible";
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByRole("link", { name: "Acme GmbH" })).toBeDefined();
   });
 });

@@ -30,8 +30,21 @@ export const userSchema = z.object({
 });
 export type User = z.infer<typeof userSchema>;
 
+/**
+ * A session ends after this long without activity. There is no fixed maximum, so an active
+ * User stays signed in as long as they keep working.
+ */
+export const IDLE_LIMIT_SECONDS = 60 * 60;
+
+/** The web app warns the User this long before the idle limit. */
+export const IDLE_WARNING_SECONDS = 5 * 60;
+
 /** Answer of "who am I". */
-export const sessionStatusSchema = z.object({ user: userSchema });
+export const sessionStatusSchema = z.object({
+  user: userSchema,
+  /** Time left until the session ends unless the User does something. */
+  idleExpiresInSeconds: z.number().int().nonnegative(),
+});
 export type SessionStatus = z.infer<typeof sessionStatusSchema>;
 
 /** Development sign-in: act as a chosen fake User with a chosen Role. */

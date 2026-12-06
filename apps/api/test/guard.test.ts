@@ -15,7 +15,7 @@ describe("route access declarations", () => {
     db = createDb("postgres://nobody:nothing@127.0.0.1:1/none");
     const app = Fastify();
     await app.register(cookie);
-    registerGuard(app, db);
+    registerGuard(app, db, () => new Date());
     app.get("/api/thing", { config }, () => "thing");
     await app.ready();
     await app.close();

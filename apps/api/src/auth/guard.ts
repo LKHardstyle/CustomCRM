@@ -8,7 +8,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../db/database.ts";
 import { missingCsrfHeader, roleRequired, unauthorized } from "../http/errors.ts";
-import { findSessionUser } from "./sessions.ts";
+import { resumeSession } from "./sessions.ts";
 
 export const SESSION_COOKIE = "crm_session";
 
@@ -22,10 +22,17 @@ export type Access = "public" | Role;
 declare module "fastify" {
   interface FastifyContextConfig {
     access?: Access;
+    /**
+     * Whether a request to this route counts as activity for the idle limit. Every
+     * authenticated request does, unless its route sets this to false.
+     */
+    activity?: boolean;
   }
   interface FastifyRequest {
     /** The signed-in User; always null on public routes. */
     user: User | null;
+    /** When the User's session ends unless there is activity; null on public routes. */
+    idleExpiresAt: Date | null;
   }
 }
 
@@ -35,10 +42,13 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  * Runs before every request:
  * 1. Data-changing requests must carry the CSRF header (works together with SameSite=Lax).
  * 2. Routes that aren't public resolve the session cookie to the signed-in User, or answer 401.
+ *    A session idle for more than the idle limit is ended (401); otherwise the request counts
+ *    as activity, even if it is then refused.
  * 3. A User whose Role doesn't include the route's required Role gets 403.
  */
-export function registerGuard(app: FastifyInstance, db: Db): void {
+export function registerGuard(app: FastifyInstance, db: Db, clock: () => Date): void {
   app.decorateRequest("user", null);
+  app.decorateRequest("idleExpiresAt", null);
 
   app.addHook("onRoute", (route) => {
     if (route.config?.access === undefined) {
@@ -57,10 +67,16 @@ export function registerGuard(app: FastifyInstance, db: Db): void {
     if (access === "public") return;
 
     const sessionId = request.cookies[SESSION_COOKIE];
-    const user = sessionId === undefined ? undefined : await findSessionUser(db, sessionId);
-    if (user === undefined) throw unauthorized();
-    if (!roleIncludes(user.role, access)) throw roleRequired(access);
-    request.user = user;
+    const session =
+      sessionId === undefined
+        ? undefined
+        : await resumeSession(db, sessionId, clock(), {
+            activity: request.routeOptions.config.activity ?? true,
+          });
+    if (session === undefined) throw unauthorized();
+    if (!roleIncludes(session.user.role, access)) throw roleRequired(access);
+    request.user = session.user;
+    request.idleExpiresAt = session.idleExpiresAt;
   });
 }
 

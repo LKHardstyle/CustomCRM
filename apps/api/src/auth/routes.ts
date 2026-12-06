@@ -1,5 +1,6 @@
 import {
   devSignInSchema,
+  IDLE_LIMIT_SECONDS,
   problemSchema,
   safeReturnPath,
   sessionStatusSchema,
@@ -218,6 +219,7 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
           const sessionId = await startSession(
             db,
             user.id,
+            options.clock(),
             refreshTokenBox.seal(result.refreshToken),
           );
           request.log.info({ userId: user.id, role }, "Signed in");
@@ -236,20 +238,30 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
         },
         async (request, reply) => {
           const user = await recordSignIn(db, request.body);
-          const sessionId = await startSession(db, user.id);
-          return reply.setCookie(SESSION_COOKIE, sessionId, cookieOptions).send({ user });
+          const sessionId = await startSession(db, user.id, options.clock());
+          return reply
+            .setCookie(SESSION_COOKIE, sessionId, cookieOptions)
+            .send({ user, idleExpiresInSeconds: IDLE_LIMIT_SECONDS });
         },
       );
     }
 
-    /** "Who am I": the signed-in User. */
+    /**
+     * "Who am I": the signed-in User and the time left until the idle limit. The web app asks
+     * this to time its warning, so asking doesn't count as activity.
+     */
     app.get(
       "/auth/me",
       {
-        config: { access: "member" },
+        config: { access: "member", activity: false },
         schema: { response: { 200: sessionStatusSchema, ...errors } },
       },
-      (request) => ({ user: signedInUser(request) }),
+      (request) => {
+        const user = signedInUser(request);
+        const expiresAt = request.idleExpiresAt?.getTime() ?? 0;
+        const left = Math.max(0, expiresAt - options.clock().getTime());
+        return { user, idleExpiresInSeconds: Math.floor(left / 1000) };
+      },
     );
 
     /** Ends this device's session only. The User's other devices stay signed in. */

@@ -1,9 +1,10 @@
 import { roleLabels } from "@customcrm/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
-import { useEffect, type ReactElement } from "react";
-import { api, ApiError } from "../api.ts";
+import { useEffect, useId, useState, type ReactElement } from "react";
+import { api, ApiError, onSessionEvent } from "../api.ts";
 import { SignedInUserContext } from "../signedInUser.ts";
+import { useIdleWarning } from "../useIdleWarning.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 
 /** Where sign-in starts; the API brings the User back to `returnTo` afterwards. */
@@ -11,10 +12,30 @@ export function signInUrl(returnTo: string): string {
   return `/api/auth/sign-in?${new URLSearchParams({ returnTo }).toString()}`;
 }
 
+/** Shown over the page once any request answers 401 after the User was signed in. */
+function SessionEndedDialog({ onSignIn }: { onSignIn: () => void }): ReactElement {
+  const messageId = useId();
+  return (
+    <div className="overlay">
+      <div role="alertdialog" aria-modal="true" aria-labelledby={messageId} className="card dialog">
+        <p id={messageId}>Your session has ended, sign in again.</p>
+        <p className="muted">Changes you hadn&apos;t saved are lost.</p>
+        <div className="actions">
+          <button type="button" autoFocus onClick={onSignIn}>
+            Sign in again
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Shell for every page that needs a signed-in User: shows who is signed in, with a sign-out
  * button. Without a session the User is sent to sign in and comes back to this page.
  * Nothing inside renders (or calls the API) until the session is confirmed.
+ * Once signed in, it warns before the idle limit, and when the session has ended it says so
+ * and offers to sign in again, back to the same page.
  */
 export function SignedInLayout({ leave }: { leave: (url: string) => void }): ReactElement {
   const queryClient = useQueryClient();
@@ -25,11 +46,25 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
     queryFn: ({ signal }) => api.me(signal),
     retry: false,
   });
-  const signedOut = session.error instanceof ApiError && session.error.status === 401;
+  // Never signed in on this page: go straight to sign-in.
+  const signedOut =
+    session.data === undefined && session.error instanceof ApiError && session.error.status === 401;
 
   useEffect(() => {
     if (signedOut) leave(signInUrl(location.href));
   }, [signedOut, leave, location.href]);
+
+  // Was signed in, and a request has since answered 401.
+  const [ended, setEnded] = useState(false);
+  useEffect(
+    () =>
+      onSessionEvent((event) => {
+        if (event === "ended") setEnded(true);
+      }),
+    [],
+  );
+  const sessionEnded = ended && session.data !== undefined;
+  const idleWarning = useIdleWarning(session, !sessionEnded);
 
   const signOut = useMutation({
     mutationFn: api.signOut,
@@ -73,6 +108,19 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
           Sign out
         </button>
       </header>
+      {idleWarning ? (
+        <p role="status" className="idle-warning">
+          Your session will end soon because nothing has happened for almost an hour. Continue
+          working to stay signed in.
+        </p>
+      ) : null}
+      {sessionEnded ? (
+        <SessionEndedDialog
+          onSignIn={() => {
+            leave(signInUrl(location.href));
+          }}
+        />
+      ) : null}
       <main>
         <SignedInUserContext value={user}>
           <Outlet />
