@@ -35,6 +35,6 @@ Errors are RFC 9457 problem responses; validation errors list the offending fiel
 
 ## Not yet
 
-- Sign-in through Entra ID: until it lands, only the development sign-in exists, so **the API must not be exposed beyond localhost.**
+- Sessions don't end on their own yet: the idle limit and the 10-minute recheck with Entra are still to come. Until they land, **the API must not be exposed beyond localhost.**
 - Audit trail of who changed what.
 - Restoring archived records and true erasure for GDPR.

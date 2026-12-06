@@ -10,7 +10,9 @@ import { SignedInLayout } from "./components/SignedInLayout.tsx";
 import { CompaniesPage } from "./pages/CompaniesPage.tsx";
 import { CompanyPage } from "./pages/CompanyPage.tsx";
 import { DevSignInPage } from "./pages/DevSignInPage.tsx";
+import { NoAccessPage } from "./pages/NoAccessPage.tsx";
 import { SignedOutPage } from "./pages/SignedOutPage.tsx";
+import { SignInFailedPage } from "./pages/SignInFailedPage.tsx";
 
 export interface RouterContext {
   /** Leaves the app for a URL outside it (a full page load), such as the start of sign-in. */
@@ -68,11 +70,15 @@ const companyRoute = createRoute({
   },
 });
 
+/** Pages that send the User back where they were keep that path in `returnTo`. */
+function returnToSearch(search: Record<string, unknown>): { returnTo?: string } {
+  return typeof search["returnTo"] === "string" ? { returnTo: search["returnTo"] } : {};
+}
+
 const devSignInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/dev-sign-in",
-  validateSearch: (search: Record<string, unknown>): { returnTo?: string } =>
-    typeof search["returnTo"] === "string" ? { returnTo: search["returnTo"] } : {},
+  validateSearch: returnToSearch,
   component: function DevSignInRouteComponent() {
     const { returnTo } = devSignInRoute.useSearch();
     return <DevSignInPage returnTo={returnTo} />;
@@ -85,10 +91,28 @@ const signedOutRoute = createRoute({
   component: SignedOutPage,
 });
 
+const noAccessRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/no-access",
+  component: NoAccessPage,
+});
+
+const signInFailedRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sign-in-failed",
+  validateSearch: returnToSearch,
+  component: function SignInFailedRouteComponent() {
+    const { returnTo } = signInFailedRoute.useSearch();
+    return <SignInFailedPage returnTo={returnTo} />;
+  },
+});
+
 const routeTree = rootRoute.addChildren([
   signedInRoute.addChildren([companiesRoute, companyRoute]),
   devSignInRoute,
   signedOutRoute,
+  noAccessRoute,
+  signInFailedRoute,
 ]);
 
 export function createAppRouter(

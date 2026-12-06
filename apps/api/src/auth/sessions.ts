@@ -51,14 +51,46 @@ export async function recordSignIn(db: Db, identity: Identity): Promise<User> {
   return toUser(row);
 }
 
-/** Starts a session and returns its opaque ID, which only the User's browser ever holds. */
-export async function startSession(db: Db, userId: string): Promise<string> {
+/**
+ * Starts a session and returns its opaque ID, which only the User's browser ever holds.
+ * Sessions from Entra keep the (already encrypted) refresh token for the recheck.
+ */
+export async function startSession(
+  db: Db,
+  userId: string,
+  refreshTokenEncrypted: Buffer | null = null,
+): Promise<string> {
   const sessionId = randomBytes(32).toString("base64url");
   await db
     .insertInto("sessions")
-    .values({ id_hash: hashSessionId(sessionId), user_id: userId })
+    .values({
+      id_hash: hashSessionId(sessionId),
+      user_id: userId,
+      refresh_token_encrypted: refreshTokenEncrypted,
+    })
     .execute();
   return sessionId;
+}
+
+/**
+ * A User who no longer has access is Deactivated and all their sessions end. Someone who was
+ * never a User is not recorded.
+ */
+export async function deactivateUser(db: Db, entraObjectId: string): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    const user = await trx
+      .updateTable("users")
+      .set((eb) => ({
+        deactivated_at: eb.fn.coalesce("deactivated_at", eb.val(new Date())),
+        updated_at: new Date(),
+      }))
+      .where("entra_object_id", "=", entraObjectId)
+      .returning("id")
+      .executeTakeFirst();
+    if (user !== undefined) {
+      await trx.deleteFrom("sessions").where("user_id", "=", user.id).execute();
+    }
+  });
 }
 
 /** The active User behind a session ID, or undefined if there is no such session. */
