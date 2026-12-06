@@ -5,6 +5,7 @@ import { sql } from "kysely";
 import type { Db } from "../src/db/database.ts";
 import { buildApp } from "../src/http/app.ts";
 import { createMigratedSchema, testDatabaseUrl } from "./db.ts";
+import { ADA, CSRF, signIn } from "./sign-in.ts";
 
 const url = testDatabaseUrl();
 const MISSING_ID = "00000000-0000-4000-8000-000000000000";
@@ -16,14 +17,17 @@ describe.runIf(url)("contacts API", () => {
 
   beforeAll(async () => {
     ({ db, cleanup } = await createMigratedSchema(url ?? ""));
-    app = await buildApp({ env: { LOG_LEVEL: "silent", NODE_ENV: "test" }, db });
+    app = await buildApp({ env: { LOG_LEVEL: "silent", NODE_ENV: "test", DEV_SIGN_IN: true }, db });
   });
   afterAll(async () => {
     await app.close();
     await cleanup();
   });
+  let cookies: Record<string, string>;
   beforeEach(async () => {
-    await sql`truncate employees, companies`.execute(db);
+    await sql`truncate sessions, users, employees, companies`.execute(db);
+    // Admins may do everything, including archiving.
+    cookies = await signIn(app, { ...ADA, role: "admin" });
   });
 
   async function call(
@@ -34,6 +38,8 @@ describe.runIf(url)("contacts API", () => {
     return app.inject({
       method,
       url: `/api${path}`,
+      headers: CSRF,
+      cookies,
       ...(payload === undefined ? {} : { payload: payload as object }),
     });
   }

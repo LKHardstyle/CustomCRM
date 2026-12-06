@@ -1,0 +1,72 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { DevSignInData, User } from "@customcrm/shared";
+import type { Db } from "../db/database.ts";
+
+/** 32 random bytes, base64url-encoded without padding. */
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+/** Only this hash is stored, so the sessions table alone cannot be turned back into cookies. */
+function hashSessionId(sessionId: string): Buffer {
+  return createHash("sha256").update(sessionId).digest();
+}
+
+/** Who a User is, as reported at sign-in. */
+export type Identity = DevSignInData;
+
+/**
+ * Records the User at sign-in: creates them, or updates the same record matched by their Entra
+ * object ID (never by email, which can change). Signing in again makes a Deactivated User active.
+ */
+export async function recordSignIn(db: Db, identity: Identity): Promise<User> {
+  const row = await db
+    .insertInto("users")
+    .values({
+      entra_object_id: identity.entraObjectId,
+      display_name: identity.displayName,
+      email: identity.email,
+      role: identity.role,
+    })
+    .onConflict((oc) =>
+      oc.column("entra_object_id").doUpdateSet({
+        display_name: identity.displayName,
+        email: identity.email,
+        role: identity.role,
+        deactivated_at: null,
+        updated_at: new Date(),
+      }),
+    )
+    .returning(["id", "display_name", "email", "role"])
+    .executeTakeFirstOrThrow();
+  return { id: row.id, displayName: row.display_name, email: row.email, role: row.role };
+}
+
+/** Starts a session and returns its opaque ID, which only the User's browser ever holds. */
+export async function startSession(db: Db, userId: string): Promise<string> {
+  const sessionId = randomBytes(32).toString("base64url");
+  await db
+    .insertInto("sessions")
+    .values({ id_hash: hashSessionId(sessionId), user_id: userId })
+    .execute();
+  return sessionId;
+}
+
+/** The active User behind a session ID, or undefined if there is no such session. */
+export async function findSessionUser(db: Db, sessionId: string): Promise<User | undefined> {
+  if (!SESSION_ID_PATTERN.test(sessionId)) return undefined;
+  const row = await db
+    .selectFrom("sessions")
+    .innerJoin("users", "users.id", "sessions.user_id")
+    .select(["users.id", "users.display_name", "users.email", "users.role"])
+    .where("sessions.id_hash", "=", hashSessionId(sessionId))
+    .where("users.deactivated_at", "is", null)
+    .executeTakeFirst();
+  return row === undefined
+    ? undefined
+    : { id: row.id, displayName: row.display_name, email: row.email, role: row.role };
+}
+
+/** Ends one session. The User's other sessions are untouched. */
+export async function endSession(db: Db, sessionId: string): Promise<void> {
+  if (!SESSION_ID_PATTERN.test(sessionId)) return;
+  await db.deleteFrom("sessions").where("id_hash", "=", hashSessionId(sessionId)).execute();
+}

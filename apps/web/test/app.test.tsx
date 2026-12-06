@@ -1,4 +1,4 @@
-import type { Company, Employee } from "@customcrm/shared";
+import type { Company, Employee, User } from "@customcrm/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { cleanup, render, screen, within } from "@testing-library/react";
@@ -35,11 +35,24 @@ const EMPLOYEE: Employee = {
   version: 1,
 };
 
+const ADA: User = {
+  id: "33333333-3333-4333-8333-333333333333",
+  displayName: "Ada Lovelace",
+  email: "ada@example.com",
+  role: "admin",
+};
+
 type Handler = (url: URL, init: RequestInit) => Response;
 
-let calls: { method: string; path: string; body: unknown }[];
+let calls: { method: string; path: string; body: unknown; headers: Headers }[];
+let leave: ReturnType<typeof vi.fn<(url: string) => void>>;
 
+/** Stubs the API. Unless a test says otherwise, Ada is signed in as an Admin. */
 function mockApi(handlers: Record<string, Handler>): void {
+  const all: Record<string, Handler> = {
+    "GET /api/auth/me": () => Response.json({ user: ADA }),
+    ...handlers,
+  };
   vi.stubGlobal(
     "fetch",
     vi.fn((input: string, init: RequestInit = {}) => {
@@ -49,8 +62,9 @@ function mockApi(handlers: Record<string, Handler>): void {
         method,
         path: url.pathname,
         body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
+        headers: new Headers(init.headers),
       });
-      const handler = handlers[`${method} ${url.pathname}`];
+      const handler = all[`${method} ${url.pathname}`];
       return Promise.resolve(
         handler === undefined
           ? Response.json({ type: "about:blank", title: "Not Found", status: 404 }, { status: 404 })
@@ -61,8 +75,8 @@ function mockApi(handlers: Record<string, Handler>): void {
 }
 
 function renderAt(path: string): void {
-  const router = createAppRouter();
-  router.update({ history: createMemoryHistory({ initialEntries: [path] }) });
+  const router = createAppRouter({ leave });
+  router.update({ ...router.options, history: createMemoryHistory({ initialEntries: [path] }) });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
@@ -73,6 +87,7 @@ function renderAt(path: string): void {
 
 beforeEach(() => {
   calls = [];
+  leave = vi.fn<(url: string) => void>();
 });
 afterEach(() => {
   cleanup();
@@ -190,6 +205,109 @@ describe("company page", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     renderAt("/companies/not-a-uuid");
     expect((await screen.findByRole("alert")).textContent).toMatch(/could not be shown/);
-    expect(calls).toEqual([]);
+    expect(calls.filter((c) => !c.path.startsWith("/api/auth/"))).toEqual([]);
+  });
+});
+
+const unauthorized: Handler = () =>
+  Response.json({ type: "about:blank", title: "Unauthorized", status: 401 }, { status: 401 });
+
+describe("signing in", () => {
+  it("sends a User without a session to sign in, returning to the page they asked for", async () => {
+    mockApi({ "GET /api/auth/me": unauthorized });
+    renderAt(`/companies/${COMPANY.id}?tab=people`);
+
+    await vi.waitFor(() => {
+      expect(leave).toHaveBeenCalledWith(
+        `/api/auth/sign-in?returnTo=${encodeURIComponent(`/companies/${COMPANY.id}?tab=people`)}`,
+      );
+    });
+    expect(calls.map((c) => c.path)).toEqual(["/api/auth/me"]);
+  });
+
+  it("shows the signed-in User's name and Role in the header", async () => {
+    mockApi({ "GET /api/companies": () => Response.json({ items: [], total: 0 }) });
+    renderAt("/");
+    expect(await screen.findByText("Ada Lovelace")).toBeDefined();
+    expect(screen.getByText("Admin")).toBeDefined();
+  });
+
+  it("signs out of this device", async () => {
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "POST /api/auth/sign-out": () => new Response(null, { status: 204 }),
+    });
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Sign out" }));
+
+    expect(await screen.findByText("You have signed out.")).toBeDefined();
+    expect(screen.getByRole("link", { name: "Sign in again" }).getAttribute("href")).toBe(
+      "/api/auth/sign-in",
+    );
+    expect(calls.some((c) => c.method === "POST" && c.path === "/api/auth/sign-out")).toBe(true);
+  });
+});
+
+describe("development sign-in", () => {
+  beforeEach(() => {
+    mockApi({
+      "POST /api/auth/dev-sign-in": () => Response.json({ user: ADA }),
+      "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/employees`]: () => Response.json({ items: [], total: 0 }),
+    });
+  });
+
+  async function signInAs(returnTo: string): Promise<void> {
+    renderAt(`/dev-sign-in?returnTo=${encodeURIComponent(returnTo)}`);
+    const user = userEvent.setup();
+    const name = await screen.findByLabelText("Name *");
+    await user.clear(name);
+    await user.type(name, "Ada Lovelace");
+    const email = screen.getByLabelText("Email *");
+    await user.clear(email);
+    await user.type(email, "ada@example.com");
+    await user.selectOptions(screen.getByLabelText("Role"), "Admin");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+  }
+
+  it("signs in as a fake User and Role and returns to the page asked for", async () => {
+    await signInAs(`/companies/${COMPANY.id}`);
+
+    expect(await screen.findByRole("heading", { name: "Acme GmbH" })).toBeDefined();
+    const signIn = calls.find((c) => c.path === "/api/auth/dev-sign-in");
+    expect(signIn?.body).toMatchObject({
+      displayName: "Ada Lovelace",
+      email: "ada@example.com",
+      role: "admin",
+    });
+    expect(signIn?.headers.get("x-crm-csrf")).toBe("1");
+  });
+
+  it("never returns to another site", async () => {
+    await signInAs("https://evil.example/");
+    expect(await screen.findByRole("heading", { name: "Companies" })).toBeDefined();
+    expect(leave).not.toHaveBeenCalled();
+  });
+});
+
+describe("requests", () => {
+  it("carry the CSRF header", async () => {
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "POST /api/companies": () => Response.json(COMPANY, { status: 201 }),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/employees`]: () => Response.json({ items: [], total: 0 }),
+    });
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "New company" }));
+    await user.type(screen.getByLabelText("Name *"), "Acme GmbH");
+    await user.click(screen.getByRole("button", { name: "Create company" }));
+
+    await screen.findByRole("heading", { name: "Acme GmbH" });
+    const create = calls.find((c) => c.method === "POST" && c.path === "/api/companies");
+    expect(create?.headers.get("x-crm-csrf")).toBe("1");
   });
 });

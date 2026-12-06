@@ -1,14 +1,18 @@
 import {
+  CSRF_HEADER,
+  CSRF_HEADER_VALUE,
   companyPageSchema,
   companySchema,
   employeePageSchema,
   employeeSchema,
   healthSchema,
   problemSchema,
+  sessionStatusSchema,
   type Company,
   type CompanyCreate,
   type CompanyPage,
   type CompanyUpdate,
+  type DevSignIn,
   type Employee,
   type EmployeeCreate,
   type EmployeePage,
@@ -16,6 +20,7 @@ import {
   type Health,
   type ListQuery,
   type Problem,
+  type SessionStatus,
 } from "@customcrm/shared";
 import { z } from "zod";
 
@@ -41,6 +46,8 @@ async function request<T extends z.ZodType>(
     method: init.method ?? "GET",
     headers: {
       accept: "application/json",
+      // Sent on every request; the API refuses data-changing requests without it (CSRF).
+      [CSRF_HEADER]: CSRF_HEADER_VALUE,
       ...(init.body === undefined ? {} : { "content-type": "application/json" }),
     },
     credentials: "same-origin",
@@ -70,6 +77,12 @@ const noContent = z.null();
 export const api = {
   health: (signal?: AbortSignal): Promise<Health> =>
     request(healthSchema, "/health/ready", { signal }),
+
+  me: (signal?: AbortSignal): Promise<SessionStatus> =>
+    request(sessionStatusSchema, "/auth/me", { signal }),
+  devSignIn: (body: DevSignIn): Promise<SessionStatus> =>
+    request(sessionStatusSchema, "/auth/dev-sign-in", { method: "POST", body }),
+  signOut: (): Promise<null> => request(noContent, "/auth/sign-out", { method: "POST" }),
 
   listCompanies: (params: ListQuery, signal?: AbortSignal): Promise<CompanyPage> =>
     request(companyPageSchema, `/companies${query(params)}`, { signal }),
