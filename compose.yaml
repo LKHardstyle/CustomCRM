@@ -1,0 +1,20 @@
+# Local development database. Production credentials never live in this file.
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: customcrm
+      POSTGRES_PASSWORD: customcrm
+      POSTGRES_DB: customcrm
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U customcrm"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+volumes:
+  pgdata:
