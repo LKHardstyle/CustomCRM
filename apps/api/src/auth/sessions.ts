@@ -10,7 +10,18 @@ function hashSessionId(sessionId: string): Buffer {
   return createHash("sha256").update(sessionId).digest();
 }
 
-/** Who a User is, as reported at sign-in. */
+interface UserRow {
+  id: string;
+  display_name: string;
+  email: string;
+  role: User["role"];
+}
+
+function toUser(row: UserRow): User {
+  return { id: row.id, displayName: row.display_name, email: row.email, role: row.role };
+}
+
+/** Who a User is, as reported at sign-in. The Entra sign-in will report the same shape. */
 export type Identity = DevSignInData;
 
 /**
@@ -37,7 +48,7 @@ export async function recordSignIn(db: Db, identity: Identity): Promise<User> {
     )
     .returning(["id", "display_name", "email", "role"])
     .executeTakeFirstOrThrow();
-  return { id: row.id, displayName: row.display_name, email: row.email, role: row.role };
+  return toUser(row);
 }
 
 /** Starts a session and returns its opaque ID, which only the User's browser ever holds. */
@@ -60,9 +71,7 @@ export async function findSessionUser(db: Db, sessionId: string): Promise<User |
     .where("sessions.id_hash", "=", hashSessionId(sessionId))
     .where("users.deactivated_at", "is", null)
     .executeTakeFirst();
-  return row === undefined
-    ? undefined
-    : { id: row.id, displayName: row.display_name, email: row.email, role: row.role };
+  return row === undefined ? undefined : toUser(row);
 }
 
 /** Ends one session. The User's other sessions are untouched. */

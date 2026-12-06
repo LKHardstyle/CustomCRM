@@ -3,6 +3,7 @@ import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/db/database.ts";
+import { SESSION_COOKIE } from "../src/auth/guard.ts";
 import { buildApp } from "../src/http/app.ts";
 import { createMigratedSchema, testDatabaseUrl } from "./db.ts";
 import { ADA, CSRF, devSignIn, signIn } from "./sign-in.ts";
@@ -33,10 +34,19 @@ describe.runIf(url)("sign-in and sessions", () => {
   describe("without a session", () => {
     it.each([
       ["GET", "/api/companies"],
+      ["POST", "/api/companies"],
       ["GET", `/api/companies/${ANY_ID}`],
+      ["PATCH", `/api/companies/${ANY_ID}`],
+      ["POST", `/api/companies/${ANY_ID}/archive`],
+      ["GET", `/api/companies/${ANY_ID}/employees`],
+      ["POST", `/api/companies/${ANY_ID}/employees`],
       ["GET", `/api/employees/${ANY_ID}`],
+      ["PATCH", `/api/employees/${ANY_ID}`],
+      ["POST", `/api/employees/${ANY_ID}/archive`],
+      ["GET", "/api/auth/me"],
     ] as const)("answers %s %s with 401", async (method, path) => {
-      const res = await app.inject({ method, url: path });
+      // With the CSRF header, so it is the missing session that is refused.
+      const res = await app.inject({ method, url: path, headers: CSRF });
       expect(res.statusCode).toBe(401);
       expect(res.headers["content-type"]).toContain("application/problem+json");
       expect(res.json<Problem>()).toMatchObject({ status: 401, title: "Unauthorized" });
@@ -45,10 +55,6 @@ describe.runIf(url)("sign-in and sessions", () => {
     it("keeps health open", async () => {
       expect((await app.inject({ method: "GET", url: "/api/health/live" })).statusCode).toBe(200);
       expect((await app.inject({ method: "GET", url: "/api/health/ready" })).statusCode).toBe(200);
-    });
-
-    it("answers 'who am I' with 401", async () => {
-      expect((await app.inject({ method: "GET", url: "/api/auth/me" })).statusCode).toBe(401);
     });
   });
 
@@ -74,7 +80,7 @@ describe.runIf(url)("sign-in and sessions", () => {
 
     it("sets an httpOnly, SameSite=Lax cookie holding only an opaque ID", async () => {
       const res = await devSignIn(app, ADA);
-      const sessionCookie = res.cookies.find((c) => c.name === "crm_session");
+      const sessionCookie = res.cookies.find((c) => c.name === SESSION_COOKIE);
       expect(sessionCookie).toMatchObject({ httpOnly: true, sameSite: "Lax", path: "/" });
       expect(sessionCookie?.secure).toBeFalsy();
       expect(sessionCookie?.value).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -118,7 +124,7 @@ describe.runIf(url)("sign-in and sessions", () => {
         cookies: laptop,
       });
       expect(res.statusCode).toBe(204);
-      const cleared = res.cookies.find((c) => c.name === "crm_session");
+      const cleared = res.cookies.find((c) => c.name === SESSION_COOKIE);
       expect(cleared?.value).toBe("");
       expect(cleared?.expires?.getTime()).toBeLessThan(Date.now());
 
@@ -227,7 +233,7 @@ describe.runIf(url)("development sign-in", () => {
   it("sends the session cookie over HTTPS only in production", async () => {
     await start({ NODE_ENV: "production", DEV_SIGN_IN: false });
     const res = await app.inject({ method: "POST", url: "/api/auth/sign-out", headers: CSRF });
-    expect(res.cookies.find((c) => c.name === "crm_session")).toMatchObject({
+    expect(res.cookies.find((c) => c.name === SESSION_COOKIE)).toMatchObject({
       secure: true,
       httpOnly: true,
       sameSite: "Lax",

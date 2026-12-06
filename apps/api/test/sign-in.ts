@@ -1,5 +1,6 @@
 import { CSRF_HEADER, CSRF_HEADER_VALUE, type DevSignIn } from "@customcrm/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
+import { SESSION_COOKIE } from "../src/auth/guard.ts";
 
 export const ADA: DevSignIn = {
   entraObjectId: "6f1c2c1e-0000-4000-8000-00000000ada1",
@@ -30,9 +31,9 @@ export async function signIn(
   user: DevSignIn = ADA,
 ): Promise<Record<string, string>> {
   const res = await devSignIn(app, user);
-  const session = res.cookies.find((c) => c.name === "crm_session");
+  const session = res.cookies.find((c) => c.name === SESSION_COOKIE);
   if (res.statusCode !== 200 || session === undefined) {
     throw new Error(`Development sign-in failed (${String(res.statusCode)})`);
   }
-  return { crm_session: session.value };
+  return { [SESSION_COOKIE]: session.value };
 }

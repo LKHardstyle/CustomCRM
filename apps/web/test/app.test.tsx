@@ -205,7 +205,8 @@ describe("company page", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     renderAt("/companies/not-a-uuid");
     expect((await screen.findByRole("alert")).textContent).toMatch(/could not be shown/);
-    expect(calls.filter((c) => !c.path.startsWith("/api/auth/"))).toEqual([]);
+    // Only the session is checked; the malformed id never reaches the contacts API.
+    expect(calls.map((c) => c.path)).toEqual(["/api/auth/me"]);
   });
 });
 

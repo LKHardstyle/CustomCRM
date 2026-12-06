@@ -57,7 +57,10 @@ export function DevSignInPage({ returnTo }: { returnTo: string | undefined }): R
     <main>
       <section className="card">
         <h1>Development sign-in</h1>
-        <p className="muted">Act as any fake User. This page never exists in production.</p>
+        <p className="muted">
+          Act as any fake User. Works only while the development sign-in is switched on in the API,
+          which is never possible in production.
+        </p>
         <form
           noValidate
           onSubmit={(event) => {

@@ -1,3 +1,4 @@
+import type { Role } from "@customcrm/shared";
 import { Kysely, PostgresDialect, type ColumnType, type Generated } from "kysely";
 import pg from "pg";
 
@@ -40,7 +41,7 @@ export interface UsersTable {
   entra_object_id: string;
   display_name: string;
   email: string;
-  role: "member" | "admin";
+  role: Role;
   deactivated_at: Date | null;
   created_at: Generated<Date>;
   updated_at: Timestamp;
