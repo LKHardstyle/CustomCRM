@@ -1,3 +1,4 @@
+import type { Role } from "@customcrm/shared";
 import { Kysely, PostgresDialect, type ColumnType, type Generated } from "kysely";
 import pg from "pg";
 
@@ -34,12 +35,35 @@ export interface EmployeesTable {
   version: Generated<number>;
 }
 
+/** Mirrors migrations/0002_users_sessions.sql. */
+export interface UsersTable {
+  id: Generated<string>;
+  entra_object_id: string;
+  display_name: string;
+  email: string;
+  role: Role;
+  deactivated_at: Date | null;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+}
+
+export interface SessionsTable {
+  id_hash: Buffer;
+  user_id: string;
+  refresh_token_encrypted: Buffer | null;
+  created_at: Generated<Date>;
+  last_activity_at: Generated<Date>;
+  last_recheck_at: Generated<Date>;
+}
+
 /**
  * Table types for Kysely. Each feature adds its tables here alongside its SQL migration.
  */
 export interface Database {
   companies: CompaniesTable;
   employees: EmployeesTable;
+  users: UsersTable;
+  sessions: SessionsTable;
 }
 
 export type Db = Kysely<Database>;

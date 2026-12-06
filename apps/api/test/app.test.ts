@@ -4,7 +4,7 @@ import { createDb, type Db } from "../src/db/database.ts";
 import { buildApp } from "../src/http/app.ts";
 import { testDatabaseUrl } from "./db.ts";
 
-const env = { LOG_LEVEL: "silent", NODE_ENV: "test" } as const;
+const env = { LOG_LEVEL: "silent", NODE_ENV: "test", DEV_SIGN_IN: false } as const;
 
 describe("HTTP app (no database)", () => {
   let app: FastifyInstance;

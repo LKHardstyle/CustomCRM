@@ -8,7 +8,10 @@ export function healthRoutes(db: Db): FastifyPluginCallbackZod {
     /** Liveness: the process is up. Never touches dependencies. */
     app.get(
       "/health/live",
-      { schema: { response: { 200: healthSchema } }, config: { rateLimit: false } },
+      {
+        schema: { response: { 200: healthSchema } },
+        config: { access: "public", rateLimit: false },
+      },
       () => ({ status: "ok" as const }),
     );
 
@@ -17,7 +20,7 @@ export function healthRoutes(db: Db): FastifyPluginCallbackZod {
       "/health/ready",
       {
         schema: { response: { 200: healthSchema, 503: healthSchema } },
-        config: { rateLimit: false },
+        config: { access: "public", rateLimit: false },
       },
       async (request, reply) => {
         try {

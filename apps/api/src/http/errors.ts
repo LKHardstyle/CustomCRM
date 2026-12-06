@@ -18,6 +18,12 @@ export class HttpProblem extends Error {
 export const notFound = (what: string): HttpProblem =>
   new HttpProblem(404, "Not Found", `${what} does not exist or has been archived.`);
 
+export const unauthorized = (): HttpProblem =>
+  new HttpProblem(401, "Unauthorized", "You are not signed in, or your session has ended.");
+
+export const missingCsrfHeader = (): HttpProblem =>
+  new HttpProblem(403, "Forbidden", "The request was refused. Reload the page and try again.");
+
 export const staleVersion = (): HttpProblem =>
   new HttpProblem(
     409,

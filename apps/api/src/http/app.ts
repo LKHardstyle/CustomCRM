@@ -1,3 +1,4 @@
+import cookie from "@fastify/cookie";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -6,6 +7,8 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
+import { registerGuard } from "../auth/guard.ts";
+import { authRoutes } from "../auth/routes.ts";
 import { contactsRoutes } from "../contacts/routes.ts";
 import type { Env } from "../config/env.ts";
 import type { Db } from "../db/database.ts";
@@ -13,7 +16,7 @@ import { healthRoutes } from "./health.ts";
 import { registerProblemHandlers } from "./problem.ts";
 
 export interface AppDeps {
-  env: Pick<Env, "LOG_LEVEL" | "NODE_ENV">;
+  env: Pick<Env, "LOG_LEVEL" | "NODE_ENV" | "DEV_SIGN_IN">;
   db: Db;
 }
 
@@ -43,8 +46,18 @@ export async function buildApp({ env, db }: AppDeps): Promise<FastifyInstance> {
     },
   });
   await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
+  await app.register(cookie);
+  registerGuard(app, db);
 
   await app.register(healthRoutes(db), { prefix: "/api" });
+  await app.register(
+    authRoutes(db, {
+      secureCookies: env.NODE_ENV === "production",
+      // Checked again here, not only at startup, so no wiring mistake can expose it in production.
+      devSignIn: env.DEV_SIGN_IN && env.NODE_ENV !== "production",
+    }),
+    { prefix: "/api" },
+  );
   await app.register(contactsRoutes(db), { prefix: "/api" });
 
   return app;

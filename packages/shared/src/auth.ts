@@ -1,0 +1,64 @@
+import { z } from "zod";
+import { idSchema } from "./contacts.ts";
+
+/** What a User may do. Every User has exactly one Role. */
+export const roleSchema = z.enum(["member", "admin"]);
+export type Role = z.infer<typeof roleSchema>;
+
+export const roleLabels: Record<Role, string> = { member: "Member", admin: "Admin" };
+
+/** The signed-in User, as the API shows them. */
+export const userSchema = z.object({
+  id: idSchema,
+  displayName: z.string(),
+  email: z.string(),
+  role: roleSchema,
+});
+export type User = z.infer<typeof userSchema>;
+
+/** Answer of "who am I". */
+export const sessionStatusSchema = z.object({ user: userSchema });
+export type SessionStatus = z.infer<typeof sessionStatusSchema>;
+
+/** Development sign-in: act as a chosen fake User with a chosen Role. */
+export const devSignInSchema = z.strictObject({
+  entraObjectId: z.string().trim().min(1).max(128),
+  displayName: z.string().trim().min(1).max(200),
+  email: z.string().trim().toLowerCase().max(254).pipe(z.email()),
+  role: roleSchema,
+});
+/** What a client sends. */
+export type DevSignIn = z.input<typeof devSignInSchema>;
+/** What the server works with after validation and normalisation. */
+export type DevSignInData = z.output<typeof devSignInSchema>;
+
+export const signInQuerySchema = z.strictObject({ returnTo: z.string().max(4096).optional() });
+
+/**
+ * Header every data-changing request must carry. Another website cannot set a custom header
+ * on a cross-site request without a CORS preflight, which the API never grants.
+ */
+export const CSRF_HEADER = "x-crm-csrf";
+export const CSRF_HEADER_VALUE = "1";
+
+const MAX_RETURN_PATH = 2048;
+
+/**
+ * Where to send a User after sign-in. Only paths within this app are accepted, so a crafted
+ * sign-in link can never forward someone to another site (open redirect). Anything else,
+ * including a missing value, falls back to the start page.
+ */
+export function safeReturnPath(input: string | undefined): string {
+  if (
+    input === undefined ||
+    input.length > MAX_RETURN_PATH ||
+    !input.startsWith("/") ||
+    input.startsWith("//") ||
+    /[\\\p{Cc}]/u.test(input)
+  ) {
+    return "/";
+  }
+  // A single leading slash without backslashes or control characters can only be resolved
+  // by a browser as a path on the current origin.
+  return input;
+}

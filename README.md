@@ -10,7 +10,7 @@ An in-house CRM built for a team of 100+ people, with a strong focus on code qua
 | Frontend | React, Vite, TanStack Query                                     |
 | Backend  | Node.js, Fastify, Zod (shared schemas validate every request)   |
 | Database | PostgreSQL, Kysely (type-safe SQL), plain-SQL migrations        |
-| Auth     | OIDC single sign-on, server-side sessions (planned)             |
+| Auth     | Server-side sessions; Entra ID (OIDC) sign-in planned           |
 | Quality  | pnpm workspaces, Vitest, ESLint (strict type-checked), Prettier |
 | CI       | GitHub Actions, CodeQL, dependency audit, Renovate              |
 
@@ -37,6 +37,8 @@ pnpm --filter @customcrm/api migrate
 pnpm --filter @customcrm/api dev      # API on http://127.0.0.1:3000
 pnpm --filter @customcrm/web dev      # Web on http://127.0.0.1:5173
 ```
+
+Locally you sign in through the development sign-in (`DEV_SIGN_IN=true` in `apps/api/.env`) as any fake User with the Member or Admin Role. The API refuses to start in production with it switched on.
 
 ## Checks
 
