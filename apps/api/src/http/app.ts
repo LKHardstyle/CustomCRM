@@ -1,14 +1,15 @@
 import cookie from "@fastify/cookie";
 import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import type { Writable } from "node:stream";
 import {
   serializerCompiler,
   validatorCompiler,
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
 import { registerGuard } from "../auth/guard.ts";
-import { authRoutes } from "../auth/routes.ts";
+import { authRoutes, type EntraSignIn } from "../auth/routes.ts";
 import { contactsRoutes } from "../contacts/routes.ts";
 import type { Env } from "../config/env.ts";
 import type { Db } from "../db/database.ts";
@@ -18,14 +19,42 @@ import { registerProblemHandlers } from "./problem.ts";
 export interface AppDeps {
   env: Pick<Env, "LOG_LEVEL" | "NODE_ENV" | "DEV_SIGN_IN">;
   db: Db;
+  /** Sign-in through Entra ID. Without it, only the development sign-in (if on) exists. */
+  entra?: EntraSignIn | undefined;
+  /** The current time; tests move it. */
+  clock?: () => Date;
+  /** Where logs go (standard output by default); tests read them. */
+  logStream?: Writable;
 }
 
-export async function buildApp({ env, db }: AppDeps): Promise<FastifyInstance> {
+/** Entra's callback carries the authorization code and state in its query: never log them. */
+function loggedUrl(url: string): string {
+  const query = url.indexOf("?");
+  const path = query === -1 ? url : url.slice(0, query);
+  return path.startsWith("/api/auth/callback") && query !== -1 ? `${path}?[redacted]` : url;
+}
+
+export async function buildApp({
+  env,
+  db,
+  entra,
+  clock = () => new Date(),
+  logStream,
+}: AppDeps): Promise<FastifyInstance> {
   const app = Fastify({
     logger: {
       level: env.LOG_LEVEL,
       // Never log credentials or session tokens.
       redact: ["req.headers.authorization", "req.headers.cookie", 'res.headers["set-cookie"]'],
+      serializers: {
+        req: (request: FastifyRequest) => ({
+          method: request.method,
+          url: loggedUrl(request.url),
+          host: request.host,
+          remoteAddress: request.ip,
+        }),
+      },
+      ...(logStream === undefined ? {} : { stream: logStream }),
     },
     // Behind a reverse proxy in production; trust only its forwarded headers.
     trustProxy: env.NODE_ENV === "production",
@@ -55,6 +84,8 @@ export async function buildApp({ env, db }: AppDeps): Promise<FastifyInstance> {
       secureCookies: env.NODE_ENV === "production",
       // Checked again here, not only at startup, so no wiring mistake can expose it in production.
       devSignIn: env.DEV_SIGN_IN && env.NODE_ENV !== "production",
+      entra,
+      clock,
     }),
     { prefix: "/api" },
   );

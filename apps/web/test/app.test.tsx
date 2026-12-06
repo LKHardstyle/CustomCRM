@@ -270,6 +270,35 @@ describe("signing in", () => {
   });
 });
 
+describe("sign-in outcomes", () => {
+  it("tells someone without access to contact IT, without calling the API", async () => {
+    mockApi({});
+    renderAt("/no-access");
+    expect(await screen.findByRole("heading", { name: "No access to the CRM" })).toBeDefined();
+    expect(screen.getByText(/contact IT/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Sign out" })).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it("offers to try again after a failed sign-in, returning to the page asked for", async () => {
+    mockApi({});
+    renderAt(`/sign-in-failed?returnTo=${encodeURIComponent(`/companies/${COMPANY.id}`)}`);
+    expect(await screen.findByRole("heading", { name: "Sign-in failed" })).toBeDefined();
+    expect(screen.getByRole("link", { name: "Try again" }).getAttribute("href")).toBe(
+      `/api/auth/sign-in?returnTo=${encodeURIComponent(`/companies/${COMPANY.id}`)}`,
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("never offers to return to another site", async () => {
+    mockApi({});
+    renderAt(`/sign-in-failed?returnTo=${encodeURIComponent("https://evil.example/")}`);
+    expect((await screen.findByRole("link", { name: "Try again" })).getAttribute("href")).toBe(
+      `/api/auth/sign-in?returnTo=${encodeURIComponent("/")}`,
+    );
+  });
+});
+
 describe("development sign-in", () => {
   beforeEach(() => {
     mockApi({
