@@ -201,6 +201,26 @@ describe("company page", () => {
     });
   });
 
+  it("offers an Admin the archive buttons", async () => {
+    renderAt(`/companies/${COMPANY.id}`);
+    await screen.findByText("Ada Lovelace", { selector: ".employee *" });
+    // One for the Company, one for its Contact person.
+    expect(screen.getAllByRole("button", { name: "Archive" })).toHaveLength(2);
+  });
+
+  it("hides the archive buttons from a Member", async () => {
+    mockApi({
+      "GET /api/auth/me": () => Response.json({ user: { ...ADA, role: "member" } }),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/employees`]: () =>
+        Response.json({ items: [EMPLOYEE], total: 1 }),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    await screen.findByText("Ada Lovelace", { selector: ".employee *" });
+    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+  });
+
   it("shows a friendly message for a malformed company id", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     renderAt("/companies/not-a-uuid");

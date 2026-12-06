@@ -287,4 +287,55 @@ describe.runIf(url)("contacts API", () => {
       expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409, 409, 409, 409]);
     });
   });
+
+  describe("as a Member", () => {
+    let company: Company;
+    let employee: Employee;
+
+    beforeEach(async () => {
+      // Set up as an Admin, then act as a Member.
+      company = await createCompany();
+      employee = await createEmployee(company.id);
+      cookies = await signIn(app, { ...ADA, role: "member" });
+    });
+
+    it("cannot archive a Company, and nothing changes", async () => {
+      const res = await call("POST", `/companies/${company.id}/archive`, { version: 1 });
+      expect(res.statusCode).toBe(403);
+      expect(res.headers["content-type"]).toContain("application/problem+json");
+      expect(res.json<Problem>()).toMatchObject({ status: 403, title: "Forbidden" });
+      expect(res.json<Problem>().detail).toMatch(/Admin/);
+
+      const after = await call("GET", `/companies/${company.id}`);
+      expect(after.json<Company>()).toMatchObject({ version: 1, employeeCount: 1 });
+      expect((await call("GET", `/employees/${employee.id}`)).json<Employee>().version).toBe(1);
+    });
+
+    it("cannot archive a Contact person, and nothing changes", async () => {
+      const res = await call("POST", `/employees/${employee.id}/archive`, { version: 1 });
+      expect(res.statusCode).toBe(403);
+      expect(res.headers["content-type"]).toContain("application/problem+json");
+      expect(res.json<Problem>()).toMatchObject({ status: 403, title: "Forbidden" });
+
+      expect((await call("GET", `/employees/${employee.id}`)).json<Employee>().version).toBe(1);
+      expect((await call("GET", `/companies/${company.id}`)).json<Company>().employeeCount).toBe(1);
+    });
+
+    it("can view, create, edit and move Companies and Contact persons", async () => {
+      expect((await call("GET", "/companies")).statusCode).toBe(200);
+      expect((await call("GET", `/companies/${company.id}/employees`)).statusCode).toBe(200);
+      const other = await createCompany({ name: "Other GmbH" });
+      expect(
+        (await call("PATCH", `/companies/${company.id}`, { city: "Berlin", version: 1 }))
+          .statusCode,
+      ).toBe(200);
+      await createEmployee(company.id, { firstName: "Grace", lastName: "Hopper" });
+      const moved = await call("PATCH", `/employees/${employee.id}`, {
+        companyId: other.id,
+        version: 1,
+      });
+      expect(moved.statusCode).toBe(200);
+      expect(moved.json<Employee>().companyId).toBe(other.id);
+    });
+  });
 });

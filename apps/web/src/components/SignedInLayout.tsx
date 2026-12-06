@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, type ReactElement } from "react";
 import { api, ApiError } from "../api.ts";
+import { SignedInUserContext } from "../signedInUser.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 
 /** Where sign-in starts; the API brings the User back to `returnTo` afterwards. */
@@ -73,7 +74,9 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
         </button>
       </header>
       <main>
-        <Outlet />
+        <SignedInUserContext value={user}>
+          <Outlet />
+        </SignedInUserContext>
       </main>
     </>
   );

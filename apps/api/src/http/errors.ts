@@ -1,3 +1,5 @@
+import { roleLabels, type Role } from "@customcrm/shared";
+
 /**
  * An error that is safe to show to the client. Anything else becomes a generic 500.
  */
@@ -20,6 +22,13 @@ export const notFound = (what: string): HttpProblem =>
 
 export const unauthorized = (): HttpProblem =>
   new HttpProblem(401, "Unauthorized", "You are not signed in, or your session has ended.");
+
+export const roleRequired = (role: Role): HttpProblem =>
+  new HttpProblem(
+    403,
+    "Forbidden",
+    `Only a User with the ${roleLabels[role]} Role can do this. Ask one if it needs doing.`,
+  );
 
 export const missingCsrfHeader = (): HttpProblem =>
   new HttpProblem(403, "Forbidden", "The request was refused. Reload the page and try again.");

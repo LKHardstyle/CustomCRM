@@ -72,7 +72,10 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
     /** "Who am I": the signed-in User. */
     app.get(
       "/auth/me",
-      { schema: { response: { 200: sessionStatusSchema, ...errors } } },
+      {
+        config: { access: "member" },
+        schema: { response: { 200: sessionStatusSchema, ...errors } },
+      },
       (request) => ({ user: signedInUser(request) }),
     );
 
