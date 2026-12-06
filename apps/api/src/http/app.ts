@@ -1,0 +1,49 @@
+import helmet from "@fastify/helmet";
+import rateLimit from "@fastify/rate-limit";
+import Fastify, { type FastifyInstance } from "fastify";
+import {
+  serializerCompiler,
+  validatorCompiler,
+  type ZodTypeProvider,
+} from "fastify-type-provider-zod";
+import type { Env } from "../config/env.ts";
+import type { Db } from "../db/database.ts";
+import { healthRoutes } from "./health.ts";
+import { registerProblemHandlers } from "./problem.ts";
+
+export interface AppDeps {
+  env: Pick<Env, "LOG_LEVEL" | "NODE_ENV">;
+  db: Db;
+}
+
+export async function buildApp({ env, db }: AppDeps): Promise<FastifyInstance> {
+  const app = Fastify({
+    logger: {
+      level: env.LOG_LEVEL,
+      // Never log credentials or session tokens.
+      redact: ["req.headers.authorization", "req.headers.cookie", 'res.headers["set-cookie"]'],
+    },
+    // Behind a reverse proxy in production; trust only its forwarded headers.
+    trustProxy: env.NODE_ENV === "production",
+    bodyLimit: 1_048_576,
+    requestTimeout: 30_000,
+    genReqId: () => crypto.randomUUID(),
+  }).withTypeProvider<ZodTypeProvider>();
+
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+  registerProblemHandlers(app);
+
+  await app.register(helmet, {
+    // The API serves JSON only, so nothing may load or embed anything.
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+    },
+  });
+  await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
+
+  await app.register(healthRoutes(db), { prefix: "/api" });
+
+  return app;
+}

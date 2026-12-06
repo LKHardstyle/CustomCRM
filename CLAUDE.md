@@ -1,0 +1,10 @@
+# CustomCRM: rules for contributors (human and AI)
+
+- TypeScript strict; no `any`, no non-null assertions, no disabled lint rules without a written reason.
+- Every API route declares Zod schemas for params, query, body and responses. Shared shapes go in `packages/shared`.
+- Errors are RFC 9457 problem responses. Never leak stack traces or SQL to clients.
+- SQL only through Kysely; never build SQL from strings. Schema changes are new files in `apps/api/src/db/migrations/NNNN_name.sql`; never edit an applied migration.
+- Tests first for domain logic. Database behaviour is tested against real Postgres, not mocks.
+- Never skip or weaken a test to make CI pass.
+- Run `pnpm check` before pushing.
+- Pin exact dependency versions; justify each new dependency in the PR.
