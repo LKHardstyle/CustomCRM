@@ -1,4 +1,6 @@
-import { Kysely, PostgresDialect } from "kysely";
+import { createDb, type Db } from "../src/db/database.ts";
+import { MIGRATIONS_DIR, migrate } from "../src/db/migrate.ts";
+import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 
 /**
@@ -17,4 +19,31 @@ export function createTestDb(url: string): Kysely<unknown> {
   return new Kysely<unknown>({
     dialect: new PostgresDialect({ pool: new pg.Pool({ connectionString: url, max: 4 }) }),
   });
+}
+
+/**
+ * Creates an isolated, fully migrated schema so each test file starts from an empty database
+ * and files never see each other's data.
+ */
+export async function createMigratedSchema(url: string): Promise<{
+  db: Db;
+  cleanup: () => Promise<void>;
+}> {
+  const schema = `test_${crypto.randomUUID().replaceAll("-", "")}`;
+  const admin = createTestDb(url);
+  await sql`create schema ${sql.id(schema)}`.execute(admin);
+
+  const scoped = new URL(url);
+  scoped.searchParams.set("options", `-c search_path=${schema}`);
+  const db = createDb(scoped.toString());
+  await migrate(db, MIGRATIONS_DIR);
+
+  return {
+    db,
+    cleanup: async () => {
+      await db.destroy();
+      await sql`drop schema ${sql.id(schema)} cascade`.execute(admin);
+      await admin.destroy();
+    },
+  };
 }

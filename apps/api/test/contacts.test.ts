@@ -1,0 +1,284 @@
+import type { Company, Employee, Problem } from "@customcrm/shared";
+import type { FastifyInstance, LightMyRequestResponse } from "fastify";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { sql } from "kysely";
+import type { Db } from "../src/db/database.ts";
+import { buildApp } from "../src/http/app.ts";
+import { createMigratedSchema, testDatabaseUrl } from "./db.ts";
+
+const url = testDatabaseUrl();
+const MISSING_ID = "00000000-0000-4000-8000-000000000000";
+
+describe.runIf(url)("contacts API", () => {
+  let app: FastifyInstance;
+  let db: Db;
+  let cleanup: () => Promise<void>;
+
+  beforeAll(async () => {
+    ({ db, cleanup } = await createMigratedSchema(url ?? ""));
+    app = await buildApp({ env: { LOG_LEVEL: "silent", NODE_ENV: "test" }, db });
+  });
+  afterAll(async () => {
+    await app.close();
+    await cleanup();
+  });
+  beforeEach(async () => {
+    await sql`truncate employees, companies`.execute(db);
+  });
+
+  async function call(
+    method: "GET" | "POST" | "PATCH" | "DELETE",
+    path: string,
+    payload?: unknown,
+  ): Promise<LightMyRequestResponse> {
+    return app.inject({
+      method,
+      url: `/api${path}`,
+      ...(payload === undefined ? {} : { payload: payload as object }),
+    });
+  }
+
+  async function createCompany(body: Record<string, unknown> = {}): Promise<Company> {
+    const res = await call("POST", "/companies", { name: "Acme GmbH", ...body });
+    expect(res.statusCode).toBe(201);
+    return res.json<Company>();
+  }
+
+  async function createEmployee(
+    companyId: string,
+    body: Record<string, unknown> = {},
+  ): Promise<Employee> {
+    const res = await call("POST", `/companies/${companyId}/employees`, {
+      firstName: "Ada",
+      lastName: "Lovelace",
+      ...body,
+    });
+    expect(res.statusCode).toBe(201);
+    return res.json<Employee>();
+  }
+
+  describe("companies", () => {
+    it("creates a company and reads it back", async () => {
+      const created = await createCompany({ city: "Berlin", vatId: "DE 123456789" });
+      expect(created).toMatchObject({
+        name: "Acme GmbH",
+        city: "Berlin",
+        vatId: "DE123456789",
+        employeeCount: 0,
+        version: 1,
+      });
+
+      const res = await call("GET", `/companies/${created.id}`);
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toEqual(created);
+    });
+
+    it("rejects invalid input with field errors", async () => {
+      const res = await call("POST", "/companies", { name: "", website: "javascript:alert(1)" });
+      expect(res.statusCode).toBe(400);
+      const problem = res.json<Problem>();
+      expect(problem.errors?.map((e) => e.path).sort()).toEqual(["/name", "/website"]);
+    });
+
+    it("rejects a second active company with the same name, ignoring case", async () => {
+      await createCompany({ name: "Acme" });
+      const res = await call("POST", "/companies", { name: "ACME" });
+      expect(res.statusCode).toBe(409);
+      expect(res.json<Problem>().detail).toMatch(/already exists/);
+    });
+
+    it("lists companies alphabetically with search and paging", async () => {
+      await createCompany({ name: "Zeta" });
+      await createCompany({ name: "alpha" });
+      await createCompany({ name: "Beta", city: "Hamburg" });
+
+      const all = await call("GET", "/companies");
+      expect(all.json<{ items: Company[]; total: number }>()).toMatchObject({ total: 3 });
+      expect(all.json<{ items: Company[] }>().items.map((c) => c.name)).toEqual([
+        "alpha",
+        "Beta",
+        "Zeta",
+      ]);
+
+      const page = await call("GET", "/companies?limit=1&offset=1");
+      expect(page.json<{ items: Company[] }>().items.map((c) => c.name)).toEqual(["Beta"]);
+
+      const search = await call("GET", "/companies?search=hamb");
+      expect(search.json<{ items: Company[] }>().items.map((c) => c.name)).toEqual(["Beta"]);
+    });
+
+    it("treats search wildcards as plain text", async () => {
+      await createCompany({ name: "100% Solutions" });
+      await createCompany({ name: "1000 Things" });
+      const res = await call("GET", `/companies?search=${encodeURIComponent("100%")}`);
+      expect(res.json<{ items: Company[] }>().items.map((c) => c.name)).toEqual(["100% Solutions"]);
+    });
+
+    it("updates with optimistic locking", async () => {
+      const company = await createCompany();
+      const first = await call("PATCH", `/companies/${company.id}`, {
+        city: "Munich",
+        version: 1,
+      });
+      expect(first.statusCode).toBe(200);
+      expect(first.json<Company>()).toMatchObject({ city: "Munich", version: 2 });
+
+      const stale = await call("PATCH", `/companies/${company.id}`, { city: "Köln", version: 1 });
+      expect(stale.statusCode).toBe(409);
+
+      const cleared = await call("PATCH", `/companies/${company.id}`, { city: "", version: 2 });
+      expect(cleared.json<Company>().city).toBeNull();
+    });
+
+    it("archives a company together with its employees", async () => {
+      const company = await createCompany();
+      const employee = await createEmployee(company.id);
+
+      const res = await call("POST", `/companies/${company.id}/archive`, { version: 1 });
+      expect(res.statusCode).toBe(204);
+
+      expect((await call("GET", `/companies/${company.id}`)).statusCode).toBe(404);
+      expect((await call("GET", `/employees/${employee.id}`)).statusCode).toBe(404);
+      expect((await call("GET", "/companies")).json<{ total: number }>().total).toBe(0);
+
+      // The data is retained, only hidden.
+      const rows = await db.selectFrom("employees").select("archived_at").execute();
+      expect(rows[0]?.archived_at).toBeInstanceOf(Date);
+    });
+
+    it("frees the name of an archived company for reuse", async () => {
+      const company = await createCompany({ name: "Acme" });
+      await call("POST", `/companies/${company.id}/archive`, { version: 1 });
+      await createCompany({ name: "Acme" });
+    });
+
+    it("refuses to archive with a stale version", async () => {
+      const company = await createCompany();
+      await call("PATCH", `/companies/${company.id}`, { city: "Berlin", version: 1 });
+      const res = await call("POST", `/companies/${company.id}/archive`, { version: 1 });
+      expect(res.statusCode).toBe(409);
+    });
+
+    it("answers 404 for unknown and 400 for malformed ids", async () => {
+      expect((await call("GET", `/companies/${MISSING_ID}`)).statusCode).toBe(404);
+      expect((await call("GET", "/companies/not-a-uuid")).statusCode).toBe(400);
+    });
+  });
+
+  describe("employees", () => {
+    it("adds employees to a company and lists them by name", async () => {
+      const company = await createCompany();
+      await createEmployee(company.id, { firstName: "Grace", lastName: "Hopper" });
+      await createEmployee(company.id, {
+        firstName: "Ada",
+        lastName: "Lovelace",
+        email: "ADA@example.com",
+      });
+
+      const list = await call("GET", `/companies/${company.id}/employees`);
+      expect(list.statusCode).toBe(200);
+      const page = list.json<{ items: Employee[]; total: number }>();
+      expect(page.total).toBe(2);
+      expect(page.items.map((e) => e.lastName)).toEqual(["Hopper", "Lovelace"]);
+      expect(page.items[1]?.email).toBe("ada@example.com");
+
+      const refreshed = await call("GET", `/companies/${company.id}`);
+      expect(refreshed.json<Company>().employeeCount).toBe(2);
+    });
+
+    it("does not add employees to unknown or archived companies", async () => {
+      const missing = await call("POST", `/companies/${MISSING_ID}/employees`, {
+        firstName: "A",
+        lastName: "B",
+      });
+      expect(missing.statusCode).toBe(404);
+
+      const company = await createCompany();
+      await call("POST", `/companies/${company.id}/archive`, { version: 1 });
+      const archived = await call("POST", `/companies/${company.id}/employees`, {
+        firstName: "A",
+        lastName: "B",
+      });
+      expect(archived.statusCode).toBe(404);
+    });
+
+    it("rejects a duplicate email among active people", async () => {
+      const company = await createCompany();
+      await createEmployee(company.id, { email: "ada@example.com" });
+      const res = await call("POST", `/companies/${company.id}/employees`, {
+        firstName: "Other",
+        lastName: "Person",
+        email: "Ada@Example.com",
+      });
+      expect(res.statusCode).toBe(409);
+    });
+
+    it("moves a person to another company (job change)", async () => {
+      const from = await createCompany({ name: "Old Corp" });
+      const to = await createCompany({ name: "New Corp" });
+      const employee = await createEmployee(from.id);
+
+      const res = await call("PATCH", `/employees/${employee.id}`, {
+        companyId: to.id,
+        jobTitle: "CTO",
+        version: 1,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(res.json<Employee>()).toMatchObject({ companyId: to.id, jobTitle: "CTO", version: 2 });
+
+      expect(
+        (await call("GET", `/companies/${from.id}/employees`)).json<{ total: number }>().total,
+      ).toBe(0);
+      expect(
+        (await call("GET", `/companies/${to.id}/employees`)).json<{ total: number }>().total,
+      ).toBe(1);
+    });
+
+    it("cannot move a person to an archived company", async () => {
+      const from = await createCompany({ name: "Old Corp" });
+      const to = await createCompany({ name: "Gone Corp" });
+      await call("POST", `/companies/${to.id}/archive`, { version: 1 });
+      const employee = await createEmployee(from.id);
+
+      const res = await call("PATCH", `/employees/${employee.id}`, {
+        companyId: to.id,
+        version: 1,
+      });
+      expect(res.statusCode).toBe(404);
+    });
+
+    it("updates with optimistic locking", async () => {
+      const company = await createCompany();
+      const employee = await createEmployee(company.id);
+      await call("PATCH", `/employees/${employee.id}`, { phone: "+49 30 1234", version: 1 });
+      const stale = await call("PATCH", `/employees/${employee.id}`, {
+        phone: "+49 30 9999",
+        version: 1,
+      });
+      expect(stale.statusCode).toBe(409);
+    });
+
+    it("archives a single person", async () => {
+      const company = await createCompany();
+      const employee = await createEmployee(company.id);
+      const res = await call("POST", `/employees/${employee.id}/archive`, { version: 1 });
+      expect(res.statusCode).toBe(204);
+      expect((await call("GET", `/employees/${employee.id}`)).statusCode).toBe(404);
+      expect((await call("GET", `/companies/${company.id}`)).json<Company>().employeeCount).toBe(0);
+    });
+
+    it("serialises concurrent edits so exactly one wins", async () => {
+      const company = await createCompany();
+      const employee = await createEmployee(company.id);
+      const results = await Promise.all(
+        Array.from({ length: 5 }, (_, i) =>
+          call("PATCH", `/employees/${employee.id}`, {
+            jobTitle: `Title ${String(i)}`,
+            version: 1,
+          }),
+        ),
+      );
+      expect(results.map((r) => r.statusCode).sort()).toEqual([200, 409, 409, 409, 409]);
+    });
+  });
+});
