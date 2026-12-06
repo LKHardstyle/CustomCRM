@@ -1,4 +1,5 @@
 import {
+  ARCHIVE_ROLE,
   archiveSchema,
   companyCreateSchema,
   companyPageSchema,
@@ -25,9 +26,9 @@ const errors = {
   409: problemSchema,
 };
 
-/** Members work with Companies and Contact persons; archiving can't easily be undone. */
-const member = { access: "member" } as const;
-const admin = { access: "admin" } as const;
+/** Members work with Companies and Contact persons; archiving needs a higher Role. */
+const memberAccess = { access: "member" } as const;
+const archiveAccess = { access: ARCHIVE_ROLE };
 
 export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
   return (app, _options, done) => {
@@ -36,7 +37,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.get(
       "/companies",
       {
-        config: member,
+        config: memberAccess,
         schema: { querystring: listQuerySchema, response: { 200: companyPageSchema, ...errors } },
       },
       (request) => repo.listCompanies(db, request.query),
@@ -45,7 +46,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.post(
       "/companies",
       {
-        config: member,
+        config: memberAccess,
         schema: { body: companyCreateSchema, response: { 201: companySchema, ...errors } },
       },
       async (request, reply) => reply.code(201).send(await repo.createCompany(db, request.body)),
@@ -54,7 +55,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.get(
       "/companies/:id",
       {
-        config: member,
+        config: memberAccess,
         schema: { params: idParamsSchema, response: { 200: companySchema, ...errors } },
       },
       (request) => repo.getCompany(db, request.params.id),
@@ -63,7 +64,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.patch(
       "/companies/:id",
       {
-        config: member,
+        config: memberAccess,
         schema: {
           params: idParamsSchema,
           body: companyUpdateSchema,
@@ -76,7 +77,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.post(
       "/companies/:id/archive",
       {
-        config: admin,
+        config: archiveAccess,
         schema: {
           params: idParamsSchema,
           body: archiveSchema,
@@ -94,7 +95,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.get(
       "/companies/:id/employees",
       {
-        config: member,
+        config: memberAccess,
         schema: {
           params: idParamsSchema,
           querystring: listQuerySchema,
@@ -107,7 +108,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.post(
       "/companies/:id/employees",
       {
-        config: member,
+        config: memberAccess,
         schema: {
           params: idParamsSchema,
           body: employeeCreateSchema,
@@ -121,7 +122,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.get(
       "/employees/:id",
       {
-        config: member,
+        config: memberAccess,
         schema: { params: idParamsSchema, response: { 200: employeeSchema, ...errors } },
       },
       (request) => repo.getEmployee(db, request.params.id),
@@ -130,7 +131,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.patch(
       "/employees/:id",
       {
-        config: member,
+        config: memberAccess,
         schema: {
           params: idParamsSchema,
           body: employeeUpdateSchema,
@@ -143,7 +144,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.post(
       "/employees/:id/archive",
       {
-        config: admin,
+        config: archiveAccess,
         schema: {
           params: idParamsSchema,
           body: archiveSchema,

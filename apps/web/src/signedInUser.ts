@@ -1,4 +1,4 @@
-import type { User } from "@customcrm/shared";
+import { ARCHIVE_ROLE, roleIncludes, type User } from "@customcrm/shared";
 import { createContext, useContext } from "react";
 
 /** The signed-in User, provided by the signed-in layout to every page inside it. */
@@ -10,7 +10,7 @@ export function useSignedInUser(): User {
   return user;
 }
 
-/** Archiving can't easily be undone, so only Admins may do it. */
+/** Whether the signed-in User may archive (the same rule the API enforces). */
 export function useCanArchive(): boolean {
-  return useSignedInUser().role === "admin";
+  return roleIncludes(useSignedInUser().role, ARCHIVE_ROLE);
 }

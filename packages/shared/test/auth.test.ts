@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { safeReturnPath } from "../src/auth.ts";
+import { ARCHIVE_ROLE, roleIncludes, safeReturnPath } from "../src/auth.ts";
 
 describe("safeReturnPath", () => {
   it("keeps a path within the app, with its query and fragment", () => {
@@ -21,5 +21,19 @@ describe("safeReturnPath", () => {
 
   it("falls back to the start page for an overlong path", () => {
     expect(safeReturnPath(`/${"a".repeat(3000)}`)).toBe("/");
+  });
+});
+
+describe("roleIncludes", () => {
+  it("lets an Admin do everything a Member can, but not the reverse", () => {
+    expect(roleIncludes("admin", "member")).toBe(true);
+    expect(roleIncludes("admin", "admin")).toBe(true);
+    expect(roleIncludes("member", "member")).toBe(true);
+    expect(roleIncludes("member", "admin")).toBe(false);
+  });
+
+  it("keeps archiving for Admins", () => {
+    expect(roleIncludes("member", ARCHIVE_ROLE)).toBe(false);
+    expect(roleIncludes("admin", ARCHIVE_ROLE)).toBe(true);
   });
 });

@@ -7,6 +7,20 @@ export type Role = z.infer<typeof roleSchema>;
 
 export const roleLabels: Record<Role, string> = { member: "Member", admin: "Admin" };
 
+/** Each Role and the Roles it includes: an Admin can do everything a Member can. */
+const ROLE_INCLUDES: Record<Role, readonly Role[]> = {
+  member: ["member"],
+  admin: ["member", "admin"],
+};
+
+/** Whether a User with `role` may do what needs `required`. */
+export function roleIncludes(role: Role, required: Role): boolean {
+  return ROLE_INCLUDES[role].includes(required);
+}
+
+/** Archiving can't easily be undone, so it needs the Admin Role. */
+export const ARCHIVE_ROLE: Role = "admin";
+
 /** The signed-in User, as the API shows them. */
 export const userSchema = z.object({
   id: idSchema,

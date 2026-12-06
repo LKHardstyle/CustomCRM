@@ -306,14 +306,19 @@ describe.runIf(url)("contacts API", () => {
       expect(res.json<Problem>()).toMatchObject({ status: 403, title: "Forbidden" });
       expect(res.json<Problem>().detail).toMatch(/Admin/);
 
-      expect((await call("GET", `/companies/${company.id}`)).statusCode).toBe(200);
-      expect((await call("GET", `/employees/${employee.id}`)).statusCode).toBe(200);
+      const after = await call("GET", `/companies/${company.id}`);
+      expect(after.json<Company>()).toMatchObject({ version: 1, employeeCount: 1 });
+      expect((await call("GET", `/employees/${employee.id}`)).json<Employee>().version).toBe(1);
     });
 
     it("cannot archive a Contact person, and nothing changes", async () => {
       const res = await call("POST", `/employees/${employee.id}/archive`, { version: 1 });
       expect(res.statusCode).toBe(403);
-      expect((await call("GET", `/employees/${employee.id}`)).statusCode).toBe(200);
+      expect(res.headers["content-type"]).toContain("application/problem+json");
+      expect(res.json<Problem>()).toMatchObject({ status: 403, title: "Forbidden" });
+
+      expect((await call("GET", `/employees/${employee.id}`)).json<Employee>().version).toBe(1);
+      expect((await call("GET", `/companies/${company.id}`)).json<Company>().employeeCount).toBe(1);
     });
 
     it("can view, create, edit and move Companies and Contact persons", async () => {

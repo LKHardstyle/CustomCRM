@@ -1,4 +1,10 @@
-import { CSRF_HEADER, CSRF_HEADER_VALUE, type Role, type User } from "@customcrm/shared";
+import {
+  CSRF_HEADER,
+  CSRF_HEADER_VALUE,
+  roleIncludes,
+  type Role,
+  type User,
+} from "@customcrm/shared";
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../db/database.ts";
 import { missingCsrfHeader, roleRequired, unauthorized } from "../http/errors.ts";
@@ -12,12 +18,6 @@ export const SESSION_COOKIE = "crm_session";
  * start otherwise, so the rule for each route is always written next to the route.
  */
 export type Access = "public" | Role;
-
-/** Each Role and the Roles it includes. */
-const GRANTS: Record<Role, readonly Role[]> = {
-  member: ["member"],
-  admin: ["member", "admin"],
-};
 
 declare module "fastify" {
   interface FastifyContextConfig {
@@ -59,7 +59,7 @@ export function registerGuard(app: FastifyInstance, db: Db): void {
     const sessionId = request.cookies[SESSION_COOKIE];
     const user = sessionId === undefined ? undefined : await findSessionUser(db, sessionId);
     if (user === undefined) throw unauthorized();
-    if (!GRANTS[user.role].includes(access)) throw roleRequired(access);
+    if (!roleIncludes(user.role, access)) throw roleRequired(access);
     request.user = user;
   });
 }

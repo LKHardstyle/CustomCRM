@@ -1,4 +1,4 @@
-import type { Role } from "@customcrm/shared";
+import { roleLabels, type Role } from "@customcrm/shared";
 
 /**
  * An error that is safe to show to the client. Anything else becomes a generic 500.
@@ -27,9 +27,7 @@ export const roleRequired = (role: Role): HttpProblem =>
   new HttpProblem(
     403,
     "Forbidden",
-    role === "admin"
-      ? "Only an Admin can do this. Ask an Admin if it needs doing."
-      : "You are not allowed to do this.",
+    `Only a User with the ${roleLabels[role]} Role can do this. Ask one if it needs doing.`,
   );
 
 export const missingCsrfHeader = (): HttpProblem =>
