@@ -8,3 +8,13 @@
 - Never skip or weaken a test to make CI pass.
 - Run `pnpm check` before pushing.
 - Pin exact dependency versions; justify each new dependency in the PR.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues for `LKHardstyle/CustomCRM`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` and `docs/adr/` at the repo root, plus feature rules in `docs/domain/`. See `docs/agents/domain.md`.
