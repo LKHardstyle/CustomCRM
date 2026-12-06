@@ -6,6 +6,7 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
+import { contactsRoutes } from "../contacts/routes.ts";
 import type { Env } from "../config/env.ts";
 import type { Db } from "../db/database.ts";
 import { healthRoutes } from "./health.ts";
@@ -44,6 +45,7 @@ export async function buildApp({ env, db }: AppDeps): Promise<FastifyInstance> {
   await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
 
   await app.register(healthRoutes(db), { prefix: "/api" });
+  await app.register(contactsRoutes(db), { prefix: "/api" });
 
   return app;
 }

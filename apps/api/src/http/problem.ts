@@ -1,6 +1,7 @@
 import type { Problem } from "@customcrm/shared";
 import type { FastifyError, FastifyInstance } from "fastify";
 import { hasZodFastifySchemaValidationErrors } from "fastify-type-provider-zod";
+import { HttpProblem } from "./errors.ts";
 
 /**
  * Maps every error to an RFC 9457 problem response.
@@ -17,7 +18,18 @@ export function registerProblemHandlers(app: FastifyInstance): void {
     return reply.code(404).type("application/problem+json").send(body);
   });
 
-  app.setErrorHandler((error: FastifyError, request, reply) => {
+  app.setErrorHandler((error: FastifyError | HttpProblem, request, reply) => {
+    if (error instanceof HttpProblem) {
+      const body: Problem = {
+        type: "about:blank",
+        title: error.title,
+        status: error.status,
+        ...(error.detail === undefined ? {} : { detail: error.detail }),
+        instance: request.url,
+      };
+      return reply.code(error.status).type("application/problem+json").send(body);
+    }
+
     if (hasZodFastifySchemaValidationErrors(error)) {
       const body: Problem = {
         type: "about:blank",
