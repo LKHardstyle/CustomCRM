@@ -1,6 +1,5 @@
 import {
   devSignInSchema,
-  IDLE_LIMIT_SECONDS,
   problemSchema,
   safeReturnPath,
   sessionStatusSchema,
@@ -10,18 +9,11 @@ import type { CookieSerializeOptions } from "@fastify/cookie";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import type { Db } from "../db/database.ts";
 import { HttpProblem } from "../http/errors.ts";
-import { EntraUnavailable, roleFromGroups, type EntraSignIn } from "./entra.ts";
+import { EntraUnavailable, type EntraSignIn } from "./entra.ts";
 import { SESSION_COOKIE, signedInSession } from "./guard.ts";
-import { createRefreshTokenBox, createSecretBox } from "./secret-box.ts";
-import {
-  deactivateUser,
-  endSession,
-  idleSecondsLeft,
-  recordSignIn,
-  startSession,
-} from "./sessions.ts";
+import { createSecretBox } from "./secret-box.ts";
+import type { Sessions } from "./sessions.ts";
 
 export interface AuthOptions {
   /** Send cookies only over HTTPS (production). */
@@ -75,7 +67,7 @@ function sameText(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZod {
+export function authRoutes(sessions: Sessions, options: AuthOptions): FastifyPluginCallbackZod {
   const cookieOptions: CookieSerializeOptions = {
     path: "/",
     httpOnly: true,
@@ -91,8 +83,6 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
   const { entra } = options;
   const pendingBox =
     entra === undefined ? undefined : createSecretBox(entra.sessionSecret, "sign-in cookie");
-  const refreshTokenBox =
-    entra === undefined ? undefined : createRefreshTokenBox(entra.sessionSecret);
 
   return (app, _options, done) => {
     /**
@@ -140,7 +130,7 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
       },
     );
 
-    if (entra !== undefined && pendingBox !== undefined && refreshTokenBox !== undefined) {
+    if (entra !== undefined && pendingBox !== undefined) {
       /**
        * Entra sends the browser back here. Whatever goes wrong, the User lands on a page of
        * the web app, never on an error document, and nothing from the request is echoed.
@@ -184,28 +174,16 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
             return fail(reason);
           }
 
-          const { identity } = result;
-          const role = roleFromGroups(identity.groupIds, entra);
-          if (role === undefined) {
-            await deactivateUser(db, identity.entraObjectId);
+          const started = await sessions.startFromEntra(result);
+          if (started.status === "no-access") {
             request.log.info("Sign-in refused: not in the CRM group");
             return reply.redirect("/no-access");
           }
-
-          const user = await recordSignIn(db, {
-            entraObjectId: identity.entraObjectId,
-            displayName: identity.displayName,
-            email: identity.email,
-            role,
-          });
-          const sessionId = await startSession(
-            db,
-            user.id,
-            options.clock(),
-            refreshTokenBox.seal(result.refreshToken),
-          );
-          request.log.info({ userId: user.id, role }, "Signed in");
-          return reply.setCookie(SESSION_COOKIE, sessionId, cookieOptions).redirect(returnTo);
+          const { user } = started;
+          request.log.info({ userId: user.id, role: user.role }, "Signed in");
+          return reply
+            .setCookie(SESSION_COOKIE, started.sessionId, cookieOptions)
+            .redirect(returnTo);
         },
       );
     }
@@ -219,11 +197,8 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
           schema: { body: devSignInSchema, response: { 200: sessionStatusSchema, ...errors } },
         },
         async (request, reply) => {
-          const user = await recordSignIn(db, request.body);
-          const sessionId = await startSession(db, user.id, options.clock());
-          return reply
-            .setCookie(SESSION_COOKIE, sessionId, cookieOptions)
-            .send({ user, idleExpiresInSeconds: IDLE_LIMIT_SECONDS });
+          const { sessionId, ...status } = await sessions.startDevelopment(request.body);
+          return reply.setCookie(SESSION_COOKIE, sessionId, cookieOptions).send(status);
         },
       );
     }
@@ -238,10 +213,7 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
         config: { access: "member", activity: false },
         schema: { response: { 200: sessionStatusSchema, 503: problemSchema, ...errors } },
       },
-      (request) => {
-        const { user, idleExpiresAt } = signedInSession(request);
-        return { user, idleExpiresInSeconds: idleSecondsLeft(idleExpiresAt, options.clock()) };
-      },
+      (request) => signedInSession(request),
     );
 
     /** Ends this device's session only. The User's other devices stay signed in. */
@@ -250,7 +222,7 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
       { config: { access: "public" }, schema: { response: { 204: z.null(), ...errors } } },
       async (request, reply) => {
         const sessionId = request.cookies[SESSION_COOKIE];
-        if (sessionId !== undefined) await endSession(db, sessionId);
+        if (sessionId !== undefined) await sessions.end(sessionId);
         return reply.clearCookie(SESSION_COOKIE, cookieOptions).code(204).send(null);
       },
     );

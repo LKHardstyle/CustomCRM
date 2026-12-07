@@ -112,6 +112,16 @@ export function entraSignInFor(fake: FakeEntra): EntraSignIn {
   };
 }
 
+/** A whole sign-in at (fake) Entra as `identity`, without the CRM: what Entra reports back. */
+export async function completedSignIn(
+  fake: FakeEntra,
+  identity: EntraIdentity = GRACE,
+): Promise<{ identity: EntraIdentity; refreshToken: string }> {
+  fake.next = identity;
+  const { pending } = await fake.beginSignIn();
+  return fake.completeSignIn(fake.issueCode(pending.state), pending);
+}
+
 /** The cookies a response sets, as a cookie jar to send with the next request. */
 export function jarOf(res: LightMyRequestResponse): Record<string, string> {
   return Object.fromEntries(res.cookies.map((c) => [c.name, c.value]));

@@ -23,8 +23,12 @@ A member of the team who signs in to the CRM.
 _Avoid_: Account, Member, Staff, Employee
 
 **Deactivated**:
-The state of a **User** who no longer has access to the CRM but is still remembered as the person behind their past work. A **Deactivated** User becomes active again by signing in once they have access again.
+The state of a **User** who has lost access to the CRM (disabled or deleted in Entra, unassigned from the app, or removed from the CRM group) but is still remembered as the person behind their past work. A **Deactivated** User becomes active again by signing in once they have access again.
 _Avoid_: Archived, Deleted, Disabled
+
+**Session**:
+One signed-in browser of a **User**, which ends when the User signs out, after an hour without activity, when Entra asks the User to sign in again, or when the User is **Deactivated**. A User can have several at once.
+_Avoid_: Login, Sign-in (that is the act of starting one)
 
 **Role**:
 What a **User** is allowed to do in the CRM. Every **User** has exactly one: **Member** or **Admin**.
