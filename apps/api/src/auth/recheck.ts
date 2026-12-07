@@ -78,7 +78,8 @@ export function createRecheck(db: Db, entra: EntraSignIn): Recheck {
     const role =
       result.access === "granted" ? roleFromGroups(result.identity.groupIds, entra) : undefined;
     if (result.access === "lost" || role === undefined) {
-      // Disabled, deleted, or removed from the CRM group: every session of the User ends.
+      // Disabled, deleted, unassigned from the app, or removed from the CRM group: every session
+      // of the User ends.
       await deactivateUser(db, state.entraObjectId);
       return undefined;
     }

@@ -31,7 +31,7 @@ export interface PendingSignIn {
 
 export type RecheckResult =
   | { access: "granted"; identity: EntraIdentity; refreshToken: string }
-  /** The User no longer has access: disabled or deleted in Entra. */
+  /** The User no longer has access: disabled or deleted in Entra, or unassigned from the app. */
   | { access: "lost" }
   /**
    * Entra won't renew this session but says nothing about access (a password change, a sign-in
