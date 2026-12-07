@@ -58,7 +58,18 @@ const tokenSchema = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().min(1),
 });
-const tokenErrorSchema = z.object({ error: z.string() });
+/** Entra adds numeric AADSTS codes to the OAuth error; they say more than the error alone. */
+const tokenErrorSchema = z.object({
+  error: z.string(),
+  error_codes: z.array(z.number()).optional().catch(undefined),
+});
+
+/**
+ * AADSTS codes that mean the User has lost access: disabled (50057), deleted (50034), or no
+ * longer assigned to the app (50105). Any other refusal of a refresh token only means the User
+ * must sign in again (a password change, a sign-in policy, revoked sessions, MFA required).
+ */
+const LOST_ACCESS_CODES = new Set([50057, 50034, 50105]);
 
 const jwtHeaderSchema = z.object({ alg: z.literal("RS256"), kid: z.string().min(1) });
 
@@ -245,7 +256,10 @@ export function createEntraOidcConnection(settings: EntraOidcSettings): EntraOid
    */
   async function redeem(
     grant: Record<string, string>,
-  ): Promise<{ ok: true; token: z.infer<typeof tokenSchema> } | { ok: false; error: string }> {
+  ): Promise<
+    | { ok: true; token: z.infer<typeof tokenSchema> }
+    | { ok: false; error: string; codes: readonly number[] }
+  > {
     const { token_endpoint } = await discover();
     const res = await call(token_endpoint, {
       method: "POST",
@@ -267,7 +281,12 @@ export function createEntraOidcConnection(settings: EntraOidcSettings): EntraOid
       return { ok: true, token: parsed.data };
     }
     if (res.status >= 500) throw new EntraUnavailable(`Entra answered ${String(res.status)}`);
-    return { ok: false, error: tokenErrorSchema.safeParse(body).data?.error ?? "unknown_error" };
+    const refusal = tokenErrorSchema.safeParse(body).data;
+    return {
+      ok: false,
+      error: refusal?.error ?? "unknown_error",
+      codes: refusal?.error_codes ?? [],
+    };
   }
 
   /** Errors that mean "this User or session is refused", not "the CRM is misconfigured". */
@@ -323,7 +342,10 @@ export function createEntraOidcConnection(settings: EntraOidcSettings): EntraOid
     async recheck(refreshToken): Promise<RecheckResult> {
       const result = await redeem({ grant_type: "refresh_token", refresh_token: refreshToken });
       if (!result.ok) {
-        if (REFUSALS.has(result.error)) return { access: "ended" };
+        if (REFUSALS.has(result.error)) {
+          const lost = result.codes.some((code) => LOST_ACCESS_CODES.has(code));
+          return { access: lost ? "lost" : "sign-in-again" };
+        }
         // A misconfiguration must not sign everyone out: treat it like an outage.
         throw new EntraUnavailable(`Entra refused the CRM (${result.error})`);
       }

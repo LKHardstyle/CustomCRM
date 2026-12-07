@@ -35,8 +35,11 @@ export class FakeEntra implements EntraConnection {
   /** The refresh tokens handed out, newest last. */
   readonly refreshTokens: string[] = [];
   completedSignIns = 0;
-  /** What the next recheck answers: still has access (as `next`), no longer, or an outage. */
-  recheckAnswer: "granted" | "ended" | Error = "granted";
+  /**
+   * What the next recheck answers: still has access (as `next`), lost access, must sign in
+   * again, or an outage.
+   */
+  recheckAnswer: RecheckResult["access"] | Error = "granted";
   /** The refresh tokens each recheck was asked with, oldest first. */
   readonly rechecked: string[] = [];
 
@@ -81,15 +84,16 @@ export class FakeEntra implements EntraConnection {
   }
 
   /**
-   * Asks the fake whether a session is still good. A refresh token it never handed out is
-   * refused like Entra refuses it. Otherwise it answers with `recheckAnswer`; "granted"
-   * reports `next` and hands out a new (rotated) refresh token.
+   * Asks the fake whether a session is still good. It answers with `recheckAnswer`; "granted"
+   * reports `next` and hands out a new (rotated) refresh token. A refresh token it never handed
+   * out is refused like Entra refuses it: sign in again.
    */
   recheck(refreshToken: string): Promise<RecheckResult> {
     this.rechecked.push(refreshToken);
     if (this.recheckAnswer instanceof Error) return Promise.reject(this.recheckAnswer);
-    if (this.recheckAnswer === "ended" || !this.refreshTokens.includes(refreshToken)) {
-      return Promise.resolve({ access: "ended" });
+    if (this.recheckAnswer !== "granted") return Promise.resolve({ access: this.recheckAnswer });
+    if (!this.refreshTokens.includes(refreshToken)) {
+      return Promise.resolve({ access: "sign-in-again" });
     }
     const rotated = `refresh-token-${randomUUID()}`;
     this.refreshTokens.push(rotated);

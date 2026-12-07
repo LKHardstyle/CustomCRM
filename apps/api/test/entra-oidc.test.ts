@@ -325,14 +325,25 @@ describe("Entra connection over OIDC", () => {
       });
     });
 
-    it("reports the session as ended when Entra won't redeem the refresh token", async () => {
+    it.each([
+      ["disabled", 50057],
+      ["deleted", 50034],
+      ["no longer assigned to the app", 50105],
+    ])("reports lost access when Entra says the User is %s", async (_, code) => {
       provider.tokenResponse = () =>
-        Response.json({ error: "invalid_grant", error_codes: [50057] }, { status: 400 });
-      expect(await entra.recheck("old-refresh-token")).toEqual({ access: "ended" });
+        Response.json({ error: "invalid_grant", error_codes: [code] }, { status: 400 });
+      expect(await entra.recheck("old-refresh-token")).toEqual({ access: "lost" });
+    });
 
-      provider.tokenResponse = () =>
-        Response.json({ error: "interaction_required" }, { status: 400 });
-      expect(await entra.recheck("old-refresh-token")).toEqual({ access: "ended" });
+    it.each<[string, Record<string, unknown>]>([
+      ["after a password change", { error: "invalid_grant", error_codes: [50173] }],
+      ["after a sign-in frequency policy", { error: "invalid_grant", error_codes: [70043] }],
+      ["when MFA is now required", { error: "interaction_required", error_codes: [50076] }],
+      ["when Entra gives no error code", { error: "login_required" }],
+      ["when the error codes are not numbers", { error: "invalid_grant", error_codes: "50057" }],
+    ])("asks the User to sign in again %s", async (_, answer) => {
+      provider.tokenResponse = () => Response.json(answer, { status: 400 });
+      expect(await entra.recheck("old-refresh-token")).toEqual({ access: "sign-in-again" });
     });
 
     it("reports Entra as unavailable on an outage or a misconfiguration, never ending the session", async () => {
