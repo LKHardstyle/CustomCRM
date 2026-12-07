@@ -98,7 +98,7 @@ export async function deactivateUser(db: Db, entraObjectId: string): Promise<voi
 }
 
 /** Ends a session that can't be rechecked any more. The User's other sessions are untouched. */
-export async function endRecheckedSession(db: Db, state: RecheckState): Promise<void> {
+export async function endUncheckableSession(db: Db, state: RecheckState): Promise<void> {
   await db.deleteFrom("sessions").where("id_hash", "=", state.idHash).execute();
 }
 
@@ -120,7 +120,7 @@ export async function releaseRecheck(db: Db, state: RecheckState, claimedAt: Dat
 export async function applyRecheck(
   db: Db,
   state: RecheckState,
-  identity: Identity,
+  identity: Omit<Identity, "entraObjectId">,
   refreshTokenEncrypted: Buffer,
 ): Promise<User | undefined> {
   return db.transaction().execute(async (trx) => {
@@ -165,7 +165,7 @@ export interface RecheckState {
 }
 
 export interface ResumedSession extends ActiveSession {
-  recheck: RecheckState;
+  recheckState: RecheckState;
 }
 
 /** Whole seconds left until an active session reaches the idle limit. */
@@ -223,7 +223,7 @@ export async function resumeSession(
   return {
     user: toUser(row),
     idleExpiresAt: new Date(lastActivityAt.getTime() + IDLE_LIMIT_MS),
-    recheck: {
+    recheckState: {
       idHash,
       entraObjectId: row.entra_object_id,
       lastRecheckAt: row.last_recheck_at,

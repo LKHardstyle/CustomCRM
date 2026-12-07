@@ -5,7 +5,6 @@ import {
   safeReturnPath,
   sessionStatusSchema,
   signInQuerySchema,
-  type Role,
 } from "@customcrm/shared";
 import type { CookieSerializeOptions } from "@fastify/cookie";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
@@ -13,7 +12,7 @@ import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import type { Db } from "../db/database.ts";
 import { HttpProblem } from "../http/errors.ts";
-import { EntraUnavailable, type EntraConnection } from "./entra.ts";
+import { EntraUnavailable, roleFromGroups, type EntraSignIn } from "./entra.ts";
 import { SESSION_COOKIE, signedInSession } from "./guard.ts";
 import { createRefreshTokenBox, createSecretBox } from "./secret-box.ts";
 import {
@@ -24,17 +23,6 @@ import {
   startSession,
 } from "./sessions.ts";
 
-/** Sign-in through Entra ID: the connection, the two groups, and the secret for sealing. */
-export interface EntraSignIn {
-  connection: EntraConnection;
-  /** Members of this group may use the CRM. */
-  crmGroupId: string;
-  /** Members of this group who are also in the CRM group are Admins. */
-  adminGroupId: string;
-  /** Seals the refresh tokens and the sign-in cookie. */
-  sessionSecret: string;
-}
-
 export interface AuthOptions {
   /** Send cookies only over HTTPS (production). */
   secureCookies: boolean;
@@ -43,18 +31,6 @@ export interface AuthOptions {
   /** Real sign-in. When set, it is where sign-in goes. */
   entra: EntraSignIn | undefined;
   clock: () => Date;
-}
-
-/**
- * The access rule (ADR 0002): only CRM-group members get in; they are Admins if also in the
- * admin group. Being only in the admin group gives no access.
- */
-export function roleFromGroups(
-  groupIds: readonly string[],
-  groups: Pick<EntraSignIn, "crmGroupId" | "adminGroupId">,
-): Role | undefined {
-  if (!groupIds.includes(groups.crmGroupId)) return undefined;
-  return groupIds.includes(groups.adminGroupId) ? "admin" : "member";
 }
 
 /** Binds a sign-in in progress to the browser that started it. */

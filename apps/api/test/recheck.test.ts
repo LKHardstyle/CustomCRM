@@ -2,7 +2,7 @@ import type { Company, Problem, SessionStatus } from "@customcrm/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { EntraUnavailable } from "../src/auth/entra.ts";
+import { EntraRejected, EntraUnavailable } from "../src/auth/entra.ts";
 import { SESSION_COOKIE } from "../src/auth/guard.ts";
 import type { Db } from "../src/db/database.ts";
 import { buildApp } from "../src/http/app.ts";
@@ -167,6 +167,37 @@ describe.runIf(url)("10-minute recheck with Entra", () => {
     fake.recheckAnswer = "granted";
     expect((await companies(cookies)).statusCode).toBe(200);
     expect(fake.rechecked).toEqual([fromSignIn, fromSignIn]);
+  });
+
+  it.each<[string, (fake: FakeEntra) => void]>([
+    [
+      "Entra's answer fails its checks",
+      (f) => {
+        f.recheckAnswer = new EntraRejected("The ID token's signature is invalid");
+      },
+    ],
+    [
+      "Entra reports someone else",
+      (f) => {
+        f.next = { ...GRACE, entraObjectId: "someone-else", displayName: "Someone Else" };
+      },
+    ],
+  ])("ends only that session when %s", async (_, answerWrongly) => {
+    const laptop = sessionOf(await entraSignIn(app, fake));
+    at(5);
+    const desktop = sessionOf(await entraSignIn(app, fake));
+
+    at(10, 1);
+    answerWrongly(fake);
+    expect((await companies(laptop)).statusCode).toBe(401);
+    at(10, 2);
+    expect((await companies(laptop)).statusCode).toBe(401);
+    expect(fake.rechecked).toHaveLength(1);
+
+    // The User keeps their other session, unchanged.
+    const status = await app.inject({ method: "GET", url: "/api/auth/me", cookies: desktop });
+    expect(status.statusCode).toBe(200);
+    expect(status.json<SessionStatus>().user.displayName).toBe(GRACE.displayName);
   });
 
   it("ends a session whose refresh token can no longer be read", async () => {

@@ -10,7 +10,8 @@ import {
 } from "fastify-type-provider-zod";
 import { registerGuard } from "../auth/guard.ts";
 import { createRecheck } from "../auth/recheck.ts";
-import { authRoutes, type EntraSignIn } from "../auth/routes.ts";
+import type { EntraSignIn } from "../auth/entra.ts";
+import { authRoutes } from "../auth/routes.ts";
 import { contactsRoutes } from "../contacts/routes.ts";
 import type { Env } from "../config/env.ts";
 import type { Db } from "../db/database.ts";

@@ -4,10 +4,10 @@ import {
   EntraRejected,
   type EntraConnection,
   type EntraIdentity,
+  type EntraSignIn,
   type PendingSignIn,
   type RecheckResult,
 } from "../src/auth/entra.ts";
-import type { EntraSignIn } from "../src/auth/routes.ts";
 
 export const CRM_GROUP = "aaaaaaaa-0000-4000-8000-000000000001";
 export const ADMIN_GROUP = "aaaaaaaa-0000-4000-8000-000000000002";

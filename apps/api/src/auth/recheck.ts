@@ -2,14 +2,19 @@ import type { User } from "@customcrm/shared";
 import type { FastifyBaseLogger } from "fastify";
 import type { Db } from "../db/database.ts";
 import { entraUnavailable } from "../http/errors.ts";
-import { EntraUnavailable } from "./entra.ts";
-import { roleFromGroups, type EntraSignIn } from "./routes.ts";
+import {
+  EntraRejected,
+  EntraUnavailable,
+  roleFromGroups,
+  type EntraSignIn,
+  type RecheckResult,
+} from "./entra.ts";
 import { createRefreshTokenBox } from "./secret-box.ts";
 import {
+  applyRecheck,
   claimRecheck,
   deactivateUser,
-  endRecheckedSession,
-  applyRecheck,
+  endUncheckableSession,
   releaseRecheck,
   type ResumedSession,
 } from "./sessions.ts";
@@ -32,28 +37,40 @@ export function createRecheck(db: Db, entra: EntraSignIn): Recheck {
   const refreshTokenBox = createRefreshTokenBox(entra.sessionSecret);
 
   return async (session, now, log) => {
-    const state = session.recheck;
+    const state = session.recheckState;
     if (state.refreshTokenEncrypted === null) return session.user;
     if (now.getTime() - state.lastRecheckAt.getTime() <= RECHECK_INTERVAL_MS) return session.user;
     // Another request is already rechecking this session.
     if (!(await claimRecheck(db, state, now))) return session.user;
 
+    /** This session can't be checked any more, so it ends. The User's other sessions don't. */
+    const endUncheckable = async (reason: string): Promise<undefined> => {
+      log.warn({ reason }, "The session could not be rechecked and ends");
+      await endUncheckableSession(db, state);
+      return undefined;
+    };
+
     const refreshToken = refreshTokenBox.open(state.refreshTokenEncrypted);
     if (refreshToken === undefined) {
-      // Sealed with another session secret: this session can't be checked, so it ends.
-      log.warn("A session's refresh token could not be read; the session ends");
-      await endRecheckedSession(db, state);
-      return undefined;
+      return endUncheckable("The refresh token was sealed with another session secret");
     }
-    let result;
+
+    let result: RecheckResult;
     try {
       result = await entra.connection.recheck(refreshToken);
     } catch (error) {
+      if (error instanceof EntraRejected) {
+        return endUncheckable(`${error.name}: ${error.message}`);
+      }
       await releaseRecheck(db, state, now);
       if (!(error instanceof EntraUnavailable)) throw error;
       // The session is kept, so an Entra outage doesn't sign everyone out.
       log.error({ reason: `${error.name}: ${error.message}` }, "Entra unavailable for the recheck");
       throw entraUnavailable();
+    }
+
+    if (result.access === "granted" && result.identity.entraObjectId !== state.entraObjectId) {
+      return endUncheckable("Entra reported another User for this session");
     }
     const role =
       result.access === "granted" ? roleFromGroups(result.identity.groupIds, entra) : undefined;
@@ -66,12 +83,7 @@ export function createRecheck(db: Db, entra: EntraSignIn): Recheck {
     return applyRecheck(
       db,
       state,
-      {
-        entraObjectId: identity.entraObjectId,
-        displayName: identity.displayName,
-        email: identity.email,
-        role,
-      },
+      { displayName: identity.displayName, email: identity.email, role },
       refreshTokenBox.seal(result.refreshToken),
     );
   };
