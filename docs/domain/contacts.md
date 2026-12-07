@@ -39,6 +39,7 @@ Sign-in through Entra ID has landed (ADR 0002), so the API no longer has to stay
 
 - A session ends after 60 minutes without activity.
 - Every 10 minutes the server rechecks a session with Entra before answering. A User who has been disabled, deleted or removed from the CRM group becomes **Deactivated** and all their sessions end, so they lose access within 10 minutes. A **Role** change (joining or leaving the admin group) applies at once.
+- When Entra's own policies make a User sign in again (after a password change, a sign-in frequency rule or a new MFA requirement), the recheck ends only that session. The User is not Deactivated, and each of their other sessions ends at its own recheck if Entra refuses it too.
 
 ## Not yet
 

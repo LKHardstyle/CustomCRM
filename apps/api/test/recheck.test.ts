@@ -171,6 +171,12 @@ describe.runIf(url)("10-minute recheck with Entra", () => {
 
   it.each<[string, (fake: FakeEntra) => void]>([
     [
+      "Entra asks the User to sign in again (password change, sign-in policy)",
+      (f) => {
+        f.recheckAnswer = "sign-in-again";
+      },
+    ],
+    [
       "Entra's answer fails its checks",
       (f) => {
         f.recheckAnswer = new EntraRejected("The ID token's signature is invalid");
@@ -229,7 +235,7 @@ describe.runIf(url)("10-minute recheck with Entra", () => {
       [
         "disabled or deleted in Entra",
         (f) => {
-          f.recheckAnswer = "ended";
+          f.recheckAnswer = "lost";
         },
       ],
       [
@@ -266,7 +272,7 @@ describe.runIf(url)("10-minute recheck with Entra", () => {
       const before = await app.inject({ method: "GET", url: "/api/auth/me", cookies });
 
       at(10, 1);
-      fake.recheckAnswer = "ended";
+      fake.recheckAnswer = "lost";
       expect((await companies(cookies)).statusCode).toBe(401);
 
       fake.recheckAnswer = "granted";

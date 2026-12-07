@@ -69,12 +69,15 @@ export function createRecheck(db: Db, entra: EntraSignIn): Recheck {
       throw entraUnavailable();
     }
 
+    if (result.access === "sign-in-again") {
+      return endUncheckable("Entra asks the User to sign in again");
+    }
     if (result.access === "granted" && result.identity.entraObjectId !== state.entraObjectId) {
       return endUncheckable("Entra reported another User for this session");
     }
     const role =
       result.access === "granted" ? roleFromGroups(result.identity.groupIds, entra) : undefined;
-    if (result.access === "ended" || role === undefined) {
+    if (result.access === "lost" || role === undefined) {
       // Disabled, deleted, or removed from the CRM group: every session of the User ends.
       await deactivateUser(db, state.entraObjectId);
       return undefined;

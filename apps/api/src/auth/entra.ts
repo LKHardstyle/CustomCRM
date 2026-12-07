@@ -31,8 +31,13 @@ export interface PendingSignIn {
 
 export type RecheckResult =
   | { access: "granted"; identity: EntraIdentity; refreshToken: string }
-  /** Entra no longer accepts the session: the User must sign in again. */
-  | { access: "ended" };
+  /** The User no longer has access: disabled or deleted in Entra. */
+  | { access: "lost" }
+  /**
+   * Entra won't renew this session but says nothing about access (a password change, a sign-in
+   * policy, revoked sessions): the User must sign in again.
+   */
+  | { access: "sign-in-again" };
 
 export interface EntraConnection {
   /** Where to send the User to sign in, and what to keep until they return. */
