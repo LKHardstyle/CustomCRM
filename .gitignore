@@ -12,3 +12,6 @@ test-results/
 # Agent skills: restored from skills-lock.json with `npx skills install`.
 .agents/skills/
 .claude/skills/
+
+# Local Entra test credentials for the manual sign-in check. Never commit.
+/Entra test access data/
