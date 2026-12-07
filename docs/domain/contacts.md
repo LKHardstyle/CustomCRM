@@ -31,10 +31,16 @@ Every route needs a signed-in User. The Role column is the lowest Role allowed; 
 | PATCH  | `/api/employees/:id`           | Member | Update or move an employee (`version` required)     |
 | POST   | `/api/employees/:id/archive`   | Admin  | Archive an employee                                 |
 
-Errors are RFC 9457 problem responses; validation errors list the offending fields.
+Errors are RFC 9457 problem responses; validation errors list the offending fields. Any route may answer `503 Service Unavailable` while Entra can't be reached for the recheck (see below); the session is kept, so trying again later works.
+
+## Sign-in
+
+Sign-in through Entra ID has landed (ADR 0002), so the API no longer has to stay on localhost. Hosting it beyond localhost (reverse proxy, TLS) is a separate step.
+
+- A session ends after 60 minutes without activity.
+- Every 10 minutes the server rechecks a session with Entra before answering. A User who has been disabled, deleted or removed from the CRM group becomes **Deactivated** and all their sessions end, so they lose access within 10 minutes. A **Role** change (joining or leaving the admin group) applies at once.
 
 ## Not yet
 
-- Sessions end after 60 minutes without activity, but the 10-minute recheck with Entra is still to come, so a User who loses access keeps it until their session ends. Until the recheck lands, **the API must not be exposed beyond localhost.**
 - Audit trail of who changed what.
 - Restoring archived records and true erasure for GDPR.

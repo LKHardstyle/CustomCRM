@@ -30,6 +30,13 @@ export const roleRequired = (role: Role): HttpProblem =>
     `Only a User with the ${roleLabels[role]} Role can do this. Ask one if it needs doing.`,
   );
 
+export const entraUnavailable = (): HttpProblem =>
+  new HttpProblem(
+    503,
+    "Service Unavailable",
+    "Your access can't be checked right now. Please try again in a few minutes.",
+  );
+
 export const missingCsrfHeader = (): HttpProblem =>
   new HttpProblem(403, "Forbidden", "The request was refused. Reload the page and try again.");
 

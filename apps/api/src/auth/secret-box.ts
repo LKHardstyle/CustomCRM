@@ -15,6 +15,11 @@ const VERSION = 1;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
+/** Seals the Entra refresh tokens that sessions keep for the recheck. */
+export function createRefreshTokenBox(secret: string): SecretBox {
+  return createSecretBox(secret, "refresh token");
+}
+
 export function createSecretBox(secret: string, purpose: string): SecretBox {
   const key = Buffer.from(hkdfSync("sha256", secret, "customcrm", purpose, 32));
   const aad = Buffer.from(purpose);

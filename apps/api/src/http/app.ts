@@ -9,6 +9,7 @@ import {
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
 import { registerGuard } from "../auth/guard.ts";
+import { createRecheck } from "../auth/recheck.ts";
 import { authRoutes, type EntraSignIn } from "../auth/routes.ts";
 import { contactsRoutes } from "../contacts/routes.ts";
 import type { Env } from "../config/env.ts";
@@ -76,7 +77,7 @@ export async function buildApp({
   });
   await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
   await app.register(cookie);
-  registerGuard(app, db, clock);
+  registerGuard(app, db, clock, entra === undefined ? undefined : createRecheck(db, entra));
 
   await app.register(healthRoutes(db), { prefix: "/api" });
   await app.register(

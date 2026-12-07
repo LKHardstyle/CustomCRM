@@ -15,7 +15,7 @@ import type { Db } from "../db/database.ts";
 import { HttpProblem } from "../http/errors.ts";
 import { EntraUnavailable, type EntraConnection } from "./entra.ts";
 import { SESSION_COOKIE, signedInSession } from "./guard.ts";
-import { createSecretBox } from "./secret-box.ts";
+import { createRefreshTokenBox, createSecretBox } from "./secret-box.ts";
 import {
   deactivateUser,
   endSession,
@@ -116,7 +116,7 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
   const pendingBox =
     entra === undefined ? undefined : createSecretBox(entra.sessionSecret, "sign-in cookie");
   const refreshTokenBox =
-    entra === undefined ? undefined : createSecretBox(entra.sessionSecret, "refresh token");
+    entra === undefined ? undefined : createRefreshTokenBox(entra.sessionSecret);
 
   return (app, _options, done) => {
     /**
@@ -260,7 +260,7 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
       "/auth/me",
       {
         config: { access: "member", activity: false },
-        schema: { response: { 200: sessionStatusSchema, ...errors } },
+        schema: { response: { 200: sessionStatusSchema, 503: problemSchema, ...errors } },
       },
       (request) => {
         const { user, idleExpiresAt } = signedInSession(request);
