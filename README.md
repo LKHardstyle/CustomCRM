@@ -38,6 +38,8 @@ pnpm --filter @customcrm/api dev      # API on http://127.0.0.1:3000
 pnpm --filter @customcrm/web dev      # Web on http://127.0.0.1:5173
 ```
 
+The agent skills for Claude Code and other coding agents aren't committed: `npx skills install` restores them from `skills-lock.json`, at the commits recorded there.
+
 Locally you sign in through the development sign-in (`DEV_SIGN_IN=true` in `apps/api/.env`) as any fake User with the Member or Admin Role. The API refuses to start in production with it switched on.
 
 ## Sign-in through Entra ID
