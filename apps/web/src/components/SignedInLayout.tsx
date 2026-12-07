@@ -1,11 +1,10 @@
 import { roleLabels } from "@customcrm/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useId, useState, type ReactElement } from "react";
-import { api, ApiError } from "../api.ts";
-import { useSessionEvent } from "../useSessionEvent.ts";
+import { useCallback, useEffect, useId, type ReactElement } from "react";
+import { api } from "../api.ts";
 import { SignedInUserContext } from "../signedInUser.ts";
-import { useIdleWarning } from "../useIdleWarning.ts";
+import { useSession } from "../useSession.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 
 /** Where sign-in starts; the API brings the User back to `returnTo` afterwards. */
@@ -42,14 +41,9 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
-  const session = useQuery({
-    queryKey: ["session"],
-    queryFn: ({ signal }) => api.me(signal),
-    retry: false,
-  });
+  const session = useSession();
   // Never signed in on this page: go straight to sign-in.
-  const signedOut =
-    session.data === undefined && session.error instanceof ApiError && session.error.status === 401;
+  const signedOut = session.state === "signed-out";
 
   const signInAgain = useCallback(() => {
     leave(signInUrl(location.href));
@@ -59,14 +53,6 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
     if (signedOut) signInAgain();
   }, [signedOut, signInAgain]);
 
-  // Was signed in, and a request has since answered 401.
-  const [anyRequestUnauthorized, setAnyRequestUnauthorized] = useState(false);
-  useSessionEvent("ended", () => {
-    setAnyRequestUnauthorized(true);
-  });
-  const sessionEnded = anyRequestUnauthorized && session.data !== undefined;
-  const idleWarning = useIdleWarning(session, !sessionEnded);
-
   const signOut = useMutation({
     mutationFn: api.signOut,
     onSuccess: async () => {
@@ -75,10 +61,10 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
     },
   });
 
-  if (session.data === undefined) {
+  if (session.state !== "active") {
     return (
       <main>
-        {session.isError && !signedOut ? (
+        {session.state === "unreachable" ? (
           <ErrorMessage message="The CRM could not be reached. Please try again." />
         ) : (
           <p className="muted">Loading…</p>
@@ -87,7 +73,7 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
     );
   }
 
-  const { user } = session.data;
+  const { user } = session;
   return (
     <>
       <header className="topbar">
@@ -109,13 +95,13 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
           Sign out
         </button>
       </header>
-      {idleWarning ? (
+      {session.warning ? (
         <p role="status" className="idle-warning">
           Your session will end soon because nothing has happened for almost an hour. Continue
           working to stay signed in.
         </p>
       ) : null}
-      {sessionEnded ? <SessionEndedDialog onSignIn={signInAgain} /> : null}
+      {session.ended ? <SessionEndedDialog onSignIn={signInAgain} /> : null}
       <main>
         <SignedInUserContext value={user}>
           <Outlet />

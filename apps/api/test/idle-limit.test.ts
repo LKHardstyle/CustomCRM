@@ -1,11 +1,11 @@
-import type { Problem, SessionStatus } from "@customcrm/shared";
+import { IDLE_EXPIRES_IN_HEADER, type Problem, type SessionStatus } from "@customcrm/shared";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/db/database.ts";
 import { buildApp } from "../src/http/app.ts";
 import { createMigratedSchema, testDatabaseUrl } from "./db.ts";
-import { signIn } from "./sign-in.ts";
+import { ADA, CSRF, signIn } from "./sign-in.ts";
 
 const url = testDatabaseUrl();
 const MINUTE = 60_000;
@@ -82,5 +82,75 @@ describe.runIf(url)("idle limit, over HTTP", () => {
     expect(res.json<SessionStatus>().idleExpiresInSeconds).toBe(60);
     at(60, 1);
     expect((await me(cookies)).statusCode).toBe(401);
+  });
+
+  describe("the time left, on every answer to an active session", () => {
+    const timeLeft = (res: { headers: Record<string, unknown> }) =>
+      res.headers[IDLE_EXPIRES_IN_HEADER];
+
+    it("is the full idle limit after a request that counts as activity", async () => {
+      const cookies = await signIn(app);
+      at(20);
+      expect(timeLeft(await companies(cookies))).toBe("3600");
+    });
+
+    it("isn't moved by asking who is signed in", async () => {
+      const cookies = await signIn(app);
+      at(45, 30);
+      const res = await me(cookies);
+      expect(timeLeft(res)).toBe(String(14 * 60 + 30));
+      expect(res.json<SessionStatus>().idleExpiresInSeconds).toBe(14 * 60 + 30);
+    });
+
+    it("comes with refused requests too", async () => {
+      const cookies = await signIn(app);
+      at(10);
+      const missing = await app.inject({
+        method: "GET",
+        url: "/api/companies/00000000-0000-4000-8000-000000000000",
+        cookies,
+      });
+      expect(missing.statusCode).toBe(404);
+      expect(timeLeft(missing)).toBe("3600");
+
+      // Ada is a Member, and archiving needs the Admin Role.
+      const archive = await app.inject({
+        method: "POST",
+        url: "/api/companies/00000000-0000-4000-8000-000000000000/archive",
+        headers: CSRF,
+        cookies,
+        payload: { version: 1 },
+      });
+      expect(archive.statusCode).toBe(403);
+      expect(timeLeft(archive)).toBe("3600");
+
+      const invalid = await app.inject({
+        method: "POST",
+        url: "/api/companies",
+        headers: CSRF,
+        cookies,
+        payload: {},
+      });
+      expect(invalid.statusCode).toBe(400);
+      expect(timeLeft(invalid)).toBe("3600");
+    });
+
+    it("never comes without an active session", async () => {
+      const cookies = await signIn(app, ADA);
+      expect(
+        timeLeft(await app.inject({ method: "GET", url: "/api/health/ready" })),
+      ).toBeUndefined();
+      expect(timeLeft(await companies({}))).toBeUndefined();
+      const noCsrf = await app.inject({
+        method: "POST",
+        url: "/api/companies",
+        cookies,
+        payload: {},
+      });
+      expect(noCsrf.statusCode).toBe(403);
+      expect(timeLeft(noCsrf)).toBeUndefined();
+      at(60, 1);
+      expect(timeLeft(await companies(cookies))).toBeUndefined();
+    });
   });
 });

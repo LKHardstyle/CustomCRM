@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ARCHIVE_ROLE, roleIncludes, safeReturnPath } from "../src/auth.ts";
+import { ARCHIVE_ROLE, readIdleExpiresIn, roleIncludes, safeReturnPath } from "../src/auth.ts";
 
 describe("safeReturnPath", () => {
   it("keeps a path within the app, with its query and fragment", () => {
@@ -35,5 +35,23 @@ describe("roleIncludes", () => {
   it("keeps archiving for Admins", () => {
     expect(roleIncludes("member", ARCHIVE_ROLE)).toBe(false);
     expect(roleIncludes("admin", ARCHIVE_ROLE)).toBe(true);
+  });
+});
+
+describe("readIdleExpiresIn", () => {
+  it("reads the whole seconds the API sent", () => {
+    expect(readIdleExpiresIn("3600")).toBe(3600);
+    expect(readIdleExpiresIn("0")).toBe(0);
+  });
+
+  it.each([
+    ["a missing header", null],
+    ["an empty value", ""],
+    ["a negative number", "-1"],
+    ["a fraction", "12.5"],
+    ["text", "soon"],
+    ["an absurdly large number", "99999999999999"],
+  ])("ignores %s", (_, value) => {
+    expect(readIdleExpiresIn(value)).toBeUndefined();
   });
 });
