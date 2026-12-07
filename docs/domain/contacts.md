@@ -35,6 +35,6 @@ Errors are RFC 9457 problem responses; validation errors list the offending fiel
 
 ## Not yet
 
-- Sessions don't end on their own yet: the idle limit and the 10-minute recheck with Entra are still to come. Until they land, **the API must not be exposed beyond localhost.**
+- Sessions end after 60 minutes without activity, but the 10-minute recheck with Entra is still to come, so a User who loses access keeps it until their session ends. Until the recheck lands, **the API must not be exposed beyond localhost.**
 - Audit trail of who changed what.
 - Restoring archived records and true erasure for GDPR.

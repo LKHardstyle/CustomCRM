@@ -76,7 +76,7 @@ export async function buildApp({
   });
   await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
   await app.register(cookie);
-  registerGuard(app, db);
+  registerGuard(app, db, clock);
 
   await app.register(healthRoutes(db), { prefix: "/api" });
   await app.register(

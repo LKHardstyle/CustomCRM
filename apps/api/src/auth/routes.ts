@@ -1,5 +1,6 @@
 import {
   devSignInSchema,
+  IDLE_LIMIT_SECONDS,
   problemSchema,
   safeReturnPath,
   sessionStatusSchema,
@@ -13,9 +14,15 @@ import { z } from "zod";
 import type { Db } from "../db/database.ts";
 import { HttpProblem } from "../http/errors.ts";
 import { EntraUnavailable, type EntraConnection } from "./entra.ts";
-import { SESSION_COOKIE, signedInUser } from "./guard.ts";
+import { SESSION_COOKIE, signedInSession } from "./guard.ts";
 import { createSecretBox } from "./secret-box.ts";
-import { deactivateUser, endSession, recordSignIn, startSession } from "./sessions.ts";
+import {
+  deactivateUser,
+  endSession,
+  idleSecondsLeft,
+  recordSignIn,
+  startSession,
+} from "./sessions.ts";
 
 /** Sign-in through Entra ID: the connection, the two groups, and the secret for sealing. */
 export interface EntraSignIn {
@@ -218,6 +225,7 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
           const sessionId = await startSession(
             db,
             user.id,
+            options.clock(),
             refreshTokenBox.seal(result.refreshToken),
           );
           request.log.info({ userId: user.id, role }, "Signed in");
@@ -236,20 +244,28 @@ export function authRoutes(db: Db, options: AuthOptions): FastifyPluginCallbackZ
         },
         async (request, reply) => {
           const user = await recordSignIn(db, request.body);
-          const sessionId = await startSession(db, user.id);
-          return reply.setCookie(SESSION_COOKIE, sessionId, cookieOptions).send({ user });
+          const sessionId = await startSession(db, user.id, options.clock());
+          return reply
+            .setCookie(SESSION_COOKIE, sessionId, cookieOptions)
+            .send({ user, idleExpiresInSeconds: IDLE_LIMIT_SECONDS });
         },
       );
     }
 
-    /** "Who am I": the signed-in User. */
+    /**
+     * "Who am I": the signed-in User and the time left until the idle limit. The web app asks
+     * this to time its warning, so asking doesn't count as activity.
+     */
     app.get(
       "/auth/me",
       {
-        config: { access: "member" },
+        config: { access: "member", activity: false },
         schema: { response: { 200: sessionStatusSchema, ...errors } },
       },
-      (request) => ({ user: signedInUser(request) }),
+      (request) => {
+        const { user, idleExpiresAt } = signedInSession(request);
+        return { user, idleExpiresInSeconds: idleSecondsLeft(idleExpiresAt, options.clock()) };
+      },
     );
 
     /** Ends this device's session only. The User's other devices stay signed in. */

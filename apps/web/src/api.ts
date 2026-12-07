@@ -37,11 +37,69 @@ export class ApiError extends Error {
   }
 }
 
+/** What the API told the app about the session, as it happens. */
+export type SessionEvent =
+  /** The API took a signed-in request (even one it refused), so the idle limit moved forward. */
+  | "activity"
+  /** A request answered 401: the session has ended (or never existed). */
+  | "ended";
+
+const sessionListeners = new Set<(event: SessionEvent) => void>();
+
+/** Listens to session events of every request; returns a function that stops listening. */
+export function onSessionEvent(listener: (event: SessionEvent) => void): () => void {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
+}
+
+function emit(event: SessionEvent): void {
+  for (const listener of sessionListeners) listener(event);
+}
+
+/**
+ * Resolves once the tab is visible. A tab in the background makes no requests, so a forgotten
+ * tab really goes idle instead of keeping the session alive.
+ */
+function whenVisible(signal: AbortSignal | undefined): Promise<void> {
+  if (document.visibilityState !== "hidden") return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const done = (): void => {
+      document.removeEventListener("visibilitychange", onChange);
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onChange = (): void => {
+      if (document.visibilityState === "hidden") return;
+      done();
+      resolve();
+    };
+    const onAbort = (): void => {
+      done();
+      reject(signal?.reason instanceof Error ? signal.reason : new Error("Aborted"));
+    };
+    document.addEventListener("visibilitychange", onChange);
+    signal?.addEventListener("abort", onAbort);
+  });
+}
+
+interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  signal?: AbortSignal | undefined;
+  /**
+   * Whether the API counts this request as activity for the idle limit. Signed-in requests do,
+   * except asking who is signed in; requests without a session don't.
+   */
+  activity?: boolean;
+}
+
 async function request<T extends z.ZodType>(
   schema: T,
   path: string,
-  init: { method?: string; body?: unknown; signal?: AbortSignal | undefined } = {},
+  init: RequestOptions = {},
 ): Promise<z.output<T>> {
+  await whenVisible(init.signal);
   const res = await fetch(`/api${path}`, {
     method: init.method ?? "GET",
     headers: {
@@ -55,6 +113,9 @@ async function request<T extends z.ZodType>(
     ...(init.signal === undefined ? {} : { signal: init.signal }),
   });
 
+  // Like the API: any answer but 401 to a signed-in request counts as activity.
+  if (res.status === 401) emit("ended");
+  else if (init.activity ?? true) emit("activity");
   if (!res.ok) {
     const parsed = problemSchema.safeParse(await res.json().catch(() => undefined));
     throw new ApiError(res.status, parsed.success ? parsed.data : undefined);
@@ -76,13 +137,14 @@ const noContent = z.null();
 
 export const api = {
   health: (signal?: AbortSignal): Promise<Health> =>
-    request(healthSchema, "/health/ready", { signal }),
+    request(healthSchema, "/health/ready", { signal, activity: false }),
 
   me: (signal?: AbortSignal): Promise<SessionStatus> =>
-    request(sessionStatusSchema, "/auth/me", { signal }),
+    request(sessionStatusSchema, "/auth/me", { signal, activity: false }),
   devSignIn: (body: DevSignIn): Promise<SessionStatus> =>
-    request(sessionStatusSchema, "/auth/dev-sign-in", { method: "POST", body }),
-  signOut: (): Promise<null> => request(noContent, "/auth/sign-out", { method: "POST" }),
+    request(sessionStatusSchema, "/auth/dev-sign-in", { method: "POST", body, activity: false }),
+  signOut: (): Promise<null> =>
+    request(noContent, "/auth/sign-out", { method: "POST", activity: false }),
 
   listCompanies: (params: ListQuery, signal?: AbortSignal): Promise<CompanyPage> =>
     request(companyPageSchema, `/companies${query(params)}`, { signal }),
