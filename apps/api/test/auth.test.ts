@@ -1,4 +1,4 @@
-import type { Problem, SessionStatus } from "@customcrm/shared";
+import { isProblem, problemSchema, type Problem, type SessionStatus } from "@customcrm/shared";
 import type { FastifyInstance } from "fastify";
 import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -103,12 +103,9 @@ describe.runIf(url)("sign-in and sessions", () => {
     it("rejects an invalid fake User", async () => {
       const res = await devSignIn(app, { ...ADA, email: "not-an-email", role: "owner" });
       expect(res.statusCode).toBe(400);
-      expect(
-        res
-          .json<Problem>()
-          .errors?.map((e) => e.path)
-          .sort(),
-      ).toEqual(["/email", "/role"]);
+      const problem = problemSchema.parse(res.json());
+      if (!isProblem(problem, "invalid-request")) throw new Error(`Got ${problem.type}`);
+      expect(problem.errors.map((e) => e.path).sort()).toEqual(["/email", "/role"]);
     });
   });
 

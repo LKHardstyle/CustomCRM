@@ -7,6 +7,7 @@ import {
   employeePageSchema,
   employeeSchema,
   healthSchema,
+  isProblem,
   problemSchema,
   readIdleExpiresIn,
   sessionStatusSchema,
@@ -22,11 +23,15 @@ import {
   type Health,
   type ListQuery,
   type Problem,
+  type ProblemName,
   type SessionStatus,
 } from "@customcrm/shared";
 import { z } from "zod";
 
-/** A failed API call. `problem` carries the server's RFC 9457 details when available. */
+/**
+ * A failed API call. `problem` is the API's typed RFC 9457 problem; it is undefined only when
+ * the answer didn't come from the API (such as a proxy's error page).
+ */
 export class ApiError extends Error {
   readonly status: number;
   readonly problem: Problem | undefined;
@@ -37,6 +42,11 @@ export class ApiError extends Error {
     this.status = status;
     this.problem = problem;
   }
+}
+
+/** Whether an error is the API answering with this kind of problem. */
+export function isApiProblem(error: unknown, name: ProblemName): error is ApiError {
+  return error instanceof ApiError && isProblem(error.problem, name);
 }
 
 /** What an answer of the API said about the Session. Answers that say nothing report nothing. */
@@ -112,11 +122,12 @@ async function request<T extends z.ZodType>(
 
   // The API alone decides what counts as activity; it reports the time left that results.
   const seconds = readIdleExpiresIn(res.headers.get(IDLE_EXPIRES_IN_HEADER));
-  if (res.status === 401) emit({ kind: "ended" });
-  else if (seconds !== undefined) emit({ kind: "time-left", seconds });
+  if (seconds !== undefined) emit({ kind: "time-left", seconds });
   if (!res.ok) {
     const parsed = problemSchema.safeParse(await res.json().catch(() => undefined));
-    throw new ApiError(res.status, parsed.success ? parsed.data : undefined);
+    const problem = parsed.success ? parsed.data : undefined;
+    if (isProblem(problem, "no-session")) emit({ kind: "ended" });
+    throw new ApiError(res.status, problem);
   }
   // Every response is validated: the client never trusts shapes blindly.
   return schema.parse(res.status === 204 ? null : await res.json());

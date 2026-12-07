@@ -1,24 +1,144 @@
 import { z } from "zod";
 
 /**
- * RFC 9457 "Problem Details for HTTP APIs".
- * Every non-2xx API response uses this shape so the client can handle errors uniformly.
+ * RFC 9457 "Problem Details for HTTP APIs". Every non-2xx API answer is a problem, and every
+ * problem has a type, so the client tells problems apart by type, never by status or title.
  */
-export const problemSchema = z.object({
-  type: z.string(),
+
+/** Every kind of problem the API answers with. Code uses these short names. */
+export const problemNameSchema = z.enum([
+  /** The request itself is malformed or invalid (validation, bad JSON, too large, …). */
+  "invalid-request",
+  /** There is no active Session. */
+  "no-session",
+  /** The User's Role doesn't allow this. */
+  "role-required",
+  /** A data-changing request without the CSRF header. */
+  "csrf-header-missing",
+  /** No such record (or route). */
+  "not-found",
+  /** Someone else changed the record since it was loaded. */
+  "stale-version",
+  /** A name or email address that must be unique is already in use. */
+  "duplicate",
+  "rate-limited",
+  "internal-error",
+  /** Sign-in can't start right now. */
+  "sign-in-unavailable",
+  /** The Session's recheck with Entra can't be done right now. */
+  "access-check-unavailable",
+]);
+export type ProblemName = z.infer<typeof problemNameSchema>;
+
+/**
+ * The status of each problem. Only invalid-request varies: it keeps the status the framework
+ * chose (400, 413, 415, …); this is the usual one.
+ */
+export const PROBLEM_STATUS = {
+  "invalid-request": 400,
+  "no-session": 401,
+  "role-required": 403,
+  "csrf-header-missing": 403,
+  "not-found": 404,
+  "stale-version": 409,
+  duplicate: 409,
+  "rate-limited": 429,
+  "internal-error": 500,
+  "sign-in-unavailable": 503,
+  "access-check-unavailable": 503,
+} as const satisfies Record<ProblemName, number>;
+
+/** The `type` of a problem on the wire: an absolute URI, as RFC 9457 asks. */
+export type ProblemType<N extends ProblemName = ProblemName> = `urn:customcrm:problem:${N}`;
+
+export function problemType<N extends ProblemName>(name: N): ProblemType<N> {
+  return `urn:customcrm:problem:${name}` as const;
+}
+
+/** The short name of a problem type from the wire, or undefined if it isn't one of ours. */
+export function problemNameOf(type: string): ProblemName | undefined {
+  const prefix = "urn:customcrm:problem:";
+  if (!type.startsWith(prefix)) return undefined;
+  return problemNameSchema.safeParse(type.slice(prefix.length)).data;
+}
+
+/** A field the problem is about, as a JSON Pointer into the request body ("" is the whole body). */
+export const fieldErrorSchema = z.object({ path: z.string(), message: z.string() });
+const fieldErrorsSchema = z.array(fieldErrorSchema).min(1);
+
+const common = {
   title: z.string(),
-  status: z.number().int().min(400).max(599),
   detail: z.string().optional(),
   instance: z.string().optional(),
-  /** Field-level validation errors, present on 400 responses. */
-  errors: z
-    .array(
-      z.object({
-        path: z.string(),
-        message: z.string(),
-      }),
-    )
-    .optional(),
-});
+};
 
+function fixed<N extends ProblemName>(name: N) {
+  return z.object({
+    type: z.literal(problemType(name)),
+    status: z.literal(PROBLEM_STATUS[name]),
+    ...common,
+  });
+}
+
+const problemSchemas = {
+  "invalid-request": z.object({
+    type: z.literal(problemType("invalid-request")),
+    status: z.number().int().min(400).max(499),
+    ...common,
+    errors: fieldErrorsSchema,
+  }),
+  "no-session": fixed("no-session"),
+  "role-required": fixed("role-required"),
+  "csrf-header-missing": fixed("csrf-header-missing"),
+  "not-found": fixed("not-found"),
+  "stale-version": fixed("stale-version"),
+  duplicate: fixed("duplicate").extend({ errors: fieldErrorsSchema }),
+  "rate-limited": fixed("rate-limited"),
+  "internal-error": fixed("internal-error"),
+  "sign-in-unavailable": fixed("sign-in-unavailable"),
+  "access-check-unavailable": fixed("access-check-unavailable"),
+} satisfies Record<ProblemName, z.ZodObject>;
+
+export const problemSchema = z.discriminatedUnion("type", [
+  problemSchemas["invalid-request"],
+  problemSchemas["no-session"],
+  problemSchemas["role-required"],
+  problemSchemas["csrf-header-missing"],
+  problemSchemas["not-found"],
+  problemSchemas["stale-version"],
+  problemSchemas.duplicate,
+  problemSchemas["rate-limited"],
+  problemSchemas["internal-error"],
+  problemSchemas["sign-in-unavailable"],
+  problemSchemas["access-check-unavailable"],
+]);
 export type Problem = z.infer<typeof problemSchema>;
+
+/** A problem of one kind, with what that kind carries (such as a duplicate's field errors). */
+export type ProblemOf<N extends ProblemName> = Extract<Problem, { type: ProblemType<N> }>;
+
+/** Whether a problem is of this kind. */
+export function isProblem<N extends ProblemName>(
+  problem: Problem | undefined,
+  name: N,
+): problem is ProblemOf<N> {
+  return problem?.type === problemType(name);
+}
+
+/**
+ * Response schemas for a route that can answer with these problems: one per status, accepting
+ * exactly the named problems with that status.
+ */
+export function problemResponses(names: readonly ProblemName[]): Record<number, z.ZodType> {
+  const byStatus = new Map<number, (typeof problemSchemas)[ProblemName][]>();
+  for (const name of new Set(names)) {
+    const status = PROBLEM_STATUS[name];
+    byStatus.set(status, [...(byStatus.get(status) ?? []), problemSchemas[name]]);
+  }
+  const responses: Record<number, z.ZodType> = {};
+  for (const [status, [first, ...rest]] of byStatus) {
+    if (first === undefined) continue;
+    responses[status] = rest.length === 0 ? first : z.discriminatedUnion("type", [first, ...rest]);
+  }
+  return responses;
+}

@@ -2,7 +2,7 @@ import type { Company, Employee } from "@customcrm/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactElement } from "react";
-import { api, ApiError } from "../api.ts";
+import { api, isApiProblem } from "../api.ts";
 import { CompanyForm } from "../components/CompanyForm.tsx";
 import { CompanyPicker } from "../components/CompanyPicker.tsx";
 import { EmployeeForm } from "../components/EmployeeForm.tsx";
@@ -14,12 +14,12 @@ export function CompanyPage({ companyId }: { companyId: string }): ReactElement 
   const company = useQuery({
     queryKey: ["company", companyId],
     queryFn: ({ signal }) => api.getCompany(companyId, signal),
-    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 1,
+    retry: (count, error) => !isApiProblem(error, "not-found") && count < 1,
   });
 
   if (company.isPending) return <p>Loading…</p>;
   if (company.isError) {
-    const missing = company.error instanceof ApiError && company.error.status === 404;
+    const missing = isApiProblem(company.error, "not-found");
     return (
       <section>
         <ErrorMessage
@@ -51,7 +51,7 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
       await refresh();
     },
     onError: async (err) => {
-      if (err instanceof ApiError && err.status === 409) await refresh();
+      if (isApiProblem(err, "stale-version")) await refresh();
     },
   });
 
@@ -235,7 +235,7 @@ function EmployeeRow({ employee }: { employee: Employee }): ReactElement {
     },
     onError: async (err) => {
       setError(toFailure(err).message);
-      if (err instanceof ApiError && err.status === 409) await invalidateContacts(queryClient);
+      if (isApiProblem(err, "stale-version")) await invalidateContacts(queryClient);
     },
   });
 

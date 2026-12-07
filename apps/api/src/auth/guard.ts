@@ -3,12 +3,20 @@ import {
   CSRF_HEADER_VALUE,
   IDLE_EXPIRES_IN_HEADER,
   roleIncludes,
+  roleSchema,
+  type ProblemName,
   type Role,
   type SessionStatus,
   type User,
 } from "@customcrm/shared";
 import type { FastifyInstance } from "fastify";
-import { entraUnavailable, missingCsrfHeader, roleRequired, unauthorized } from "../http/errors.ts";
+import {
+  accessCheckUnavailable,
+  csrfHeaderMissing,
+  noSession,
+  roleRequired,
+} from "../http/errors.ts";
+import { declareProblems } from "../http/problem.ts";
 import type { Sessions } from "./sessions.ts";
 
 export const SESSION_COOKIE = "crm_session";
@@ -53,14 +61,16 @@ export function registerGuard(app: FastifyInstance, sessions: Sessions): void {
   app.decorateRequest("idleExpiresInSeconds", null);
 
   app.addHook("onRoute", (route) => {
-    if (route.config?.access === undefined) {
+    const access = route.config?.access;
+    if (access === undefined) {
       throw new Error(`Route ${String(route.method)} ${route.url} must declare its access`);
     }
+    declareProblems(route, guardProblems(route.method, access));
   });
 
   app.addHook("onRequest", async (request, reply) => {
     if (!SAFE_METHODS.has(request.method) && request.headers[CSRF_HEADER] !== CSRF_HEADER_VALUE) {
-      throw missingCsrfHeader();
+      throw csrfHeaderMissing();
     }
     if (request.is404) return;
 
@@ -69,13 +79,13 @@ export function registerGuard(app: FastifyInstance, sessions: Sessions): void {
     if (access === "public") return;
 
     const sessionId = request.cookies[SESSION_COOKIE];
-    if (sessionId === undefined) throw unauthorized();
+    if (sessionId === undefined) throw noSession();
     const session = await sessions.resume(sessionId, {
       activity: request.routeOptions.config.activity ?? true,
       log: request.log,
     });
-    if (session.status === "ended") throw unauthorized();
-    if (session.status === "entra-unavailable") throw entraUnavailable();
+    if (session.status === "ended") throw noSession();
+    if (session.status === "entra-unavailable") throw accessCheckUnavailable();
     // From here on the answer comes from an active Session, refused or not: tell the time left.
     reply.header(IDLE_EXPIRES_IN_HEADER, String(session.idleExpiresInSeconds));
     if (!roleIncludes(session.user.role, access)) throw roleRequired(access);
@@ -89,6 +99,20 @@ export function signedInSession(request: {
   user: User | null;
   idleExpiresInSeconds: number | null;
 }): SessionStatus {
-  if (request.user === null || request.idleExpiresInSeconds === null) throw unauthorized();
+  if (request.user === null || request.idleExpiresInSeconds === null) throw noSession();
   return { user: request.user, idleExpiresInSeconds: request.idleExpiresInSeconds };
+}
+
+/** The problems the guard itself can answer a route's requests with. */
+function guardProblems(method: string | string[], access: Access): ProblemName[] {
+  const problems: ProblemName[] = [];
+  const methods = Array.isArray(method) ? method : [method];
+  if (methods.some((m) => !SAFE_METHODS.has(m))) problems.push("csrf-header-missing");
+  if (access === "public") return problems;
+  problems.push("no-session", "access-check-unavailable");
+  // Only a route some Role may not use can be refused for the Role.
+  if (roleSchema.options.some((role) => !roleIncludes(role, access))) {
+    problems.push("role-required");
+  }
+  return problems;
 }

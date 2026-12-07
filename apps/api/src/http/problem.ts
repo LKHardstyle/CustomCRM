@@ -1,63 +1,92 @@
-import type { Problem } from "@customcrm/shared";
-import type { FastifyError, FastifyInstance } from "fastify";
+import { problemNameOf, problemResponses, type ProblemName } from "@customcrm/shared";
+import type { FastifyError, FastifyInstance, RouteOptions } from "fastify";
 import { hasZodFastifySchemaValidationErrors } from "fastify-type-provider-zod";
-import { HttpProblem } from "./errors.ts";
+import { HttpProblem, internalError, invalidRequest, notFound, rateLimited } from "./errors.ts";
+
+declare module "fastify" {
+  interface FastifyContextConfig {
+    /**
+     * The problems a route answers with itself. The response schemas for them are built from
+     * this list, together with the framework's and the guard's problems, which every route
+     * gets without declaring them.
+     */
+    problems?: readonly ProblemName[];
+  }
+}
+
+/** Every request can be malformed, rate limited or fail unexpectedly. */
+const FRAMEWORK_PROBLEMS: readonly ProblemName[] = [
+  "invalid-request",
+  "rate-limited",
+  "internal-error",
+];
 
 /**
- * Maps every error to an RFC 9457 problem response.
- * Internal error details are logged but never sent to the client.
+ * Adds problems a route can answer with to its declared problems, and rebuilds the route's
+ * problem response schemas from all of them. Call it from an onRoute hook.
+ */
+export function declareProblems(route: RouteOptions, names: readonly ProblemName[]): void {
+  const problems = [...(route.config?.problems ?? []), ...names];
+  route.config = { ...route.config, problems };
+  const response = route.schema?.response;
+  route.schema = {
+    ...route.schema,
+    response: {
+      ...(typeof response === "object" && response !== null ? response : {}),
+      ...problemResponses(problems),
+    },
+  };
+}
+
+/**
+ * Maps every error to a typed RFC 9457 problem response, which each route's response schemas
+ * then check. Internal error details are logged but never sent to the client.
  */
 export function registerProblemHandlers(app: FastifyInstance): void {
-  app.setNotFoundHandler((request, reply) => {
-    const body: Problem = {
-      type: "about:blank",
-      title: "Not Found",
-      status: 404,
-      instance: request.url,
-    };
-    return reply.code(404).type("application/problem+json").send(body);
+  app.addHook("onRoute", (route) => {
+    declareProblems(route, FRAMEWORK_PROBLEMS);
+  });
+
+  app.setNotFoundHandler(() => {
+    throw notFound("This address");
   });
 
   app.setErrorHandler((error: FastifyError | HttpProblem, request, reply) => {
+    let problem: HttpProblem;
     if (error instanceof HttpProblem) {
-      const body: Problem = {
-        type: "about:blank",
-        title: error.title,
-        status: error.status,
-        ...(error.detail === undefined ? {} : { detail: error.detail }),
-        instance: request.url,
-      };
-      return reply.code(error.status).type("application/problem+json").send(body);
-    }
-
-    if (hasZodFastifySchemaValidationErrors(error)) {
-      const body: Problem = {
-        type: "about:blank",
-        title: "Bad Request",
-        status: 400,
-        detail: "The request is invalid.",
-        instance: request.url,
-        errors: error.validation.map((issue) => ({
+      problem = error;
+    } else if (hasZodFastifySchemaValidationErrors(error)) {
+      problem = invalidRequest(
+        400,
+        error.validation.map((issue) => ({
           path: issue.instancePath,
           message: issue.message ?? "Invalid value",
         })),
-      };
-      return reply.code(400).type("application/problem+json").send(body);
+      );
+    } else if (error.statusCode === 429) {
+      problem = rateLimited();
+    } else if (
+      error.statusCode !== undefined &&
+      error.statusCode >= 400 &&
+      error.statusCode < 500
+    ) {
+      // The framework refused the request itself: malformed JSON, too large, wrong media type…
+      problem = invalidRequest(error.statusCode, [{ path: "", message: error.message }]);
+    } else {
+      request.log.error({ err: error }, "Unhandled error");
+      problem = internalError();
     }
 
-    const status =
-      error.statusCode !== undefined && error.statusCode >= 400 && error.statusCode < 600
-        ? error.statusCode
-        : 500;
-    if (status >= 500) {
-      request.log.error({ err: error }, "Unhandled error");
+    const name = problemNameOf(problem.problem.type);
+    const declared = request.routeOptions.config.problems;
+    if (declared !== undefined && name !== undefined && !declared.includes(name)) {
+      // Still answered, but its response schema can't check it: declare it on the route.
+      request.log.error({ problem: name }, "A route answered with a problem it doesn't declare");
     }
-    const body: Problem = {
-      type: "about:blank",
-      title: status >= 500 ? "Internal Server Error" : error.message,
-      status,
-      instance: request.url,
-    };
-    return reply.code(status).type("application/problem+json").send(body);
+
+    return reply
+      .code(problem.problem.status)
+      .type("application/problem+json")
+      .send({ ...problem.problem, instance: request.url });
   });
 }
