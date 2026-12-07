@@ -179,7 +179,6 @@ describe.runIf(url)("every problem has a type", () => {
   });
 
   it("rate-limited", async () => {
-    // Only requests the guard lets through are counted (the limit runs after it).
     const answers: LightMyRequestResponse[] = [];
     for (let i = 0; i < 301; i += 1) answers.push(await call("GET", "/companies"));
     const limited = answers.at(-1);

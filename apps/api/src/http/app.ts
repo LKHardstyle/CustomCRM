@@ -81,6 +81,15 @@ export async function buildApp({
     max: 300,
     timeWindow: "1 minute",
     errorResponseBuilder: () => rateLimited(),
+    // Applied below as an app-wide hook instead, so it runs before the guard.
+    global: false,
+  });
+  // Every request counts, whatever the guard answers. Routes that set `rateLimit: false`
+  // (the health checks) are never limited.
+  const limit = app.rateLimit();
+  app.addHook("onRequest", async (request, reply) => {
+    if (request.routeOptions.config.rateLimit === false) return;
+    await limit.call(app, request, reply);
   });
   await app.register(cookie);
   const sessions = createSessions({ db, clock, entra });
