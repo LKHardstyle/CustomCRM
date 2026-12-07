@@ -1,48 +1,115 @@
-import { roleLabels, type Role } from "@customcrm/shared";
+import {
+  problemType,
+  roleLabels,
+  type Problem,
+  type ProblemOf,
+  type Role,
+} from "@customcrm/shared";
+import { STATUS_CODES } from "node:http";
+
+type FieldErrors = ProblemOf<"duplicate">["errors"];
 
 /**
- * An error that is safe to show to the client. Anything else becomes a generic 500.
+ * An error that is safe to show to the client, as the typed problem it answers with. Anything
+ * else becomes an internal-error problem.
  */
 export class HttpProblem extends Error {
-  readonly status: number;
-  readonly title: string;
-  readonly detail: string | undefined;
+  readonly problem: Problem;
 
-  constructor(status: number, title: string, detail?: string) {
-    super(detail ?? title);
+  constructor(problem: Problem) {
+    super(problem.detail ?? problem.title);
     this.name = "HttpProblem";
-    this.status = status;
-    this.title = title;
-    this.detail = detail;
+    this.problem = problem;
   }
 }
 
-export const notFound = (what: string): HttpProblem =>
-  new HttpProblem(404, "Not Found", `${what} does not exist or has been archived.`);
+/** The request itself is malformed or invalid; `status` is the framework's (400, 413, 415, …). */
+export const invalidRequest = (status: number, errors: FieldErrors): HttpProblem =>
+  new HttpProblem({
+    type: problemType("invalid-request"),
+    title: STATUS_CODES[status] ?? "Bad Request",
+    status,
+    detail: "The request is invalid.",
+    errors,
+  });
 
-export const unauthorized = (): HttpProblem =>
-  new HttpProblem(401, "Unauthorized", "You are not signed in, or your session has ended.");
+export const noSession = (): HttpProblem =>
+  new HttpProblem({
+    type: problemType("no-session"),
+    title: "Unauthorized",
+    status: 401,
+    detail: "You are not signed in, or your session has ended.",
+  });
 
 export const roleRequired = (role: Role): HttpProblem =>
-  new HttpProblem(
-    403,
-    "Forbidden",
-    `Only a User with the ${roleLabels[role]} Role can do this. Ask one if it needs doing.`,
-  );
+  new HttpProblem({
+    type: problemType("role-required"),
+    title: "Forbidden",
+    status: 403,
+    detail: `Only a User with the ${roleLabels[role]} Role can do this. Ask one if it needs doing.`,
+  });
 
-export const entraUnavailable = (): HttpProblem =>
-  new HttpProblem(
-    503,
-    "Service Unavailable",
-    "Your access can't be checked right now. Please try again in a few minutes.",
-  );
+export const csrfHeaderMissing = (): HttpProblem =>
+  new HttpProblem({
+    type: problemType("csrf-header-missing"),
+    title: "Forbidden",
+    status: 403,
+    detail: "The request was refused. Reload the page and try again.",
+  });
 
-export const missingCsrfHeader = (): HttpProblem =>
-  new HttpProblem(403, "Forbidden", "The request was refused. Reload the page and try again.");
+export const notFound = (what: string): HttpProblem =>
+  new HttpProblem({
+    type: problemType("not-found"),
+    title: "Not Found",
+    status: 404,
+    detail: `${what} does not exist or has been archived.`,
+  });
 
 export const staleVersion = (): HttpProblem =>
-  new HttpProblem(
-    409,
-    "Conflict",
-    "Someone else changed this record since you loaded it. Reload and try again.",
-  );
+  new HttpProblem({
+    type: problemType("stale-version"),
+    title: "Conflict",
+    status: 409,
+    detail: "Someone else changed this record since you loaded it. Reload and try again.",
+  });
+
+/** A unique value is already in use; `path` points at the field in the request body. */
+export const duplicate = (path: string, message: string): HttpProblem =>
+  new HttpProblem({
+    type: problemType("duplicate"),
+    title: "Conflict",
+    status: 409,
+    detail: message,
+    errors: [{ path, message }],
+  });
+
+export const rateLimited = (): HttpProblem =>
+  new HttpProblem({
+    type: problemType("rate-limited"),
+    title: "Too Many Requests",
+    status: 429,
+    detail: "Too many requests. Please wait a minute and try again.",
+  });
+
+export const internalError = (): HttpProblem =>
+  new HttpProblem({
+    type: problemType("internal-error"),
+    title: "Internal Server Error",
+    status: 500,
+  });
+
+export const signInUnavailable = (detail: string): HttpProblem =>
+  new HttpProblem({
+    type: problemType("sign-in-unavailable"),
+    title: "Service Unavailable",
+    status: 503,
+    detail,
+  });
+
+export const accessCheckUnavailable = (): HttpProblem =>
+  new HttpProblem({
+    type: problemType("access-check-unavailable"),
+    title: "Service Unavailable",
+    status: 503,
+    detail: "Your access can't be checked right now. Please try again in a few minutes.",
+  });

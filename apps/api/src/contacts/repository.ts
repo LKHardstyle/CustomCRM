@@ -9,7 +9,7 @@ import type {
 } from "@customcrm/shared";
 import { sql, type Selectable, type Transaction } from "kysely";
 import type { CompaniesTable, Database, Db, EmployeesTable } from "../db/database.ts";
-import { HttpProblem, notFound, staleVersion } from "../http/errors.ts";
+import { duplicate, notFound, staleVersion } from "../http/errors.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
@@ -95,12 +95,16 @@ function employeeColumns(input: Omit<EmployeeUpdateData, "version">) {
 
 // ---------- Constraint violations ----------
 
-const UNIQUE_MESSAGES: Record<string, string> = {
-  companies_active_name_key: "A company with this name already exists.",
-  employees_active_email_key: "A person with this email address already exists.",
+/** Each unique constraint: the field in the request body it is about, and a safe message. */
+const UNIQUE_FIELDS: Record<string, { path: string; message: string }> = {
+  companies_active_name_key: { path: "/name", message: "A company with this name already exists." },
+  employees_active_email_key: {
+    path: "/email",
+    message: "A person with this email address already exists.",
+  },
 };
 
-/** Turns a unique-constraint violation into a 409 with a safe message; rethrows anything else. */
+/** Turns a unique-constraint violation into a duplicate problem; rethrows anything else. */
 function mapUniqueViolation(error: unknown): never {
   if (
     error instanceof Error &&
@@ -109,8 +113,8 @@ function mapUniqueViolation(error: unknown): never {
     "constraint" in error &&
     typeof error.constraint === "string"
   ) {
-    const message = UNIQUE_MESSAGES[error.constraint];
-    if (message !== undefined) throw new HttpProblem(409, "Conflict", message);
+    const field = UNIQUE_FIELDS[error.constraint];
+    if (field !== undefined) throw duplicate(field.path, field.message);
   }
   throw error;
 }

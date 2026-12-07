@@ -1,4 +1,11 @@
-import type { Company, Employee, User } from "@customcrm/shared";
+import {
+  PROBLEM_STATUS,
+  problemType,
+  type Company,
+  type Employee,
+  type ProblemName,
+  type User,
+} from "@customcrm/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { cleanup, render, screen, within } from "@testing-library/react";
@@ -47,6 +54,18 @@ const session = (user: User = ADA, idleExpiresInSeconds = 3600) => ({ user, idle
 
 type Handler = (url: URL, init: RequestInit) => Response;
 
+/** An RFC 9457 problem answer, typed as the API types it. */
+function problem(
+  name: ProblemName,
+  extra: { detail?: string; errors?: { path: string; message: string }[] } = {},
+): Response {
+  const status = PROBLEM_STATUS[name];
+  return Response.json(
+    { type: problemType(name), title: name, status, ...extra },
+    { status, headers: { "content-type": "application/problem+json" } },
+  );
+}
+
 let calls: { method: string; path: string; body: unknown; headers: Headers }[];
 let leave: ReturnType<typeof vi.fn<(url: string) => void>>;
 
@@ -68,11 +87,7 @@ function mockApi(handlers: Record<string, Handler>): void {
         headers: new Headers(init.headers),
       });
       const handler = all[`${method} ${url.pathname}`];
-      return Promise.resolve(
-        handler === undefined
-          ? Response.json({ type: "about:blank", title: "Not Found", status: 404 }, { status: 404 })
-          : handler(url, init),
-      );
+      return Promise.resolve(handler === undefined ? problem("not-found") : handler(url, init));
     }),
   );
 }
@@ -126,19 +141,12 @@ describe("companies page", () => {
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
-  it("shows the server's message when a name is taken", async () => {
+  it("marks the name as taken when the API says it is", async () => {
+    const taken = "A company with this name already exists.";
     mockApi({
       "GET /api/companies": () => Response.json({ items: [], total: 0 }),
       "POST /api/companies": () =>
-        Response.json(
-          {
-            type: "about:blank",
-            title: "Conflict",
-            status: 409,
-            detail: "A company with this name already exists.",
-          },
-          { status: 409 },
-        ),
+        problem("duplicate", { detail: taken, errors: [{ path: "/name", message: taken }] }),
     });
     renderAt("/");
     const user = userEvent.setup();
@@ -146,9 +154,13 @@ describe("companies page", () => {
     await user.type(screen.getByLabelText("Name *"), "Acme GmbH");
     await user.click(screen.getByRole("button", { name: "Create company" }));
 
-    expect((await screen.findByRole("alert")).textContent).toBe(
-      "A company with this name already exists.",
-    );
+    const name = screen.getByLabelText("Name *");
+    await vi.waitFor(() => {
+      expect(name.getAttribute("aria-invalid")).toBe("true");
+    });
+    expect(screen.getByText(taken)).toBeDefined();
+    // Said once, at the field.
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({
       name: "Acme GmbH",
       legalName: "",
@@ -169,17 +181,14 @@ describe("company page", () => {
       [`GET /api/companies/${COMPANY.id}/employees`]: () =>
         Response.json({ items: [EMPLOYEE], total: 1 }),
       [`PATCH /api/companies/${COMPANY.id}`]: () =>
-        Response.json(
-          {
-            type: "about:blank",
-            title: "Conflict",
-            status: 409,
-            detail: "Someone else changed this record since you loaded it. Reload and try again.",
-          },
-          { status: 409 },
-        ),
+        problem("stale-version", {
+          detail: "Someone else changed this record since you loaded it. Reload and try again.",
+        }),
     });
   });
+
+  const companyLoads = () =>
+    calls.filter((c) => c.method === "GET" && c.path === `/api/companies/${COMPANY.id}`).length;
 
   it("shows company details and its employees", async () => {
     renderAt(`/companies/${COMPANY.id}`);
@@ -203,6 +212,30 @@ describe("company page", () => {
       city: "Hamburg",
       version: 1,
     });
+    // Loads the company again, with the other change and its new version.
+    await vi.waitFor(() => {
+      expect(companyLoads()).toBe(2);
+    });
+  });
+
+  it("marks a taken name without reloading the company", async () => {
+    const taken = "A company with this name already exists.";
+    mockApi({
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/employees`]: () =>
+        Response.json({ items: [EMPLOYEE], total: 1 }),
+      [`PATCH /api/companies/${COMPANY.id}`]: () =>
+        problem("duplicate", { detail: taken, errors: [{ path: "/name", message: taken }] }),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Save company" }));
+
+    await vi.waitFor(() => {
+      expect(screen.getByLabelText("Name *").getAttribute("aria-invalid")).toBe("true");
+    });
+    expect(companyLoads()).toBe(1);
   });
 
   it("offers an Admin the archive buttons", async () => {
@@ -234,8 +267,7 @@ describe("company page", () => {
   });
 });
 
-const unauthorized: Handler = () =>
-  Response.json({ type: "about:blank", title: "Unauthorized", status: 401 }, { status: 401 });
+const unauthorized: Handler = () => problem("no-session");
 
 describe("signing in", () => {
   it("sends a User without a session to sign in, returning to the page they asked for", async () => {
@@ -395,11 +427,7 @@ describe("idle limit", () => {
     // The company is gone, so the only requests after "who am I" answer 404.
     mockApi({
       "GET /api/auth/me": () => Response.json(session(ADA, 290)),
-      [`GET /api/companies/${COMPANY.id}`]: () =>
-        active(
-          Response.json({ type: "about:blank", title: "Not Found", status: 404 }, { status: 404 }),
-          3600,
-        ),
+      [`GET /api/companies/${COMPANY.id}`]: () => active(problem("not-found"), 3600),
     });
     renderAt(`/companies/${COMPANY.id}`);
     await vi.waitFor(() => {
@@ -410,14 +438,11 @@ describe("idle limit", () => {
     });
   });
 
-  it("keeps warning after an answer that doesn't report the time left (rate limited)", async () => {
+  it("keeps warning after an answer that doesn't report the time left", async () => {
     mockApi({
       "GET /api/auth/me": () => Response.json(session(ADA, 290)),
-      "GET /api/companies": () =>
-        Response.json(
-          { type: "about:blank", title: "Too Many Requests", status: 429 },
-          { status: 429 },
-        ),
+      // Such as a failure before the API looked at the Session.
+      "GET /api/companies": () => problem("internal-error"),
     });
     renderAt("/");
     expect(await screen.findByText(/Your session will end soon/)).toBeDefined();

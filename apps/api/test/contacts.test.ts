@@ -1,4 +1,10 @@
-import type { Company, Employee, Problem } from "@customcrm/shared";
+import {
+  isProblem,
+  problemSchema,
+  type Company,
+  type Employee,
+  type Problem,
+} from "@customcrm/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sql } from "kysely";
@@ -82,8 +88,9 @@ describe.runIf(url)("contacts API", () => {
     it("rejects invalid input with field errors", async () => {
       const res = await call("POST", "/companies", { name: "", website: "javascript:alert(1)" });
       expect(res.statusCode).toBe(400);
-      const problem = res.json<Problem>();
-      expect(problem.errors?.map((e) => e.path).sort()).toEqual(["/name", "/website"]);
+      const problem = problemSchema.parse(res.json());
+      if (!isProblem(problem, "invalid-request")) throw new Error(`Got ${problem.type}`);
+      expect(problem.errors.map((e) => e.path).sort()).toEqual(["/name", "/website"]);
     });
 
     it("rejects a second active company with the same name, ignoring case", async () => {

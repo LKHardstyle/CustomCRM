@@ -1,6 +1,5 @@
 import {
   devSignInSchema,
-  problemSchema,
   safeReturnPath,
   sessionStatusSchema,
   signInQuerySchema,
@@ -9,7 +8,7 @@ import type { CookieSerializeOptions } from "@fastify/cookie";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
-import { HttpProblem } from "../http/errors.ts";
+import { signInUnavailable } from "../http/errors.ts";
 import { EntraUnavailable, type EntraSignIn } from "./entra.ts";
 import { SESSION_COOKIE, signedInSession } from "./guard.ts";
 import { createSecretBox } from "./secret-box.ts";
@@ -43,8 +42,6 @@ const callbackQuerySchema = z.looseObject({
   state: z.string().max(512).optional(),
   error: z.string().max(256).optional(),
 });
-
-const errors = { 400: problemSchema, 401: problemSchema, 403: problemSchema };
 
 /** The sign-in in progress, if the cookie is ours, unaltered and well-formed. */
 function readPending(
@@ -92,11 +89,8 @@ export function authRoutes(sessions: Sessions, options: AuthOptions): FastifyPlu
     app.get(
       "/auth/sign-in",
       {
-        config: { access: "public" },
-        schema: {
-          querystring: signInQuerySchema,
-          response: { 302: z.null(), 503: problemSchema, ...errors },
-        },
+        config: { access: "public", problems: ["sign-in-unavailable"] },
+        schema: { querystring: signInQuerySchema, response: { 302: z.null() } },
       },
       async (request, reply) => {
         const returnTo = safeReturnPath(request.query.returnTo);
@@ -106,9 +100,7 @@ export function authRoutes(sessions: Sessions, options: AuthOptions): FastifyPlu
             started = await entra.connection.beginSignIn();
           } catch (error) {
             request.log.error({ err: error }, "Sign-in could not start");
-            throw new HttpProblem(
-              503,
-              "Service Unavailable",
+            throw signInUnavailable(
               "Sign-in is not possible right now. Please try again in a few minutes.",
             );
           }
@@ -124,7 +116,7 @@ export function authRoutes(sessions: Sessions, options: AuthOptions): FastifyPlu
             .redirect(started.url);
         }
         if (!options.devSignIn) {
-          throw new HttpProblem(503, "Service Unavailable", "Sign-in is not available yet.");
+          throw signInUnavailable("Sign-in is not available yet.");
         }
         return reply.redirect(`/dev-sign-in?${new URLSearchParams({ returnTo }).toString()}`);
       },
@@ -139,7 +131,7 @@ export function authRoutes(sessions: Sessions, options: AuthOptions): FastifyPlu
         "/auth/callback",
         {
           config: { access: "public" },
-          schema: { querystring: callbackQuerySchema, response: { 302: z.null(), ...errors } },
+          schema: { querystring: callbackQuerySchema, response: { 302: z.null() } },
         },
         async (request, reply) => {
           reply.clearCookie(SIGN_IN_COOKIE, signInCookieOptions);
@@ -194,7 +186,7 @@ export function authRoutes(sessions: Sessions, options: AuthOptions): FastifyPlu
         "/auth/dev-sign-in",
         {
           config: { access: "public" },
-          schema: { body: devSignInSchema, response: { 200: sessionStatusSchema, ...errors } },
+          schema: { body: devSignInSchema, response: { 200: sessionStatusSchema } },
         },
         async (request, reply) => {
           const { sessionId, ...status } = await sessions.startDevelopment(request.body);
@@ -211,7 +203,7 @@ export function authRoutes(sessions: Sessions, options: AuthOptions): FastifyPlu
       "/auth/me",
       {
         config: { access: "member", activity: false },
-        schema: { response: { 200: sessionStatusSchema, 503: problemSchema, ...errors } },
+        schema: { response: { 200: sessionStatusSchema } },
       },
       (request) => signedInSession(request),
     );
@@ -219,7 +211,7 @@ export function authRoutes(sessions: Sessions, options: AuthOptions): FastifyPlu
     /** Ends this device's session only. The User's other devices stay signed in. */
     app.post(
       "/auth/sign-out",
-      { config: { access: "public" }, schema: { response: { 204: z.null(), ...errors } } },
+      { config: { access: "public" }, schema: { response: { 204: z.null() } } },
       async (request, reply) => {
         const sessionId = request.cookies[SESSION_COOKIE];
         if (sessionId !== undefined) await sessions.end(sessionId);

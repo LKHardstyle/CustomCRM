@@ -1,7 +1,7 @@
 import { IDLE_WARNING_SECONDS, type User } from "@customcrm/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { api, ApiError, onSessionEvent } from "./api.ts";
+import { api, isApiProblem, onSessionEvent } from "./api.ts";
 
 /** Ask again a moment after the limit, so the API has certainly ended the Session. */
 const PAST_LIMIT_MS = 1000;
@@ -86,7 +86,7 @@ export function useSession(): SessionView {
   }, [watching, deadline, warning, refetch, isError, errorUpdatedAt]);
 
   if (data === undefined) {
-    if (error instanceof ApiError && error.status === 401) return { state: "signed-out" };
+    if (isApiProblem(error, "no-session")) return { state: "signed-out" };
     return isError ? { state: "unreachable" } : { state: "loading" };
   }
   return { state: "active", user: data.user, warning, ended };

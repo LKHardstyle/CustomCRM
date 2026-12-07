@@ -15,6 +15,7 @@ import { createSessions } from "../auth/sessions.ts";
 import { contactsRoutes } from "../contacts/routes.ts";
 import type { Env } from "../config/env.ts";
 import type { Db } from "../db/database.ts";
+import { rateLimited } from "./errors.ts";
 import { healthRoutes } from "./health.ts";
 import { registerProblemHandlers } from "./problem.ts";
 
@@ -76,7 +77,11 @@ export async function buildApp({
       directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
     },
   });
-  await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
+  await app.register(rateLimit, {
+    max: 300,
+    timeWindow: "1 minute",
+    errorResponseBuilder: () => rateLimited(),
+  });
   await app.register(cookie);
   const sessions = createSessions({ db, clock, entra });
   registerGuard(app, sessions);

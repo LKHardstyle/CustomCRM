@@ -1,5 +1,6 @@
 import cookie from "@fastify/cookie";
 import Fastify from "fastify";
+import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerGuard } from "../src/auth/guard.ts";
 import { createSessions } from "../src/auth/sessions.ts";
@@ -15,6 +16,9 @@ describe("route access declarations", () => {
   async function start(config: object): Promise<void> {
     db = createDb("postgres://nobody:nothing@127.0.0.1:1/none");
     const app = Fastify();
+    // As in the app: the guard declares its problems' response schemas in Zod.
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
     await app.register(cookie);
     registerGuard(app, createSessions({ db, clock: () => new Date() }));
     app.get("/api/thing", { config }, () => "thing");
