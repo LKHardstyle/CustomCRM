@@ -8,3 +8,7 @@ coverage/
 .DS_Store
 playwright-report/
 test-results/
+
+# Agent skills: restored from skills-lock.json with `npx skills install`.
+.agents/skills/
+.claude/skills/
