@@ -1,3 +1,7 @@
 pnpm-lock.yaml
 dist
 coverage
+# Agent skills, installed from upstream and pinned in skills-lock.json (also written by the installer)
+.agents
+.claude
+skills-lock.json
