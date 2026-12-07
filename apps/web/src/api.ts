@@ -1,12 +1,14 @@
 import {
   CSRF_HEADER,
   CSRF_HEADER_VALUE,
+  IDLE_EXPIRES_IN_HEADER,
   companyPageSchema,
   companySchema,
   employeePageSchema,
   employeeSchema,
   healthSchema,
   problemSchema,
+  readIdleExpiresIn,
   sessionStatusSchema,
   type Company,
   type CompanyCreate,
@@ -37,12 +39,12 @@ export class ApiError extends Error {
   }
 }
 
-/** What the API told the app about the session, as it happens. */
+/** What an answer of the API said about the Session. Answers that say nothing report nothing. */
 export type SessionEvent =
-  /** The API took a signed-in request (even one it refused), so the idle limit moved forward. */
-  | "activity"
-  /** A request answered 401: the session has ended (or never existed). */
-  | "ended";
+  /** The Session is active, with this many seconds left until the idle limit. */
+  | { kind: "time-left"; seconds: number }
+  /** A request answered 401: the Session has ended (or never existed). */
+  | { kind: "ended" };
 
 const sessionListeners = new Set<(event: SessionEvent) => void>();
 
@@ -87,11 +89,6 @@ interface RequestOptions {
   method?: string;
   body?: unknown;
   signal?: AbortSignal | undefined;
-  /**
-   * Whether the API counts this request as activity for the idle limit. Signed-in requests do,
-   * except asking who is signed in; requests without a session don't.
-   */
-  activity?: boolean;
 }
 
 async function request<T extends z.ZodType>(
@@ -113,9 +110,10 @@ async function request<T extends z.ZodType>(
     ...(init.signal === undefined ? {} : { signal: init.signal }),
   });
 
-  // Like the API: any answer but 401 to a signed-in request counts as activity.
-  if (res.status === 401) emit("ended");
-  else if (init.activity ?? true) emit("activity");
+  // The API alone decides what counts as activity; it reports the time left that results.
+  const seconds = readIdleExpiresIn(res.headers.get(IDLE_EXPIRES_IN_HEADER));
+  if (res.status === 401) emit({ kind: "ended" });
+  else if (seconds !== undefined) emit({ kind: "time-left", seconds });
   if (!res.ok) {
     const parsed = problemSchema.safeParse(await res.json().catch(() => undefined));
     throw new ApiError(res.status, parsed.success ? parsed.data : undefined);
@@ -137,14 +135,13 @@ const noContent = z.null();
 
 export const api = {
   health: (signal?: AbortSignal): Promise<Health> =>
-    request(healthSchema, "/health/ready", { signal, activity: false }),
+    request(healthSchema, "/health/ready", { signal }),
 
   me: (signal?: AbortSignal): Promise<SessionStatus> =>
-    request(sessionStatusSchema, "/auth/me", { signal, activity: false }),
+    request(sessionStatusSchema, "/auth/me", { signal }),
   devSignIn: (body: DevSignIn): Promise<SessionStatus> =>
-    request(sessionStatusSchema, "/auth/dev-sign-in", { method: "POST", body, activity: false }),
-  signOut: (): Promise<null> =>
-    request(noContent, "/auth/sign-out", { method: "POST", activity: false }),
+    request(sessionStatusSchema, "/auth/dev-sign-in", { method: "POST", body }),
+  signOut: (): Promise<null> => request(noContent, "/auth/sign-out", { method: "POST" }),
 
   listCompanies: (params: ListQuery, signal?: AbortSignal): Promise<CompanyPage> =>
     request(companyPageSchema, `/companies${query(params)}`, { signal }),

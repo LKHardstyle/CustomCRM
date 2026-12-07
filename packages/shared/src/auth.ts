@@ -36,6 +36,20 @@ export type User = z.infer<typeof userSchema>;
  */
 export const IDLE_LIMIT_SECONDS = 60 * 60;
 
+/**
+ * Response header: whole seconds until the Session ends unless the User does something. The API
+ * sends it with every answer to a request whose Session it found active, even one it refused,
+ * so the web app never has to work out which requests count as activity.
+ */
+export const IDLE_EXPIRES_IN_HEADER = "x-crm-idle-expires-in";
+
+/** The time left that the API reported in a response header, or undefined if there is none. */
+export function readIdleExpiresIn(value: string | null): number | undefined {
+  // The idle limit is an hour; 8 digits (over 3 years) is already more than the API ever sends.
+  if (value === null || !/^\d{1,8}$/.test(value)) return undefined;
+  return Number(value);
+}
+
 /** The web app warns the User this long before the idle limit. */
 export const IDLE_WARNING_SECONDS = 5 * 60;
 

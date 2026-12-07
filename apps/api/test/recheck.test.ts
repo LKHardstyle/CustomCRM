@@ -1,4 +1,9 @@
-import type { Company, Problem, SessionStatus } from "@customcrm/shared";
+import {
+  IDLE_EXPIRES_IN_HEADER,
+  type Company,
+  type Problem,
+  type SessionStatus,
+} from "@customcrm/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -102,6 +107,8 @@ describe.runIf(url)("10-minute recheck with Entra, over HTTP", () => {
     expect(res.headers["content-type"]).toContain("application/problem+json");
     expect(res.json<Problem>()).toMatchObject({ status: 503, title: "Service Unavailable" });
     expect(res.body).not.toContain("ECONNREFUSED");
+    // The session couldn't be confirmed, so the time left isn't reported.
+    expect(res.headers[IDLE_EXPIRES_IN_HEADER]).toBeUndefined();
   });
 
   it("answers 401 once the recheck has ended the session", async () => {

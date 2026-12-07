@@ -369,10 +369,16 @@ describe("requests", () => {
 describe("idle limit", () => {
   const warning = () => screen.queryByText(/Your session will end soon/);
 
+  /** An answer to an active session: the API tells the time left until the idle limit. */
+  const active = (res: Response, secondsLeft: number): Response => {
+    res.headers.set("x-crm-idle-expires-in", String(secondsLeft));
+    return res;
+  };
+
   it("warns 5 minutes before the idle limit; continuing to work dismisses it", async () => {
     mockApi({
       "GET /api/auth/me": () => Response.json(session(ADA, 290)),
-      "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }),
+      "GET /api/companies": () => active(Response.json({ items: [COMPANY], total: 1 }), 3600),
     });
     renderAt("/");
     expect(await screen.findByText(/Your session will end soon/)).toBeDefined();
@@ -384,10 +390,17 @@ describe("idle limit", () => {
     });
   });
 
-  it("counts a refused request as activity, as the API does", async () => {
+  it("counts a refused request as activity when the API says so", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     // The company is gone, so the only requests after "who am I" answer 404.
-    mockApi({ "GET /api/auth/me": () => Response.json(session(ADA, 290)) });
+    mockApi({
+      "GET /api/auth/me": () => Response.json(session(ADA, 290)),
+      [`GET /api/companies/${COMPANY.id}`]: () =>
+        active(
+          Response.json({ type: "about:blank", title: "Not Found", status: 404 }, { status: 404 }),
+          3600,
+        ),
+    });
     renderAt(`/companies/${COMPANY.id}`);
     await vi.waitFor(() => {
       expect(calls.some((c) => c.path === `/api/companies/${COMPANY.id}`)).toBe(true);
@@ -395,6 +408,24 @@ describe("idle limit", () => {
     await vi.waitFor(() => {
       expect(warning()).toBeNull();
     });
+  });
+
+  it("keeps warning after an answer that doesn't report the time left (rate limited)", async () => {
+    mockApi({
+      "GET /api/auth/me": () => Response.json(session(ADA, 290)),
+      "GET /api/companies": () =>
+        Response.json(
+          { type: "about:blank", title: "Too Many Requests", status: 429 },
+          { status: 429 },
+        ),
+    });
+    renderAt("/");
+    expect(await screen.findByText(/Your session will end soon/)).toBeDefined();
+    await vi.waitFor(() => {
+      expect(calls.some((c) => c.path === "/api/companies")).toBe(true);
+    });
+    expect(await screen.findByText("Could not load companies.")).toBeDefined();
+    expect(warning()).not.toBeNull();
   });
 
   it("warns when the idle limit approaches without activity", async () => {
