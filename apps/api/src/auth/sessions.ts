@@ -97,12 +97,75 @@ export async function deactivateUser(db: Db, entraObjectId: string): Promise<voi
   });
 }
 
+/** Ends a session that can't be rechecked any more. The User's other sessions are untouched. */
+export async function endUncheckableSession(db: Db, state: RecheckState): Promise<void> {
+  await db.deleteFrom("sessions").where("id_hash", "=", state.idHash).execute();
+}
+
+/** Gives back a claim whose recheck failed, so the next request tries again. */
+export async function releaseRecheck(db: Db, state: RecheckState, claimedAt: Date): Promise<void> {
+  await db
+    .updateTable("sessions")
+    .set({ last_recheck_at: state.lastRecheckAt })
+    .where("id_hash", "=", state.idHash)
+    .where("last_recheck_at", "=", claimedAt)
+    .execute();
+}
+
+/**
+ * Keeps what a successful recheck found: the session's new (already encrypted) refresh token,
+ * and the User's current name, email and Role. Returns undefined if the session has ended or
+ * the User has been Deactivated in the meantime, which this never undoes.
+ */
+export async function applyRecheck(
+  db: Db,
+  state: RecheckState,
+  identity: Omit<Identity, "entraObjectId">,
+  refreshTokenEncrypted: Buffer,
+): Promise<User | undefined> {
+  return db.transaction().execute(async (trx) => {
+    const session = await trx
+      .updateTable("sessions")
+      .set({ refresh_token_encrypted: refreshTokenEncrypted })
+      .where("id_hash", "=", state.idHash)
+      .returning("user_id")
+      .executeTakeFirst();
+    if (session === undefined) return undefined;
+    const row = await trx
+      .updateTable("users")
+      .set({
+        display_name: identity.displayName,
+        email: identity.email,
+        role: identity.role,
+        updated_at: new Date(),
+      })
+      .where("id", "=", session.user_id)
+      .where("deactivated_at", "is", null)
+      .returning(["id", "display_name", "email", "role"])
+      .executeTakeFirst();
+    return row === undefined ? undefined : toUser(row);
+  });
+}
+
 const IDLE_LIMIT_MS = IDLE_LIMIT_SECONDS * 1000;
 
 /** A session that is still valid: whose it is, and when it ends unless there is activity. */
 export interface ActiveSession {
   user: User;
   idleExpiresAt: Date;
+}
+
+/** What the recheck with Entra needs to know about a resumed session. */
+export interface RecheckState {
+  idHash: Buffer;
+  entraObjectId: string;
+  lastRecheckAt: Date;
+  /** Null for development sign-ins, which Entra knows nothing about. */
+  refreshTokenEncrypted: Buffer | null;
+}
+
+export interface ResumedSession extends ActiveSession {
+  recheckState: RecheckState;
 }
 
 /** Whole seconds left until an active session reaches the idle limit. */
@@ -120,7 +183,7 @@ export async function resumeSession(
   sessionId: string,
   now: Date,
   { activity }: { activity: boolean },
-): Promise<ActiveSession | undefined> {
+): Promise<ResumedSession | undefined> {
   if (!SESSION_ID_PATTERN.test(sessionId)) return undefined;
   const idHash = hashSessionId(sessionId);
   const row = await db
@@ -128,10 +191,13 @@ export async function resumeSession(
     .innerJoin("users", "users.id", "sessions.user_id")
     .select([
       "users.id",
+      "users.entra_object_id",
       "users.display_name",
       "users.email",
       "users.role",
       "sessions.last_activity_at",
+      "sessions.last_recheck_at",
+      "sessions.refresh_token_encrypted",
     ])
     .where("sessions.id_hash", "=", idHash)
     .where("users.deactivated_at", "is", null)
@@ -157,7 +223,27 @@ export async function resumeSession(
   return {
     user: toUser(row),
     idleExpiresAt: new Date(lastActivityAt.getTime() + IDLE_LIMIT_MS),
+    recheckState: {
+      idHash,
+      entraObjectId: row.entra_object_id,
+      lastRecheckAt: row.last_recheck_at,
+      refreshTokenEncrypted: row.refresh_token_encrypted,
+    },
   };
+}
+
+/**
+ * Claims a session's due recheck at `now`, so that of several concurrent requests only one
+ * asks Entra with the session's refresh token. True for the request that got the claim.
+ */
+export async function claimRecheck(db: Db, state: RecheckState, now: Date): Promise<boolean> {
+  const result = await db
+    .updateTable("sessions")
+    .set({ last_recheck_at: now })
+    .where("id_hash", "=", state.idHash)
+    .where("last_recheck_at", "=", state.lastRecheckAt)
+    .executeTakeFirst();
+  return result.numUpdatedRows > 0n;
 }
 
 /** Ends one session. The User's other sessions are untouched. */

@@ -4,10 +4,10 @@ import {
   EntraRejected,
   type EntraConnection,
   type EntraIdentity,
+  type EntraSignIn,
   type PendingSignIn,
   type RecheckResult,
 } from "../src/auth/entra.ts";
-import type { EntraSignIn } from "../src/auth/routes.ts";
 
 export const CRM_GROUP = "aaaaaaaa-0000-4000-8000-000000000001";
 export const ADMIN_GROUP = "aaaaaaaa-0000-4000-8000-000000000002";
@@ -35,6 +35,10 @@ export class FakeEntra implements EntraConnection {
   /** The refresh tokens handed out, newest last. */
   readonly refreshTokens: string[] = [];
   completedSignIns = 0;
+  /** What the next recheck answers: still has access (as `next`), no longer, or an outage. */
+  recheckAnswer: "granted" | "ended" | Error = "granted";
+  /** The refresh tokens each recheck was asked with, oldest first. */
+  readonly rechecked: string[] = [];
 
   private readonly started = new Map<string, PendingSignIn>();
   private readonly codes = new Map<string, PendingSignIn>();
@@ -76,8 +80,20 @@ export class FakeEntra implements EntraConnection {
     return Promise.resolve({ identity: this.next, refreshToken });
   }
 
-  recheck(): Promise<RecheckResult> {
-    return Promise.resolve({ access: "ended" });
+  /**
+   * Asks the fake whether a session is still good. A refresh token it never handed out is
+   * refused like Entra refuses it. Otherwise it answers with `recheckAnswer`; "granted"
+   * reports `next` and hands out a new (rotated) refresh token.
+   */
+  recheck(refreshToken: string): Promise<RecheckResult> {
+    this.rechecked.push(refreshToken);
+    if (this.recheckAnswer instanceof Error) return Promise.reject(this.recheckAnswer);
+    if (this.recheckAnswer === "ended" || !this.refreshTokens.includes(refreshToken)) {
+      return Promise.resolve({ access: "ended" });
+    }
+    const rotated = `refresh-token-${randomUUID()}`;
+    this.refreshTokens.push(rotated);
+    return Promise.resolve({ access: "granted", identity: this.next, refreshToken: rotated });
   }
 }
 

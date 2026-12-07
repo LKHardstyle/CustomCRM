@@ -8,6 +8,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import type { Db } from "../db/database.ts";
 import { missingCsrfHeader, roleRequired, unauthorized } from "../http/errors.ts";
+import type { Recheck } from "./recheck.ts";
 import { resumeSession, type ActiveSession } from "./sessions.ts";
 
 export const SESSION_COOKIE = "crm_session";
@@ -46,7 +47,12 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
  *    as activity, even if it is then refused.
  * 3. A User whose Role doesn't include the route's required Role gets 403.
  */
-export function registerGuard(app: FastifyInstance, db: Db, clock: () => Date): void {
+export function registerGuard(
+  app: FastifyInstance,
+  db: Db,
+  clock: () => Date,
+  recheck?: Recheck,
+): void {
   app.decorateRequest("user", null);
   app.decorateRequest("idleExpiresAt", null);
 
@@ -67,15 +73,18 @@ export function registerGuard(app: FastifyInstance, db: Db, clock: () => Date): 
     if (access === "public") return;
 
     const sessionId = request.cookies[SESSION_COOKIE];
+    const now = clock();
     const session =
       sessionId === undefined
         ? undefined
-        : await resumeSession(db, sessionId, clock(), {
+        : await resumeSession(db, sessionId, now, {
             activity: request.routeOptions.config.activity ?? true,
           });
     if (session === undefined) throw unauthorized();
-    if (!roleIncludes(session.user.role, access)) throw roleRequired(access);
-    request.user = session.user;
+    const user = recheck === undefined ? session.user : await recheck(session, now, request.log);
+    if (user === undefined) throw unauthorized();
+    if (!roleIncludes(user.role, access)) throw roleRequired(access);
+    request.user = user;
     request.idleExpiresAt = session.idleExpiresAt;
   });
 }
