@@ -3,13 +3,12 @@ import {
   CSRF_HEADER_VALUE,
   roleIncludes,
   type Role,
+  type SessionStatus,
   type User,
 } from "@customcrm/shared";
 import type { FastifyInstance } from "fastify";
-import type { Db } from "../db/database.ts";
-import { missingCsrfHeader, roleRequired, unauthorized } from "../http/errors.ts";
-import type { Recheck } from "./recheck.ts";
-import { resumeSession, type ActiveSession } from "./sessions.ts";
+import { entraUnavailable, missingCsrfHeader, roleRequired, unauthorized } from "../http/errors.ts";
+import type { Sessions } from "./sessions.ts";
 
 export const SESSION_COOKIE = "crm_session";
 
@@ -32,8 +31,8 @@ declare module "fastify" {
   interface FastifyRequest {
     /** The signed-in User; always null on public routes. */
     user: User | null;
-    /** When the User's session ends unless there is activity; null on public routes. */
-    idleExpiresAt: Date | null;
+    /** Seconds until the User's Session ends unless there is activity; null on public routes. */
+    idleExpiresInSeconds: number | null;
   }
 }
 
@@ -42,19 +41,14 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 /**
  * Runs before every request:
  * 1. Data-changing requests must carry the CSRF header (works together with SameSite=Lax).
- * 2. Routes that aren't public resolve the session cookie to the signed-in User, or answer 401.
- *    A session idle for more than the idle limit is ended (401); otherwise the request counts
- *    as activity, even if it is then refused.
+ * 2. Routes that aren't public resume the Session in the cookie: 401 if it has ended, 503 if
+ *    Entra can't be reached for its recheck. The request counts as activity, even if it is then
+ *    refused, unless its route says otherwise.
  * 3. A User whose Role doesn't include the route's required Role gets 403.
  */
-export function registerGuard(
-  app: FastifyInstance,
-  db: Db,
-  clock: () => Date,
-  recheck?: Recheck,
-): void {
+export function registerGuard(app: FastifyInstance, sessions: Sessions): void {
   app.decorateRequest("user", null);
-  app.decorateRequest("idleExpiresAt", null);
+  app.decorateRequest("idleExpiresInSeconds", null);
 
   app.addHook("onRoute", (route) => {
     if (route.config?.access === undefined) {
@@ -73,33 +67,24 @@ export function registerGuard(
     if (access === "public") return;
 
     const sessionId = request.cookies[SESSION_COOKIE];
-    const now = clock();
-    const session =
-      sessionId === undefined
-        ? undefined
-        : await resumeSession(db, sessionId, now, {
-            activity: request.routeOptions.config.activity ?? true,
-          });
-    if (session === undefined) throw unauthorized();
-    const user = recheck === undefined ? session.user : await recheck(session, now, request.log);
-    if (user === undefined) throw unauthorized();
-    if (!roleIncludes(user.role, access)) throw roleRequired(access);
-    request.user = user;
-    request.idleExpiresAt = session.idleExpiresAt;
+    if (sessionId === undefined) throw unauthorized();
+    const session = await sessions.resume(sessionId, {
+      activity: request.routeOptions.config.activity ?? true,
+      log: request.log,
+    });
+    if (session.status === "ended") throw unauthorized();
+    if (session.status === "entra-unavailable") throw entraUnavailable();
+    if (!roleIncludes(session.user.role, access)) throw roleRequired(access);
+    request.user = session.user;
+    request.idleExpiresInSeconds = session.idleExpiresInSeconds;
   });
 }
 
-/** The signed-in User's session on a route that requires one. */
+/** The signed-in User's Session on a route that requires one. */
 export function signedInSession(request: {
   user: User | null;
-  idleExpiresAt: Date | null;
-}): ActiveSession {
-  if (request.user === null || request.idleExpiresAt === null) throw unauthorized();
-  return { user: request.user, idleExpiresAt: request.idleExpiresAt };
-}
-
-/** The signed-in User on a route that requires one. */
-export function signedInUser(request: { user: User | null }): User {
-  if (request.user === null) throw unauthorized();
-  return request.user;
+  idleExpiresInSeconds: number | null;
+}): SessionStatus {
+  if (request.user === null || request.idleExpiresInSeconds === null) throw unauthorized();
+  return { user: request.user, idleExpiresInSeconds: request.idleExpiresInSeconds };
 }

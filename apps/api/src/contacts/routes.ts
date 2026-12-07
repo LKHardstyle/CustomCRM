@@ -24,7 +24,7 @@ const errors = {
   403: problemSchema,
   404: problemSchema,
   409: problemSchema,
-  // The recheck with Entra couldn't be done (see auth/recheck.ts).
+  // The recheck with Entra couldn't be done (see auth/sessions.ts).
   503: problemSchema,
 };
 

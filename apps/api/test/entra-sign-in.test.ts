@@ -9,9 +9,7 @@ import type { Db } from "../src/db/database.ts";
 import { buildApp } from "../src/http/app.ts";
 import { createMigratedSchema, testDatabaseUrl } from "./db.ts";
 import {
-  ADMIN_GROUP,
   callback,
-  CRM_GROUP,
   entraSignIn,
   entraSignInFor,
   FAKE_AUTHORIZE_URL,
@@ -120,14 +118,6 @@ describe.runIf(url)("sign-in through Entra ID", () => {
       });
     });
 
-    it("makes a User in both groups an Admin", async () => {
-      const res = await entraSignIn(app, fake, {
-        ...GRACE,
-        groupIds: [OTHER_GROUP, CRM_GROUP, ADMIN_GROUP],
-      });
-      expect((await me(sessionOf(res))).json<SessionStatus>().user.role).toBe("admin");
-    });
-
     it("clears the sign-in cookie", async () => {
       const res = await entraSignIn(app, fake);
       const cleared = res.cookies.find((c) => c.name === SIGN_IN_COOKIE);
@@ -143,36 +133,10 @@ describe.runIf(url)("sign-in through Entra ID", () => {
       });
     });
 
-    it("keeps the same User when their email changes, and refreshes name and email", async () => {
-      const first = await me(sessionOf(await entraSignIn(app, fake)));
-      const second = await me(
-        sessionOf(
-          await entraSignIn(app, fake, {
-            ...GRACE,
-            displayName: "Grace B. Hopper",
-            email: "grace.hopper@example.com",
-          }),
-        ),
-      );
-      const before = first.json<SessionStatus>().user;
-      const after = second.json<SessionStatus>().user;
-      expect(after.id).toBe(before.id);
-      expect(after).toMatchObject({
-        displayName: "Grace B. Hopper",
-        email: "grace.hopper@example.com",
-      });
-    });
-
-    it("stores the refresh token encrypted, and never shows it or the session ID", async () => {
+    it("never shows or logs the refresh token or the session ID", async () => {
       const res = await entraSignIn(app, fake);
       const refreshToken = fake.refreshTokens.at(-1) ?? "";
       const sessionId = sessionOf(res)[SESSION_COOKIE] ?? "";
-
-      const rows = await db.selectFrom("sessions").select("refresh_token_encrypted").execute();
-      expect(rows).toHaveLength(1);
-      const stored = rows[0]?.refresh_token_encrypted;
-      expect(stored).toBeInstanceOf(Buffer);
-      expect(stored?.toString("latin1")).not.toContain(refreshToken);
 
       expect(res.headers.location).not.toContain(refreshToken);
       expect(res.body).not.toContain(refreshToken);
@@ -204,43 +168,12 @@ describe.runIf(url)("sign-in through Entra ID", () => {
   });
 
   describe("no access", () => {
-    it.each([
-      ["in no CRM group", [OTHER_GROUP]],
-      ["only in the admin group", [ADMIN_GROUP]],
-      ["in no group at all", []],
-    ])(
-      "sends someone %s to the no-access page without a session or a User record",
-      async (_, groupIds) => {
-        const res = await entraSignIn(app, fake, { ...GRACE, groupIds });
-        expect(res.statusCode).toBe(302);
-        expect(res.headers.location).toBe("/no-access");
-        expect(res.cookies.find((c) => c.name === SESSION_COOKIE)).toBeUndefined();
-        expect(await userCount()).toBe(0);
-      },
-    );
-
-    it("Deactivates a User who has lost access and ends their sessions", async () => {
-      const earlier = sessionOf(await entraSignIn(app, fake));
-      expect((await me(earlier)).statusCode).toBe(200);
-
-      const res = await entraSignIn(app, fake, { ...GRACE, groupIds: [] });
+    // Who has access is tested at the Session module (sessions.test.ts).
+    it("sends someone outside the CRM group to the no-access page without a session", async () => {
+      const res = await entraSignIn(app, fake, { ...GRACE, groupIds: [OTHER_GROUP] });
+      expect(res.statusCode).toBe(302);
       expect(res.headers.location).toBe("/no-access");
-      expect((await me(earlier)).statusCode).toBe(401);
-
-      const row = await db
-        .selectFrom("users")
-        .select("deactivated_at")
-        .where("entra_object_id", "=", GRACE.entraObjectId)
-        .executeTakeFirstOrThrow();
-      expect(row.deactivated_at).not.toBeNull();
-    });
-
-    it("makes a Deactivated User active again when they have access again", async () => {
-      const first = await me(sessionOf(await entraSignIn(app, fake)));
-      await entraSignIn(app, fake, { ...GRACE, groupIds: [] });
-      const again = await me(sessionOf(await entraSignIn(app, fake)));
-      expect(again.statusCode).toBe(200);
-      expect(again.json<SessionStatus>().user.id).toBe(first.json<SessionStatus>().user.id);
+      expect(res.cookies.find((c) => c.name === SESSION_COOKIE)).toBeUndefined();
     });
   });
 

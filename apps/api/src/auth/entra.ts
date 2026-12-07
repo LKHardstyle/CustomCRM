@@ -1,5 +1,3 @@
-import type { Role } from "@customcrm/shared";
-
 /**
  * The CRM's connection to Microsoft Entra ID (see ADR 0002). The app only ever talks to Entra
  * through this interface: production passes the OIDC implementation, tests pass a fake.
@@ -60,18 +58,6 @@ export interface EntraSignIn {
   adminGroupId: string;
   /** Seals the refresh tokens and the sign-in cookie. */
   sessionSecret: string;
-}
-
-/**
- * The access rule (ADR 0002): only CRM-group members get in; they are Admins if also in the
- * admin group. Being only in the admin group gives no access.
- */
-export function roleFromGroups(
-  groupIds: readonly string[],
-  groups: Pick<EntraSignIn, "crmGroupId" | "adminGroupId">,
-): Role | undefined {
-  if (!groupIds.includes(groups.crmGroupId)) return undefined;
-  return groupIds.includes(groups.adminGroupId) ? "admin" : "member";
 }
 
 /** Entra answered, and the answer means no: a bad code, or a token that fails its checks. */

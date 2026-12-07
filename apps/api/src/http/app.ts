@@ -8,10 +8,10 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from "fastify-type-provider-zod";
-import { registerGuard } from "../auth/guard.ts";
-import { createRecheck } from "../auth/recheck.ts";
 import type { EntraSignIn } from "../auth/entra.ts";
+import { registerGuard } from "../auth/guard.ts";
 import { authRoutes } from "../auth/routes.ts";
+import { createSessions } from "../auth/sessions.ts";
 import { contactsRoutes } from "../contacts/routes.ts";
 import type { Env } from "../config/env.ts";
 import type { Db } from "../db/database.ts";
@@ -78,11 +78,12 @@ export async function buildApp({
   });
   await app.register(rateLimit, { max: 300, timeWindow: "1 minute" });
   await app.register(cookie);
-  registerGuard(app, db, clock, entra === undefined ? undefined : createRecheck(db, entra));
+  const sessions = createSessions({ db, clock, entra });
+  registerGuard(app, sessions);
 
   await app.register(healthRoutes(db), { prefix: "/api" });
   await app.register(
-    authRoutes(db, {
+    authRoutes(sessions, {
       secureCookies: env.NODE_ENV === "production",
       // Checked again here, not only at startup, so no wiring mistake can expose it in production.
       devSignIn: env.DEV_SIGN_IN && env.NODE_ENV !== "production",

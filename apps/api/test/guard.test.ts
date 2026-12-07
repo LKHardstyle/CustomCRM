@@ -2,6 +2,7 @@ import cookie from "@fastify/cookie";
 import Fastify from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerGuard } from "../src/auth/guard.ts";
+import { createSessions } from "../src/auth/sessions.ts";
 import { createDb, type Db } from "../src/db/database.ts";
 
 describe("route access declarations", () => {
@@ -15,7 +16,7 @@ describe("route access declarations", () => {
     db = createDb("postgres://nobody:nothing@127.0.0.1:1/none");
     const app = Fastify();
     await app.register(cookie);
-    registerGuard(app, db, () => new Date());
+    registerGuard(app, createSessions({ db, clock: () => new Date() }));
     app.get("/api/thing", { config }, () => "thing");
     await app.ready();
     await app.close();
