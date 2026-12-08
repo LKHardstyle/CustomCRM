@@ -48,6 +48,19 @@ export async function createEmptySchema(url: string): Promise<{
 }
 
 /**
+ * Empties every table of the test's schema except the migration record, so each test starts
+ * from an empty database. Tables are found at run time: a new migration needs no change here.
+ */
+export async function resetDatabase(db: Db): Promise<void> {
+  const { rows } = await sql<{ name: string }>`
+    select tablename as name from pg_tables
+    where schemaname = current_schema() and tablename <> 'schema_migrations'
+  `.execute(db);
+  if (rows.length === 0) return;
+  await sql`truncate ${sql.join(rows.map((row) => sql.id(row.name)))}`.execute(db);
+}
+
+/**
  * Creates an isolated, fully migrated schema so each test file starts from an empty database
  * and files never see each other's data.
  */

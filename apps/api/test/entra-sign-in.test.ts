@@ -7,7 +7,7 @@ import { EntraRejected, EntraUnavailable } from "../src/auth/entra.ts";
 import { SESSION_COOKIE } from "../src/auth/guard.ts";
 import type { Db } from "../src/db/database.ts";
 import { buildApp } from "../src/http/app.ts";
-import { createMigratedSchema, testDatabaseUrl } from "./db.ts";
+import { createMigratedSchema, resetDatabase, testDatabaseUrl } from "./db.ts";
 import {
   callback,
   entraSignIn,
@@ -38,7 +38,7 @@ describe.runIf(url)("sign-in through Entra ID", () => {
     await cleanup();
   });
   beforeEach(async () => {
-    await sql`truncate sessions, users, contact_persons, companies`.execute(db);
+    await resetDatabase(db);
     fake = new FakeEntra();
     now = new Date("2026-12-07T09:00:00Z");
     logs = [];

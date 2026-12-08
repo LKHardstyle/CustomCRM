@@ -7,12 +7,11 @@ import {
   type ProblemOf,
 } from "@customcrm/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
-import { sql } from "kysely";
 import { Writable } from "node:stream";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createDb, type Db } from "../src/db/database.ts";
 import { buildApp } from "../src/http/app.ts";
-import { createMigratedSchema, testDatabaseUrl } from "./db.ts";
+import { createMigratedSchema, resetDatabase, testDatabaseUrl } from "./db.ts";
 import { ADA, CSRF, signIn } from "./sign-in.ts";
 
 const url = testDatabaseUrl();
@@ -58,7 +57,7 @@ describe.runIf(url)("every problem has a type", () => {
     await cleanup();
   });
   beforeEach(async () => {
-    await sql`truncate sessions, users, contact_persons, companies`.execute(db);
+    await resetDatabase(db);
     cookies = await signIn(app, { ...ADA, role: "admin" });
   });
 
