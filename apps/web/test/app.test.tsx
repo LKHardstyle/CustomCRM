@@ -383,6 +383,34 @@ describe("History", () => {
     );
   });
 
+  it("loads older changes on request, so every change can be reached", async () => {
+    const all = Array.from({ length: 3 }, (_, i) =>
+      entry({ changes: [{ field: "city", old: null, new: `City ${String(i)}` }] }),
+    );
+    mockApi({
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [], total: 0 }),
+      [`GET /api/companies/${COMPANY.id}/history`]: (url) => {
+        const offset = Number(url.searchParams.get("offset") ?? "0");
+        // Pages of two, as if the API's limit were two.
+        return Response.json({ ...page(all.slice(offset, offset + 2)), total: all.length });
+      },
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "History" }));
+    const history = await screen.findByRole("tabpanel", { name: "History" });
+    expect(await within(history).findAllByRole("listitem")).toHaveLength(2);
+
+    await user.click(within(history).getByRole("button", { name: "Show older changes" }));
+    await vi.waitFor(() => {
+      expect(within(history).getAllByRole("listitem")).toHaveLength(3);
+    });
+    expect(within(history).getByText("City 2")).toBeDefined();
+    expect(within(history).queryByRole("button", { name: "Show older changes" })).toBeNull();
+  });
+
   it("links each Contact person on a Company page to their own page", async () => {
     mockApi({
       [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),

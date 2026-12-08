@@ -219,17 +219,37 @@ export function getCompany(db: Db, id: string): Promise<Company> {
   return findCompany(db, id);
 }
 
+/**
+ * A record's History: 404 if there is no such record, or if it is archived and the reader may
+ * not see archived records.
+ */
+async function recordHistory(
+  db: Db,
+  table: "companies" | "contact_persons",
+  id: string,
+  query: HistoryQueryData,
+  includeArchived: boolean,
+): Promise<HistoryPage> {
+  let exists = db.selectFrom(table).select("id").where("id", "=", id);
+  if (!includeArchived) exists = exists.where("archived_at", "is", null);
+  if ((await exists.executeTakeFirst()) === undefined) {
+    throw notFound(table === "companies" ? "The company" : "The Contact person");
+  }
+  return readHistory(
+    db,
+    table === "companies" ? { companyId: id } : { contactPersonId: id },
+    query,
+  );
+}
+
 /** A Company's History. An archived Company's only for someone who may see archived records. */
-export async function companyHistory(
+export function companyHistory(
   db: Db,
   id: string,
   query: HistoryQueryData,
   includeArchived: boolean,
 ): Promise<HistoryPage> {
-  let exists = db.selectFrom("companies").select("id").where("id", "=", id);
-  if (!includeArchived) exists = exists.where("archived_at", "is", null);
-  if ((await exists.executeTakeFirst()) === undefined) throw notFound("The company");
-  return readHistory(db, { companyId: id }, query);
+  return recordHistory(db, "companies", id, query, includeArchived);
 }
 
 export async function createCompany(
@@ -527,14 +547,11 @@ export async function archiveContactPerson(
 }
 
 /** A Contact person's History. An archived one's only for someone who may see archived records. */
-export async function contactPersonHistory(
+export function contactPersonHistory(
   db: Db,
   id: string,
   query: HistoryQueryData,
   includeArchived: boolean,
 ): Promise<HistoryPage> {
-  let exists = db.selectFrom("contact_persons").select("id").where("id", "=", id);
-  if (!includeArchived) exists = exists.where("archived_at", "is", null);
-  if ((await exists.executeTakeFirst()) === undefined) throw notFound("The Contact person");
-  return readHistory(db, { contactPersonId: id }, query);
+  return recordHistory(db, "contact_persons", id, query, includeArchived);
 }

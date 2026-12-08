@@ -136,7 +136,7 @@ async function request<T extends z.ZodType>(
   return schema.parse(res.status === 204 ? null : await res.json());
 }
 
-function query(params: ListQuery & HistoryQuery): string {
+function query(params: ListQuery): string {
   const search = new URLSearchParams();
   if (params.search !== undefined && params.search !== "") search.set("search", params.search);
   if (params.limit !== undefined) search.set("limit", String(params.limit));

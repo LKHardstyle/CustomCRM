@@ -1,5 +1,5 @@
-import type { HistoryEntry, HistoryKind, HistoryPage } from "@customcrm/shared";
-import { useQuery } from "@tanstack/react-query";
+import type { HistoryEntry, HistoryKind } from "@customcrm/shared";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { api } from "../api.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
@@ -29,47 +29,78 @@ const KIND_LABELS: Record<HistoryKind, string> = {
   archived: "Archived",
 };
 
-const HISTORY_LIMIT = 100;
+/** Entries loaded at a time; the API allows up to 100. */
+const PAGE_SIZE = 50;
 
 const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long" });
 const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
-/** The History of a Company or a Contact person, newest first. */
+/** The History of a Company or a Contact person, newest first, with older changes on request. */
 export function HistoryList(
   props: { companyId: string } | { contactPersonId: string },
 ): ReactElement {
-  const history = useQuery({
+  const history = useInfiniteQuery({
     queryKey:
       "companyId" in props
         ? ["history", "company", props.companyId]
         : ["history", "contact-person", props.contactPersonId],
-    queryFn: ({ signal }) =>
-      "companyId" in props
-        ? api.companyHistory(props.companyId, { limit: HISTORY_LIMIT }, signal)
-        : api.contactPersonHistory(props.contactPersonId, { limit: HISTORY_LIMIT }, signal),
+    queryFn: ({ pageParam, signal }) => {
+      const params = { limit: PAGE_SIZE, offset: pageParam };
+      return "companyId" in props
+        ? api.companyHistory(props.companyId, params, signal)
+        : api.contactPersonHistory(props.contactPersonId, params, signal);
+    },
+    initialPageParam: 0,
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((sum, page) => sum + page.items.length, 0);
+      return loaded < last.total && last.items.length > 0 ? loaded : undefined;
+    },
   });
 
   if (history.isPending) return <p>Loading…</p>;
   if (history.isError) return <ErrorMessage message="Could not load History." />;
-  const page = history.data;
+  const { pages } = history.data;
+  const companyNames = Object.fromEntries(
+    pages.flatMap((page) => Object.entries(page.companyNames)),
+  );
+  const startsAt = pages[0]?.startsAt;
   return (
     <>
       <ol className="history">
-        {page.items.map((entry) => (
-          <HistoryItem key={entry.id} entry={entry} page={page} />
-        ))}
+        {pages
+          .flatMap((page) => page.items)
+          .map((entry) => (
+            <HistoryItem key={entry.id} entry={entry} companyNames={companyNames} />
+          ))}
       </ol>
-      {page.total > page.items.length ? (
-        <p>Showing the latest {page.items.length} changes.</p>
+      {history.hasNextPage ? (
+        <button
+          type="button"
+          className="secondary"
+          disabled={history.isFetchingNextPage}
+          onClick={() => {
+            void history.fetchNextPage();
+          }}
+        >
+          Show older changes
+        </button>
       ) : null}
-      <p className="muted">History starts on {day.format(new Date(page.startsAt))}.</p>
+      {startsAt === undefined ? null : (
+        <p className="muted">History starts on {day.format(new Date(startsAt))}.</p>
+      )}
     </>
   );
 }
 
-function HistoryItem({ entry, page }: { entry: HistoryEntry; page: HistoryPage }): ReactElement {
+function HistoryItem({
+  entry,
+  companyNames,
+}: {
+  entry: HistoryEntry;
+  companyNames: Readonly<Record<string, string>>;
+}): ReactElement {
   const companyName = (id: string | null): string =>
-    id === null ? "–" : (page.companyNames[id] ?? "an unknown Company");
+    id === null ? "–" : (companyNames[id] ?? "an unknown Company");
   const value = (field: string, text: string | null): string =>
     field === "companyId" ? companyName(text) : (text ?? "–");
 
