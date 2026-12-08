@@ -1,0 +1,174 @@
+import type {
+  HistoryChange,
+  HistoryEntry,
+  HistoryKind,
+  HistoryPage,
+  HistoryQueryData,
+} from "@customcrm/shared";
+import { sql, type Transaction } from "kysely";
+import type { Database, Db } from "../db/database.ts";
+
+/**
+ * History (ADR 0005): entries are only ever inserted, in the same transaction as the change they
+ * record, so a change whose entry can't be written fails too. The database refuses to update or
+ * delete them.
+ */
+
+/** The record a History entry belongs to. */
+export type HistoryRecord = { companyId: string } | { contactPersonId: string };
+
+/** The migration that started History; when it ran is when History starts. */
+const HISTORY_MIGRATION = "0004_history.sql";
+
+/**
+ * The fields that changed between two versions of a record, in the order given. `before` is null
+ * for a record that is being created, so every field it was created with is listed.
+ */
+export function changedFields<K extends string>(
+  fields: readonly K[],
+  before: Readonly<Record<K, string | null>> | null,
+  after: Readonly<Record<K, string | null>>,
+): HistoryChange[] {
+  const changes: HistoryChange[] = [];
+  for (const field of fields) {
+    const old = before === null ? null : before[field];
+    const value = after[field];
+    if (old !== value) changes.push({ field, old, new: value });
+  }
+  return changes;
+}
+
+/** Writes one entry; returns its id. Call inside the transaction that makes the change. */
+export async function recordChange(
+  trx: Transaction<Database>,
+  entry: {
+    record: HistoryRecord;
+    kind: HistoryKind;
+    userId: string;
+    changes: HistoryChange[];
+    cascadedFrom?: string;
+  },
+): Promise<string> {
+  const row = await trx
+    .insertInto("history_entries")
+    .values({
+      company_id: "companyId" in entry.record ? entry.record.companyId : null,
+      contact_person_id: "contactPersonId" in entry.record ? entry.record.contactPersonId : null,
+      kind: entry.kind,
+      user_id: entry.userId,
+      changes: JSON.stringify(entry.changes),
+      cascaded_from: entry.cascadedFrom ?? null,
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  return row.id;
+}
+
+/** A record's History, newest first. The caller has already checked the record may be read. */
+export async function readHistory(
+  db: Db,
+  record: HistoryRecord,
+  query: HistoryQueryData,
+): Promise<HistoryPage> {
+  const base = db
+    .selectFrom("history_entries as h")
+    .where(
+      "companyId" in record
+        ? (eb) => eb("h.company_id", "=", record.companyId)
+        : (eb) => eb("h.contact_person_id", "=", record.contactPersonId),
+    );
+
+  const [rows, count, started] = await Promise.all([
+    base
+      .innerJoin("users as u", "u.id", "h.user_id")
+      .leftJoin("history_entries as parent", "parent.id", "h.cascaded_from")
+      .select([
+        "h.id",
+        "h.kind",
+        "h.at",
+        "h.changes",
+        "h.cascaded_from",
+        "parent.company_id as parent_company_id",
+        "u.id as author_id",
+        "u.display_name as author_name",
+        "u.deactivated_at as author_deactivated_at",
+      ])
+      .orderBy("h.at", "desc")
+      .orderBy("h.seq", "desc")
+      .limit(query.limit)
+      .offset(query.offset)
+      .execute(),
+    base.select(sql<number>`count(*)::int`.as("total")).executeTakeFirstOrThrow(),
+    sql<{ applied_at: Date }>`
+      select applied_at from schema_migrations where name = ${HISTORY_MIGRATION}
+    `.execute(db),
+  ]);
+
+  const startedAt = started.rows[0]?.applied_at;
+  if (startedAt === undefined) throw new Error(`${HISTORY_MIGRATION} has not been applied`);
+
+  // Contact persons archived along with a Company, listed on the Company's archive entries.
+  const archiveIds = rows.filter((row) => row.kind === "archived").map((row) => row.id);
+  const alongWith =
+    "companyId" in record && archiveIds.length > 0
+      ? await db
+          .selectFrom("history_entries as h")
+          .innerJoin("contact_persons as cp", "cp.id", "h.contact_person_id")
+          .select(["h.cascaded_from", "cp.id", "cp.first_name", "cp.last_name"])
+          .where("h.cascaded_from", "in", archiveIds)
+          .orderBy(sql`lower(cp.last_name)`)
+          .orderBy(sql`lower(cp.first_name)`)
+          .orderBy("cp.id")
+          .execute()
+      : [];
+
+  const items: HistoryEntry[] = rows.map((row) => ({
+    id: row.id,
+    kind: row.kind,
+    at: row.at.toISOString(),
+    author: {
+      id: row.author_id,
+      displayName: row.author_name,
+      deactivated: row.author_deactivated_at !== null,
+    },
+    changes: row.changes,
+    alongWithCompany:
+      row.cascaded_from === null || row.parent_company_id === null
+        ? null
+        : { companyId: row.parent_company_id, entryId: row.cascaded_from },
+    contactPersons: alongWith
+      .filter((cp) => cp.cascaded_from === row.id)
+      .map((cp) => ({ id: cp.id, firstName: cp.first_name, lastName: cp.last_name })),
+  }));
+
+  return {
+    startsAt: startedAt.toISOString(),
+    items,
+    total: count.total,
+    companyNames: await companyNames(db, mentionedCompanies(items)),
+  };
+}
+
+function mentionedCompanies(items: HistoryEntry[]): string[] {
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (item.alongWithCompany !== null) ids.add(item.alongWithCompany.companyId);
+    for (const change of item.changes) {
+      if (change.field !== "companyId") continue;
+      if (change.old !== null) ids.add(change.old);
+      if (change.new !== null) ids.add(change.new);
+    }
+  }
+  return [...ids];
+}
+
+/** Current names of these Companies, archived or not. */
+async function companyNames(db: Db, ids: string[]): Promise<Record<string, string>> {
+  if (ids.length === 0) return {};
+  const rows = await db
+    .selectFrom("companies")
+    .select(["id", "name"])
+    .where("id", "in", ids)
+    .execute();
+  return Object.fromEntries(rows.map((row) => [row.id, row.name]));
+}

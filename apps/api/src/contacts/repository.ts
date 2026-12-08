@@ -5,10 +5,13 @@ import type {
   ContactPerson,
   ContactPersonCreateData,
   ContactPersonUpdateData,
+  HistoryPage,
+  HistoryQueryData,
   ListQueryData,
 } from "@customcrm/shared";
 import { sql, type Selectable, type Transaction } from "kysely";
 import type { CompaniesTable, Database, Db, ContactPersonsTable } from "../db/database.ts";
+import { changedFields, readHistory, recordChange } from "../history/history.ts";
 import { duplicate, notFound, staleVersion } from "../http/errors.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
@@ -92,6 +95,30 @@ function contactPersonColumns(input: Omit<ContactPersonUpdateData, "version">) {
     job_title: input.jobTitle,
   });
 }
+
+// ---------- History ----------
+
+/** The fields of a Company that History records, in the order it lists them. */
+const COMPANY_FIELDS = [
+  "name",
+  "legalName",
+  "vatId",
+  "website",
+  "street",
+  "postalCode",
+  "city",
+  "countryCode",
+] as const satisfies readonly (keyof Company)[];
+
+/** The fields of a Contact person that History records, in the order it lists them. */
+const CONTACT_PERSON_FIELDS = [
+  "companyId",
+  "firstName",
+  "lastName",
+  "email",
+  "phone",
+  "jobTitle",
+] as const satisfies readonly (keyof ContactPerson)[];
 
 // ---------- Constraint violations ----------
 
@@ -192,25 +219,74 @@ export function getCompany(db: Db, id: string): Promise<Company> {
   return findCompany(db, id);
 }
 
-export async function createCompany(db: Db, input: CompanyCreateData): Promise<Company> {
+/** A Company's History. An archived Company's only for someone who may see archived records. */
+export async function companyHistory(
+  db: Db,
+  id: string,
+  query: HistoryQueryData,
+  includeArchived: boolean,
+): Promise<HistoryPage> {
+  let exists = db.selectFrom("companies").select("id").where("id", "=", id);
+  if (!includeArchived) exists = exists.where("archived_at", "is", null);
+  if ((await exists.executeTakeFirst()) === undefined) throw notFound("The company");
+  return readHistory(db, { companyId: id }, query);
+}
+
+export async function createCompany(
+  db: Db,
+  input: CompanyCreateData,
+  userId: string,
+): Promise<Company> {
   const { name, ...rest } = input;
-  const row = await db
-    .insertInto("companies")
-    .values({ ...companyColumns(rest), name })
-    .returningAll()
-    .executeTakeFirstOrThrow()
-    .catch(mapUniqueViolation);
-  return toCompany({ ...row, contact_person_count: 0 });
+  return db.transaction().execute(async (trx) => {
+    const row = await trx
+      .insertInto("companies")
+      .values({ ...companyColumns(rest), name })
+      .returningAll()
+      .executeTakeFirstOrThrow()
+      .catch(mapUniqueViolation);
+    const company = toCompany({ ...row, contact_person_count: 0 });
+    await recordChange(trx, {
+      record: { companyId: company.id },
+      kind: "created",
+      userId,
+      changes: changedFields(COMPANY_FIELDS, null, company),
+    });
+    return company;
+  });
+}
+
+/**
+ * Locks an active company row for a change and returns it as it is now: 404 if there is no such
+ * active company, 409 if it is no longer at the version the client loaded.
+ */
+async function lockCompanyForChange(
+  trx: Transaction<Database>,
+  id: string,
+  version: number,
+): Promise<Company> {
+  const row = await trx
+    .selectFrom("companies")
+    .select("version")
+    .where("id", "=", id)
+    .where("archived_at", "is", null)
+    .forUpdate()
+    .executeTakeFirst();
+  if (row === undefined) throw notFound("The company");
+  if (row.version !== version) throw staleVersion();
+  return findCompany(trx, id);
 }
 
 export async function updateCompany(
   db: Db,
   id: string,
   input: CompanyUpdateData,
+  userId: string,
 ): Promise<Company> {
   const { version, ...fields } = input;
   return db.transaction().execute(async (trx) => {
-    const updated = await trx
+    const before = await lockCompanyForChange(trx, id, version);
+    await trx
       .updateTable("companies")
       .set({
         ...companyColumns(fields),
@@ -218,40 +294,62 @@ export async function updateCompany(
         updated_at: sql`now()`,
       })
       .where("id", "=", id)
-      .where("archived_at", "is", null)
-      .where("version", "=", version)
-      .returning("id")
-      .executeTakeFirst()
+      .execute()
       .catch(mapUniqueViolation);
-    if (updated === undefined) {
-      await findCompany(trx, id); // 404 if gone
-      throw staleVersion();
+    const after = await findCompany(trx, id);
+    const changes = changedFields(COMPANY_FIELDS, before, after);
+    if (changes.length > 0) {
+      await recordChange(trx, { record: { companyId: id }, kind: "edited", userId, changes });
     }
-    return findCompany(trx, id);
+    return after;
   });
 }
 
-/** Archives the company and every active Contact person working there, atomically. */
-export async function archiveCompany(db: Db, id: string, version: number): Promise<void> {
+/**
+ * Archives the company and every active Contact person working there, atomically. Each of them
+ * gets an entry in their own History that points to the Company's.
+ */
+export async function archiveCompany(
+  db: Db,
+  id: string,
+  version: number,
+  userId: string,
+): Promise<void> {
   await db.transaction().execute(async (trx) => {
-    const archived = await trx
+    await lockCompanyForChange(trx, id, version);
+    await trx
       .updateTable("companies")
       .set({ archived_at: sql`now()`, version: sql`version + 1`, updated_at: sql`now()` })
       .where("id", "=", id)
-      .where("archived_at", "is", null)
-      .where("version", "=", version)
-      .returning("id")
-      .executeTakeFirst();
-    if (archived === undefined) {
-      await findCompany(trx, id);
-      throw staleVersion();
-    }
-    await trx
+      .execute();
+    const alongWith = await trx
       .updateTable("contact_persons")
-      .set({ archived_at: sql`now()`, version: sql`version + 1`, updated_at: sql`now()` })
+      .set({
+        archived_at: sql`now()`,
+        archived_along_with_company: true,
+        version: sql`version + 1`,
+        updated_at: sql`now()`,
+      })
       .where("company_id", "=", id)
       .where("archived_at", "is", null)
+      .returning("id")
       .execute();
+
+    const entryId = await recordChange(trx, {
+      record: { companyId: id },
+      kind: "archived",
+      userId,
+      changes: [],
+    });
+    for (const contactPerson of alongWith) {
+      await recordChange(trx, {
+        record: { contactPersonId: contactPerson.id },
+        kind: "archived",
+        userId,
+        changes: [],
+        cascadedFrom: entryId,
+      });
+    }
   });
 }
 
@@ -312,10 +410,32 @@ export function getContactPerson(db: Db, id: string): Promise<ContactPerson> {
   return findContactPerson(db, id);
 }
 
+/**
+ * Locks an active Contact person row for a change and returns it as it is now: 404 if there is no
+ * such active Contact person, 409 if it is no longer at the version the client loaded.
+ */
+async function lockContactPersonForChange(
+  trx: Transaction<Database>,
+  id: string,
+  version: number,
+): Promise<ContactPerson> {
+  const row = await trx
+    .selectFrom("contact_persons")
+    .selectAll()
+    .where("id", "=", id)
+    .where("archived_at", "is", null)
+    .forUpdate()
+    .executeTakeFirst();
+  if (row === undefined) throw notFound("The Contact person");
+  if (row.version !== version) throw staleVersion();
+  return toContactPerson(row);
+}
+
 export async function createContactPerson(
   db: Db,
   companyId: string,
   input: ContactPersonCreateData,
+  userId: string,
 ): Promise<ContactPerson> {
   const { firstName, lastName, ...rest } = input;
   return db.transaction().execute(async (trx) => {
@@ -331,18 +451,28 @@ export async function createContactPerson(
       .returningAll()
       .executeTakeFirstOrThrow()
       .catch(mapUniqueViolation);
-    return toContactPerson(row);
+    const contactPerson = toContactPerson(row);
+    await recordChange(trx, {
+      record: { contactPersonId: contactPerson.id },
+      kind: "created",
+      userId,
+      changes: changedFields(CONTACT_PERSON_FIELDS, null, contactPerson),
+    });
+    return contactPerson;
   });
 }
 
+/** Edits a Contact person; a new `companyId` moves them, and History records it as a move. */
 export async function updateContactPerson(
   db: Db,
   id: string,
   input: ContactPersonUpdateData,
+  userId: string,
 ): Promise<ContactPerson> {
   const { version, ...fields } = input;
   return db.transaction().execute(async (trx) => {
     if (fields.companyId !== undefined) await lockActiveCompany(trx, fields.companyId);
+    const before = await lockContactPersonForChange(trx, id, version);
     const row = await trx
       .updateTable("contact_persons")
       .set({
@@ -351,30 +481,60 @@ export async function updateContactPerson(
         updated_at: sql`now()`,
       })
       .where("id", "=", id)
-      .where("archived_at", "is", null)
-      .where("version", "=", version)
       .returningAll()
-      .executeTakeFirst()
+      .executeTakeFirstOrThrow()
       .catch(mapUniqueViolation);
-    if (row === undefined) {
-      await findContactPerson(trx, id);
-      throw staleVersion();
+    const after = toContactPerson(row);
+    const changes = changedFields(CONTACT_PERSON_FIELDS, before, after);
+    if (changes.length > 0) {
+      await recordChange(trx, {
+        record: { contactPersonId: id },
+        kind: before.companyId === after.companyId ? "edited" : "moved",
+        userId,
+        changes,
+      });
     }
-    return toContactPerson(row);
+    return after;
   });
 }
 
-export async function archiveContactPerson(db: Db, id: string, version: number): Promise<void> {
-  const archived = await db
-    .updateTable("contact_persons")
-    .set({ archived_at: sql`now()`, version: sql`version + 1`, updated_at: sql`now()` })
-    .where("id", "=", id)
-    .where("archived_at", "is", null)
-    .where("version", "=", version)
-    .returning("id")
-    .executeTakeFirst();
-  if (archived === undefined) {
-    await findContactPerson(db, id);
-    throw staleVersion();
-  }
+/** Archives a Contact person on their own (not along with their Company). */
+export async function archiveContactPerson(
+  db: Db,
+  id: string,
+  version: number,
+  userId: string,
+): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    await lockContactPersonForChange(trx, id, version);
+    await trx
+      .updateTable("contact_persons")
+      .set({
+        archived_at: sql`now()`,
+        archived_along_with_company: false,
+        version: sql`version + 1`,
+        updated_at: sql`now()`,
+      })
+      .where("id", "=", id)
+      .execute();
+    await recordChange(trx, {
+      record: { contactPersonId: id },
+      kind: "archived",
+      userId,
+      changes: [],
+    });
+  });
+}
+
+/** A Contact person's History. An archived one's only for someone who may see archived records. */
+export async function contactPersonHistory(
+  db: Db,
+  id: string,
+  query: HistoryQueryData,
+  includeArchived: boolean,
+): Promise<HistoryPage> {
+  let exists = db.selectFrom("contact_persons").select("id").where("id", "=", id);
+  if (!includeArchived) exists = exists.where("archived_at", "is", null);
+  if ((await exists.executeTakeFirst()) === undefined) throw notFound("The Contact person");
+  return readHistory(db, { contactPersonId: id }, query);
 }
