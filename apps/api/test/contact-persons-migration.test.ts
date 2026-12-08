@@ -5,10 +5,10 @@ import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createDb, type Db } from "../src/db/database.ts";
+import type { Db } from "../src/db/database.ts";
 import { MIGRATIONS_DIR, migrate } from "../src/db/migrate.ts";
 import { buildApp } from "../src/http/app.ts";
-import { createTestDb, testDatabaseUrl } from "./db.ts";
+import { createEmptySchema, testDatabaseUrl } from "./db.ts";
 import { ADA, CSRF, signIn } from "./sign-in.ts";
 
 const url = testDatabaseUrl();
@@ -24,17 +24,11 @@ const ARCHIVED_ID = "33333333-3333-4333-8333-333333333333";
 describe.runIf(url)("renaming employees to Contact persons in the database", () => {
   let app: FastifyInstance;
   let db: Db;
-  let schema: string;
+  let cleanup: () => Promise<void>;
   let cookies: Record<string, string>;
 
   beforeAll(async () => {
-    schema = `test_${crypto.randomUUID().replaceAll("-", "")}`;
-    const admin = createTestDb(url ?? "");
-    await sql`create schema ${sql.id(schema)}`.execute(admin);
-    await admin.destroy();
-    const scoped = new URL(url ?? "");
-    scoped.searchParams.set("options", `-c search_path=${schema}`);
-    db = createDb(scoped.toString());
+    ({ db, cleanup } = await createEmptySchema(url ?? ""));
 
     // The database as it was before the rename: migrations 0001 and 0002 only.
     const before = await mkdtemp(join(tmpdir(), "migrations-"));
@@ -44,6 +38,7 @@ describe.runIf(url)("renaming employees to Contact persons in the database", () 
     await migrate(db, before);
     await rm(before, { recursive: true });
 
+    // Raw SQL on purpose: the typed Database no longer knows the old employees table.
     await sql`
       insert into companies (id, name) values (${COMPANY_ID}, 'Acme GmbH')
     `.execute(db);
@@ -64,8 +59,7 @@ describe.runIf(url)("renaming employees to Contact persons in the database", () 
 
   afterAll(async () => {
     await app.close();
-    await sql`drop schema ${sql.id(schema)} cascade`.execute(db);
-    await db.destroy();
+    await cleanup();
   });
 
   function call(

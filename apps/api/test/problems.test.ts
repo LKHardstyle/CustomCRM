@@ -153,11 +153,11 @@ describe.runIf(url)("every problem has a type", () => {
 
     it("names a Contact person's email address as the field in use", async () => {
       const company = await createCompany();
-      const person = { firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" };
+      const contactPerson = { firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" };
       expect(
-        (await call("POST", `/companies/${company.id}/contact-persons`, person)).statusCode,
+        (await call("POST", `/companies/${company.id}/contact-persons`, contactPerson)).statusCode,
       ).toBe(201);
-      const res = await call("POST", `/companies/${company.id}/contact-persons`, person);
+      const res = await call("POST", `/companies/${company.id}/contact-persons`, contactPerson);
       expect(expectProblem(res, "duplicate").errors).toEqual([
         { path: "/email", message: "A Contact person with this email address already exists." },
       ]);

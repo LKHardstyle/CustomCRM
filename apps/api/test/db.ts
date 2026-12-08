@@ -22,10 +22,10 @@ export function createTestDb(url: string): Kysely<unknown> {
 }
 
 /**
- * Creates an isolated, fully migrated schema so each test file starts from an empty database
- * and files never see each other's data.
+ * Creates an isolated, empty schema with no migrations applied, for tests that migrate it
+ * themselves.
  */
-export async function createMigratedSchema(url: string): Promise<{
+export async function createEmptySchema(url: string): Promise<{
   db: Db;
   cleanup: () => Promise<void>;
 }> {
@@ -36,7 +36,6 @@ export async function createMigratedSchema(url: string): Promise<{
   const scoped = new URL(url);
   scoped.searchParams.set("options", `-c search_path=${schema}`);
   const db = createDb(scoped.toString());
-  await migrate(db, MIGRATIONS_DIR);
 
   return {
     db,
@@ -46,4 +45,17 @@ export async function createMigratedSchema(url: string): Promise<{
       await admin.destroy();
     },
   };
+}
+
+/**
+ * Creates an isolated, fully migrated schema so each test file starts from an empty database
+ * and files never see each other's data.
+ */
+export async function createMigratedSchema(url: string): Promise<{
+  db: Db;
+  cleanup: () => Promise<void>;
+}> {
+  const schema = await createEmptySchema(url);
+  await migrate(schema.db, MIGRATIONS_DIR);
+  return schema;
 }
