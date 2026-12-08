@@ -33,6 +33,8 @@ export default tseslint.config(
       "@typescript-eslint/no-floating-promises": "error",
       "@typescript-eslint/switch-exhaustiveness-check": "error",
       "@typescript-eslint/explicit-module-boundary-types": "error",
+      // It rewrites `x as T` to `x!`, which CLAUDE.md and no-non-null-assertion forbid.
+      "@typescript-eslint/non-nullable-type-assertion-style": "off",
     },
   },
   {
