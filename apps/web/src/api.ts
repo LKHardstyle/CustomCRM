@@ -7,6 +7,7 @@ import {
   contactPersonPageSchema,
   contactPersonSchema,
   healthSchema,
+  historyPageSchema,
   isProblem,
   problemSchema,
   readIdleExpiresIn,
@@ -21,6 +22,8 @@ import {
   type ContactPersonPage,
   type ContactPersonUpdate,
   type Health,
+  type HistoryPage,
+  type HistoryQuery,
   type ListQuery,
   type Problem,
   type ProblemName,
@@ -193,4 +196,21 @@ export const api = {
       method: "POST",
       body: { version },
     }),
+  getContactPerson: (id: string, signal?: AbortSignal): Promise<ContactPerson> =>
+    request(contactPersonSchema, `/contact-persons/${encodeURIComponent(id)}`, { signal }),
+
+  companyHistory: (id: string, params: HistoryQuery, signal?: AbortSignal): Promise<HistoryPage> =>
+    request(historyPageSchema, `/companies/${encodeURIComponent(id)}/history${query(params)}`, {
+      signal,
+    }),
+  contactPersonHistory: (
+    id: string,
+    params: HistoryQuery,
+    signal?: AbortSignal,
+  ): Promise<HistoryPage> =>
+    request(
+      historyPageSchema,
+      `/contact-persons/${encodeURIComponent(id)}/history${query(params)}`,
+      { signal },
+    ),
 };

@@ -1,10 +1,9 @@
 import { IDLE_EXPIRES_IN_HEADER, type Problem, type SessionStatus } from "@customcrm/shared";
 import type { FastifyInstance } from "fastify";
-import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/db/database.ts";
 import { buildApp } from "../src/http/app.ts";
-import { createMigratedSchema, testDatabaseUrl } from "./db.ts";
+import { createMigratedSchema, resetDatabase, testDatabaseUrl } from "./db.ts";
 import { ADA, CSRF, signIn } from "./sign-in.ts";
 
 const url = testDatabaseUrl();
@@ -30,7 +29,7 @@ describe.runIf(url)("idle limit, over HTTP", () => {
     await cleanup();
   });
   beforeEach(async () => {
-    await sql`truncate sessions, users, contact_persons, companies`.execute(db);
+    await resetDatabase(db);
     now = SIGNED_IN_AT;
   });
   afterEach(() => {

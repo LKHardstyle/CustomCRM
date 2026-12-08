@@ -1,11 +1,10 @@
 import type { SessionStatus } from "@customcrm/shared";
-import { sql } from "kysely";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { EntraIdentity } from "../src/auth/entra.ts";
 import { EntraRejected, EntraUnavailable } from "../src/auth/entra.ts";
 import { createSessions, type ResumeOutcome, type Sessions } from "../src/auth/sessions.ts";
 import type { Db } from "../src/db/database.ts";
-import { createMigratedSchema, testDatabaseUrl } from "./db.ts";
+import { createMigratedSchema, resetDatabase, testDatabaseUrl } from "./db.ts";
 import {
   ADMIN_GROUP,
   completedSignIn,
@@ -35,7 +34,7 @@ describe.runIf(url)("Sessions", () => {
     await cleanup();
   });
   beforeEach(async () => {
-    await sql`truncate sessions, users, contact_persons, companies`.execute(db);
+    await resetDatabase(db);
     fake = new FakeEntra();
     now = SIGNED_IN_AT;
     sessions = createSessions({ db, clock: () => now, entra: entraSignInFor(fake) });

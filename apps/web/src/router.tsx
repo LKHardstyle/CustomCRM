@@ -9,6 +9,7 @@ import {
 import { SignedInLayout } from "./components/SignedInLayout.tsx";
 import { CompaniesPage } from "./pages/CompaniesPage.tsx";
 import { CompanyPage } from "./pages/CompanyPage.tsx";
+import { ContactPersonPage } from "./pages/ContactPersonPage.tsx";
 import { DevSignInPage } from "./pages/DevSignInPage.tsx";
 import { NoAccessPage } from "./pages/NoAccessPage.tsx";
 import { SignedOutPage } from "./pages/SignedOutPage.tsx";
@@ -70,6 +71,19 @@ const companyRoute = createRoute({
   },
 });
 
+const contactPersonRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/contact-persons/$contactPersonId",
+  params: {
+    parse: (raw) => ({ contactPersonId: idSchema.parse(raw.contactPersonId) }),
+    stringify: (params) => ({ contactPersonId: params.contactPersonId }),
+  },
+  component: function ContactPersonRouteComponent() {
+    const { contactPersonId } = contactPersonRoute.useParams();
+    return <ContactPersonPage key={contactPersonId} contactPersonId={contactPersonId} />;
+  },
+});
+
 /** Pages that send the User back where they were keep that path in `returnTo`. */
 function returnToSearch(search: Record<string, unknown>): { returnTo?: string } {
   return typeof search["returnTo"] === "string" ? { returnTo: search["returnTo"] } : {};
@@ -108,7 +122,7 @@ const signInFailedRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  signedInRoute.addChildren([companiesRoute, companyRoute]),
+  signedInRoute.addChildren([companiesRoute, companyRoute, contactPersonRoute]),
   devSignInRoute,
   signedOutRoute,
   noAccessRoute,

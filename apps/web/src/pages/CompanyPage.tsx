@@ -7,6 +7,8 @@ import { CompanyForm } from "../components/CompanyForm.tsx";
 import { CompanyPicker } from "../components/CompanyPicker.tsx";
 import { ContactPersonForm } from "../components/ContactPersonForm.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
+import { HistoryList } from "../components/HistoryList.tsx";
+import { Tabs } from "../components/Tabs.tsx";
 import { toFailure } from "../forms.ts";
 import { useCanArchive } from "../signedInUser.ts";
 
@@ -41,6 +43,7 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
   const refresh = async (): Promise<void> => {
     await queryClient.invalidateQueries({ queryKey: ["company", company.id] });
     await queryClient.invalidateQueries({ queryKey: ["companies"] });
+    await queryClient.invalidateQueries({ queryKey: ["history"] });
   };
 
   const update = useMutation({
@@ -67,14 +70,6 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
       await refresh();
     },
   });
-
-  const address = [
-    company.street,
-    [company.postalCode, company.city].filter(Boolean).join(" "),
-    company.countryCode,
-  ]
-    .filter((part) => part !== null && part !== "")
-    .join(", ");
 
   return (
     <section>
@@ -116,40 +111,71 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
       </header>
       <ErrorMessage message={error} />
 
-      {editing ? (
-        <div className="card">
-          <CompanyForm
-            company={company}
-            submitLabel="Save company"
-            onSubmit={(values) => update.mutateAsync(values)}
-            onCancel={() => {
-              setEditing(false);
-            }}
-          />
-        </div>
-      ) : (
-        <dl className="card details">
-          <dt>Legal name</dt>
-          <dd>{company.legalName ?? "–"}</dd>
-          <dt>VAT ID</dt>
-          <dd>{company.vatId ?? "–"}</dd>
-          <dt>Website</dt>
-          <dd>
-            {company.website === null ? (
-              "–"
-            ) : (
-              <a href={company.website} target="_blank" rel="noopener noreferrer">
-                {company.website}
-              </a>
-            )}
-          </dd>
-          <dt>Address</dt>
-          <dd>{address === "" ? "–" : address}</dd>
-        </dl>
-      )}
-
-      <ContactPersons company={company} />
+      <CompanyFacts
+        company={company}
+        editing={editing}
+        setEditing={setEditing}
+        update={update.mutateAsync}
+      />
+      <Tabs
+        tabs={[
+          { label: "Contact persons", content: () => <ContactPersons company={company} /> },
+          { label: "History", content: () => <HistoryList companyId={company.id} /> },
+        ]}
+      />
     </section>
+  );
+}
+
+function CompanyFacts({
+  company,
+  editing,
+  setEditing,
+  update,
+}: {
+  company: Company;
+  editing: boolean;
+  setEditing: (editing: boolean) => void;
+  update: (values: Parameters<typeof api.createCompany>[0]) => Promise<unknown>;
+}): ReactElement {
+  const address = [
+    company.street,
+    [company.postalCode, company.city].filter(Boolean).join(" "),
+    company.countryCode,
+  ]
+    .filter((part) => part !== null && part !== "")
+    .join(", ");
+
+  return editing ? (
+    <div className="card">
+      <CompanyForm
+        company={company}
+        submitLabel="Save company"
+        onSubmit={update}
+        onCancel={() => {
+          setEditing(false);
+        }}
+      />
+    </div>
+  ) : (
+    <dl className="card details">
+      <dt>Legal name</dt>
+      <dd>{company.legalName ?? "–"}</dd>
+      <dt>VAT ID</dt>
+      <dd>{company.vatId ?? "–"}</dd>
+      <dt>Website</dt>
+      <dd>
+        {company.website === null ? (
+          "–"
+        ) : (
+          <a href={company.website} target="_blank" rel="noopener noreferrer">
+            {company.website}
+          </a>
+        )}
+      </dd>
+      <dt>Address</dt>
+      <dd>{address === "" ? "–" : address}</dd>
+    </dl>
   );
 }
 
@@ -220,6 +246,7 @@ async function invalidateContacts(queryClient: ReturnType<typeof useQueryClient>
     queryClient.invalidateQueries({ queryKey: ["contact-persons"] }),
     queryClient.invalidateQueries({ queryKey: ["company"] }),
     queryClient.invalidateQueries({ queryKey: ["companies"] }),
+    queryClient.invalidateQueries({ queryKey: ["history"] }),
   ]);
 }
 
@@ -268,7 +295,14 @@ function ContactPersonRow({ contactPerson }: { contactPerson: ContactPerson }): 
       ) : (
         <div className="contact-person">
           <div>
-            <strong>{name}</strong>
+            <strong>
+              <Link
+                to="/contact-persons/$contactPersonId"
+                params={{ contactPersonId: contactPerson.id }}
+              >
+                {name}
+              </Link>
+            </strong>
             {contactPerson.jobTitle === null ? null : <span> · {contactPerson.jobTitle}</span>}
             <div className="muted">
               {[contactPerson.email, contactPerson.phone].filter((v) => v !== null).join(" · ")}

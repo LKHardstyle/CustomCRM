@@ -1,4 +1,4 @@
-import type { Role } from "@customcrm/shared";
+import type { HistoryChange, HistoryKind, Role } from "@customcrm/shared";
 import { Kysely, PostgresDialect, type ColumnType, type Generated } from "kysely";
 import pg from "pg";
 
@@ -30,9 +30,25 @@ export interface ContactPersonsTable {
   phone: string | null;
   job_title: string | null;
   archived_at: Date | null;
+  /** Set when archived (0004_history.sql): on their own (false) or along with their Company. */
+  archived_along_with_company: boolean | null;
   created_at: Generated<Date>;
   updated_at: Timestamp;
   version: Generated<number>;
+}
+
+/** Mirrors migrations/0004_history.sql. Rows are never updated or deleted (ADR 0005). */
+export interface HistoryEntriesTable {
+  id: Generated<string>;
+  company_id: string | null;
+  contact_person_id: string | null;
+  kind: HistoryKind;
+  user_id: string;
+  seq: Generated<string>;
+  at: Generated<Date>;
+  /** Written as JSON text, read back parsed. */
+  changes: ColumnType<HistoryChange[], string, never>;
+  cascaded_from: string | null;
 }
 
 /** Mirrors migrations/0002_users_sessions.sql. */
@@ -62,6 +78,7 @@ export interface SessionsTable {
 export interface Database {
   companies: CompaniesTable;
   contact_persons: ContactPersonsTable;
+  history_entries: HistoryEntriesTable;
   users: UsersTable;
   sessions: SessionsTable;
 }

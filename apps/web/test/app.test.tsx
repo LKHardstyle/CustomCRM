@@ -3,6 +3,8 @@ import {
   problemType,
   type Company,
   type ContactPerson,
+  type HistoryEntry,
+  type HistoryPage,
   type ProblemName,
   type User,
 } from "@customcrm/shared";
@@ -264,6 +266,161 @@ describe("company page", () => {
     expect((await screen.findByRole("alert")).textContent).toMatch(/could not be shown/);
     // Only the session is checked; the malformed id never reaches the contacts API.
     expect(calls.map((c) => c.path)).toEqual(["/api/auth/me"]);
+  });
+});
+
+/** The element at `index`; fails the test if there is none. */
+function nth(elements: HTMLElement[], index: number): HTMLElement {
+  const element = elements[index];
+  if (element === undefined) throw new Error(`No element at ${String(index)}`);
+  return element;
+}
+
+describe("History", () => {
+  const GRACE = { id: "44444444-4444-4444-8444-444444444444", displayName: "Grace Hopper" };
+  const GLOBEX = "55555555-5555-4555-8555-555555555555";
+  const ARCHIVE_ENTRY = "66666666-6666-4666-8666-666666666666";
+
+  const entry = (overrides: Partial<HistoryEntry>): HistoryEntry => ({
+    id: crypto.randomUUID(),
+    kind: "edited",
+    at: "2026-12-07T12:00:00.000Z",
+    author: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+    changes: [],
+    alongWithCompany: null,
+    contactPersons: [],
+    ...overrides,
+  });
+
+  const page = (items: HistoryEntry[], companyNames: Record<string, string> = {}): HistoryPage => ({
+    startsAt: "2026-12-01T12:00:00.000Z",
+    items,
+    total: items.length,
+    companyNames,
+  });
+
+  it("shows a Company's History: who changed what, from what to what, since when", async () => {
+    mockApi({
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
+      [`GET /api/companies/${COMPANY.id}/history`]: () =>
+        Response.json(
+          page([
+            entry({
+              kind: "archived",
+              contactPersons: [{ id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace" }],
+            }),
+            entry({
+              author: { ...GRACE, deactivated: true },
+              changes: [{ field: "city", old: "Hamburg", new: "Berlin" }],
+            }),
+            entry({ kind: "created", changes: [{ field: "name", old: null, new: "Acme GmbH" }] }),
+          ]),
+        ),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "History" }));
+
+    const history = await screen.findByRole("tabpanel", { name: "History" });
+    expect(within(history).getByText("History starts on 1 December 2026.")).toBeDefined();
+    const items = within(history).getAllByRole("listitem");
+    expect(items.map((item) => item.querySelector("h3")?.textContent)).toEqual([
+      "Archived by Ada Lovelace",
+      "Edited by Grace Hopper (no longer has access)",
+      "Created by Ada Lovelace",
+    ]);
+    expect(items[0]?.textContent).toContain("Along with it: Ada Lovelace");
+    expect(within(nth(items, 1)).getByRole("row", { name: /City/ }).textContent).toBe(
+      "CityHamburgBerlin",
+    );
+    // The Contact persons are on the other tab.
+    expect(screen.queryByRole("button", { name: "Add Contact person" })).toBeNull();
+  });
+
+  it("shows a Contact person's moves by Company name, and archives along with their Company", async () => {
+    mockApi({
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}`]: () => Response.json(CONTACT_PERSON),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}/history`]: () =>
+        Response.json(
+          page(
+            [
+              entry({
+                kind: "archived",
+                alongWithCompany: { companyId: COMPANY.id, entryId: ARCHIVE_ENTRY },
+              }),
+              entry({
+                kind: "moved",
+                changes: [
+                  { field: "companyId", old: GLOBEX, new: COMPANY.id },
+                  { field: "jobTitle", old: null, new: "Engineer" },
+                ],
+              }),
+            ],
+            { [GLOBEX]: "Globex", [COMPANY.id]: "Acme GmbH" },
+          ),
+        ),
+    });
+    renderAt(`/contact-persons/${CONTACT_PERSON.id}`);
+    expect(await screen.findByRole("heading", { name: "Ada Lovelace" })).toBeDefined();
+    expect(await screen.findByRole("link", { name: "Acme GmbH" })).toBeDefined();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("tab", { name: "History" }));
+    const history = await screen.findByRole("tabpanel", { name: "History" });
+    const items = within(history).getAllByRole("listitem");
+    expect(items[0]?.querySelector("h3")?.textContent).toBe(
+      "Archived along with Acme GmbH by Ada Lovelace",
+    );
+    expect(items[1]?.querySelector("h3")?.textContent).toBe("Moved by Ada Lovelace");
+    expect(within(nth(items, 1)).getByRole("row", { name: /Company/ }).textContent).toBe(
+      "CompanyGlobexAcme GmbH",
+    );
+    expect(within(nth(items, 1)).getByRole("row", { name: /Job title/ }).textContent).toBe(
+      "Job title–Engineer",
+    );
+  });
+
+  it("loads older changes on request, so every change can be reached", async () => {
+    const all = Array.from({ length: 3 }, (_, i) =>
+      entry({ changes: [{ field: "city", old: null, new: `City ${String(i)}` }] }),
+    );
+    mockApi({
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [], total: 0 }),
+      [`GET /api/companies/${COMPANY.id}/history`]: (url) => {
+        const offset = Number(url.searchParams.get("offset") ?? "0");
+        // Pages of two, as if the API's limit were two.
+        return Response.json({ ...page(all.slice(offset, offset + 2)), total: all.length });
+      },
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "History" }));
+    const history = await screen.findByRole("tabpanel", { name: "History" });
+    expect(await within(history).findAllByRole("listitem")).toHaveLength(2);
+
+    await user.click(within(history).getByRole("button", { name: "Show older changes" }));
+    await vi.waitFor(() => {
+      expect(within(history).getAllByRole("listitem")).toHaveLength(3);
+    });
+    expect(within(history).getByText("City 2")).toBeDefined();
+    expect(within(history).queryByRole("button", { name: "Show older changes" })).toBeNull();
+  });
+
+  it("links each Contact person on a Company page to their own page", async () => {
+    mockApi({
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    expect((await screen.findByRole("link", { name: "Ada Lovelace" })).getAttribute("href")).toBe(
+      `/contact-persons/${CONTACT_PERSON.id}`,
+    );
   });
 });
 

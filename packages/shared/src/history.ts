@@ -1,0 +1,69 @@
+import { z } from "zod";
+import { idSchema } from "./contacts.ts";
+
+/**
+ * History: every change made to a Company or Contact person, who made it, when, and what changed
+ * (see GLOSSARY.md). Nobody can change or remove an entry once it is written (ADR 0005).
+ */
+
+/** The kinds of change History records. A move is a Contact person changing Company. */
+export const historyKindSchema = z.enum(["created", "edited", "moved", "archived"]);
+export type HistoryKind = z.infer<typeof historyKindSchema>;
+
+/**
+ * One changed field, named as the API names it (`city`, `companyId`, …), with its value before
+ * and after. Technical fields (`version`, timestamps) are never listed.
+ */
+export const historyChangeSchema = z.object({
+  field: z.string(),
+  old: z.string().nullable(),
+  new: z.string().nullable(),
+});
+export type HistoryChange = z.infer<typeof historyChangeSchema>;
+
+/** The User who made a change. A Deactivated User keeps their name, marked as such. */
+export const historyAuthorSchema = z.object({
+  id: idSchema,
+  displayName: z.string(),
+  deactivated: z.boolean(),
+});
+export type HistoryAuthor = z.infer<typeof historyAuthorSchema>;
+
+export const historyEntrySchema = z.object({
+  id: idSchema,
+  kind: historyKindSchema,
+  at: z.iso.datetime({ offset: true }),
+  author: historyAuthorSchema,
+  changes: z.array(historyChangeSchema),
+  /**
+   * On a Contact person's entry: the Company whose archive this was part of, with that
+   * Company's entry. Null when the change was made to the Contact person on their own.
+   */
+  alongWithCompany: z.object({ companyId: idSchema, entryId: idSchema }).nullable(),
+  /** On a Company's archive entry: the Contact persons archived along with it. */
+  contactPersons: z.array(z.object({ id: idSchema, firstName: z.string(), lastName: z.string() })),
+});
+export type HistoryEntry = z.infer<typeof historyEntrySchema>;
+
+export const historyPageSchema = z.object({
+  /** When History started being recorded. Older changes are not in it. */
+  startsAt: z.iso.datetime({ offset: true }),
+  /** Newest first. */
+  items: z.array(historyEntrySchema),
+  total: z.number().int().min(0),
+  /** The name of every Company an entry mentions by id (moves, archives along with). */
+  companyNames: z.record(idSchema, z.string()),
+});
+export type HistoryPage = z.infer<typeof historyPageSchema>;
+
+export const historyQuerySchema = z.strictObject({
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).max(100_000).default(0),
+});
+/** What a client sends (as query-string parameters). */
+export interface HistoryQuery {
+  limit?: number;
+  offset?: number;
+}
+/** What the server works with after validation and normalisation. */
+export type HistoryQueryData = z.output<typeof historyQuerySchema>;

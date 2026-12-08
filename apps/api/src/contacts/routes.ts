@@ -9,12 +9,17 @@ import {
   contactPersonPageSchema,
   contactPersonSchema,
   contactPersonUpdateSchema,
+  historyPageSchema,
+  historyQuerySchema,
   idParamsSchema,
   listQuerySchema,
+  roleIncludes,
   type ProblemName,
 } from "@customcrm/shared";
+import type { FastifyRequest } from "fastify";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { signedInSession } from "../auth/guard.ts";
 import type { Db } from "../db/database.ts";
 import * as repo from "./repository.ts";
 
@@ -24,6 +29,13 @@ import * as repo from "./repository.ts";
  */
 const member = (...problems: ProblemName[]) => ({ access: "member" as const, problems });
 const archiver = (...problems: ProblemName[]) => ({ access: ARCHIVE_ROLE, problems });
+
+/** The signed-in User, who is the author of any change the request makes. */
+const userId = (request: FastifyRequest): string => signedInSession(request).user.id;
+
+/** Archived records stay with the Role that can archive them: others are told they're gone. */
+const canSeeArchived = (request: FastifyRequest): boolean =>
+  roleIncludes(signedInSession(request).user.role, ARCHIVE_ROLE);
 
 export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
   return (app, _options, done) => {
@@ -44,7 +56,8 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
         config: member("duplicate"),
         schema: { body: companyCreateSchema, response: { 201: companySchema } },
       },
-      async (request, reply) => reply.code(201).send(await repo.createCompany(db, request.body)),
+      async (request, reply) =>
+        reply.code(201).send(await repo.createCompany(db, request.body, userId(request))),
     );
 
     app.get(
@@ -66,7 +79,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
           response: { 200: companySchema },
         },
       },
-      (request) => repo.updateCompany(db, request.params.id, request.body),
+      (request) => repo.updateCompany(db, request.params.id, request.body, userId(request)),
     );
 
     app.post(
@@ -80,9 +93,23 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
         },
       },
       async (request, reply) => {
-        await repo.archiveCompany(db, request.params.id, request.body.version);
+        await repo.archiveCompany(db, request.params.id, request.body.version, userId(request));
         return reply.code(204).send(null);
       },
+    );
+
+    app.get(
+      "/companies/:id/history",
+      {
+        config: member("not-found"),
+        schema: {
+          params: idParamsSchema,
+          querystring: historyQuerySchema,
+          response: { 200: historyPageSchema },
+        },
+      },
+      (request) =>
+        repo.companyHistory(db, request.params.id, request.query, canSeeArchived(request)),
     );
 
     // ----- Contact persons -----
@@ -111,7 +138,11 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
         },
       },
       async (request, reply) =>
-        reply.code(201).send(await repo.createContactPerson(db, request.params.id, request.body)),
+        reply
+          .code(201)
+          .send(
+            await repo.createContactPerson(db, request.params.id, request.body, userId(request)),
+          ),
     );
 
     app.get(
@@ -133,7 +164,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
           response: { 200: contactPersonSchema },
         },
       },
-      (request) => repo.updateContactPerson(db, request.params.id, request.body),
+      (request) => repo.updateContactPerson(db, request.params.id, request.body, userId(request)),
     );
 
     app.post(
@@ -147,9 +178,28 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
         },
       },
       async (request, reply) => {
-        await repo.archiveContactPerson(db, request.params.id, request.body.version);
+        await repo.archiveContactPerson(
+          db,
+          request.params.id,
+          request.body.version,
+          userId(request),
+        );
         return reply.code(204).send(null);
       },
+    );
+
+    app.get(
+      "/contact-persons/:id/history",
+      {
+        config: member("not-found"),
+        schema: {
+          params: idParamsSchema,
+          querystring: historyQuerySchema,
+          response: { 200: historyPageSchema },
+        },
+      },
+      (request) =>
+        repo.contactPersonHistory(db, request.params.id, request.query, canSeeArchived(request)),
     );
 
     done();

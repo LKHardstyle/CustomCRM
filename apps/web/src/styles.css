@@ -187,3 +187,26 @@ td {
   background: Canvas;
   color: CanvasText;
 }
+.tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin-top: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+.tab {
+  border-radius: 0.25rem 0.25rem 0 0;
+  background: transparent;
+  color: inherit;
+}
+.tab.selected {
+  border-bottom: 2px solid currentColor;
+  font-weight: 600;
+}
+.history {
+  list-style: none;
+  padding: 0;
+}
+.history h3 {
+  margin: 0;
+  font-size: 1rem;
+}

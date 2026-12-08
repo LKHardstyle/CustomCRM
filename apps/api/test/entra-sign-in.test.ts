@@ -1,13 +1,12 @@
 import type { SessionStatus } from "@customcrm/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
-import { sql } from "kysely";
 import { Writable } from "node:stream";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { EntraRejected, EntraUnavailable } from "../src/auth/entra.ts";
 import { SESSION_COOKIE } from "../src/auth/guard.ts";
 import type { Db } from "../src/db/database.ts";
 import { buildApp } from "../src/http/app.ts";
-import { createMigratedSchema, testDatabaseUrl } from "./db.ts";
+import { createMigratedSchema, resetDatabase, testDatabaseUrl } from "./db.ts";
 import {
   callback,
   entraSignIn,
@@ -38,7 +37,7 @@ describe.runIf(url)("sign-in through Entra ID", () => {
     await cleanup();
   });
   beforeEach(async () => {
-    await sql`truncate sessions, users, contact_persons, companies`.execute(db);
+    await resetDatabase(db);
     fake = new FakeEntra();
     now = new Date("2026-12-07T09:00:00Z");
     logs = [];
@@ -233,7 +232,7 @@ describe.runIf(url)("sign-in through Entra ID", () => {
       const code = fake.issueCode(state);
       const first = await callback(app, { code, state }, jar);
       expect(first.headers.location).toBe("/");
-      await sql`truncate sessions, users`.execute(db);
+      await resetDatabase(db);
       // The browser no longer holds the sign-in cookie, and Entra won't redeem the code twice.
       await expectFailed(await callback(app, { code, state }, jarOf(first)));
     });
