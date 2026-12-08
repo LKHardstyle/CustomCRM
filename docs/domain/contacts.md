@@ -3,7 +3,7 @@
 ## Rules
 
 - A **company** has any number of **Contact persons**.
-- A Contact person works for **exactly one** company. A job change moves the Contact person to the new company (`PATCH /api/contact-persons/:id` with `companyId`).
+- A Contact person works for **exactly one** company. A job change moves the Contact person to the new company (`PATCH /api/employees/:id` with `companyId`).
 - Nothing is deleted. Companies and Contact persons are **archived** and disappear from the app, but the data stays in the database. Archiving a company archives all its active Contact persons in the same transaction. For now, GDPR deletion requests are handled by archiving.
 - Only an **Admin** may archive, because archiving can't easily be undone. A **Member** gets `403 Forbidden`, and the web app doesn't show them archive buttons. Everything else here is open to both Roles.
 - Active company names are unique (case-insensitive). An archived company's name can be reused.
@@ -16,20 +16,22 @@ Every record has a `version`. Updates and archives must send the version the cli
 
 ## API
 
+The paths still say `employees`; renaming them to Contact persons is #33.
+
 Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/contacts/routes.ts`.
 
-| Method | Path                                 | Role   | Purpose                                              |
-| ------ | ------------------------------------ | ------ | ---------------------------------------------------- |
-| GET    | `/api/companies`                     | Member | List active companies (`search`, `limit`, `offset`)  |
-| POST   | `/api/companies`                     | Member | Create a company                                     |
-| GET    | `/api/companies/:id`                 | Member | Read a company (with `contactPersonCount`)           |
-| PATCH  | `/api/companies/:id`                 | Member | Update a company (`version` required)                |
-| POST   | `/api/companies/:id/archive`         | Admin  | Archive a company and its Contact persons            |
-| GET    | `/api/companies/:id/contact-persons` | Member | List a company's Contact persons                     |
-| POST   | `/api/companies/:id/contact-persons` | Member | Add a Contact person                                 |
-| GET    | `/api/contact-persons/:id`           | Member | Read a Contact person                                |
-| PATCH  | `/api/contact-persons/:id`           | Member | Update or move a Contact person (`version` required) |
-| POST   | `/api/contact-persons/:id/archive`   | Admin  | Archive a Contact person                             |
+| Method | Path                           | Role   | Purpose                                              |
+| ------ | ------------------------------ | ------ | ---------------------------------------------------- |
+| GET    | `/api/companies`               | Member | List active companies (`search`, `limit`, `offset`)  |
+| POST   | `/api/companies`               | Member | Create a company                                     |
+| GET    | `/api/companies/:id`           | Member | Read a company (with `employeeCount`)                |
+| PATCH  | `/api/companies/:id`           | Member | Update a company (`version` required)                |
+| POST   | `/api/companies/:id/archive`   | Admin  | Archive a company and its Contact persons            |
+| GET    | `/api/companies/:id/employees` | Member | List a company's Contact persons                     |
+| POST   | `/api/companies/:id/employees` | Member | Add a Contact person                                 |
+| GET    | `/api/employees/:id`           | Member | Read a Contact person                                |
+| PATCH  | `/api/employees/:id`           | Member | Update or move a Contact person (`version` required) |
+| POST   | `/api/employees/:id/archive`   | Admin  | Archive a Contact person                             |
 
 Errors are RFC 9457 problem responses; validation errors list the offending fields. Any route may answer `503 Service Unavailable` while Entra can't be reached for the recheck (see below); the session is kept, so trying again later works.
 

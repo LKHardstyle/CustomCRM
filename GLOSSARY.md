@@ -13,8 +13,18 @@ Someone who works for exactly one **Company** and whom the team deals with there
 _Avoid_: Employee, Person
 
 **Archived**:
-The state of a **Company** or **Contact person** that has been removed from use but whose data is kept. Archiving a **Company** archives its **Contact persons**.
+The state of a **Company** or **Contact person** that has been removed from use but whose data is kept. Archiving a **Company** also archives its **Contact persons** who are not yet **Archived**. A **Contact person** is therefore archived either on their own or along with their **Company**.
 _Avoid_: Deleted
+
+**Restored**:
+The state of an **Archived** **Company** or **Contact person** that has been brought back into use. Restoring a **Company** also restores the **Contact persons** archived along with it, but not those archived on their own. A **Contact person** is always restored into an active **Company**.
+_Avoid_: Unarchived, Undeleted
+
+## History
+
+**History**:
+The record of every change made to a **Company** or **Contact person**: who made it, when, and what changed. Nobody can change or remove an entry once it is written.
+_Avoid_: Audit trail, Log, Changelog
 
 ## Access
 

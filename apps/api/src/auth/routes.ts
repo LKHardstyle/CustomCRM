@@ -130,7 +130,8 @@ export function authRoutes(sessions: Sessions, options: AuthOptions): FastifyPlu
       app.get(
         "/auth/callback",
         {
-          config: { access: "public" },
+          // The query holds the authorization code and state.
+          config: { access: "public", secretQuery: true },
           schema: { querystring: callbackQuerySchema, response: { 302: z.null() } },
         },
         async (request, reply) => {
