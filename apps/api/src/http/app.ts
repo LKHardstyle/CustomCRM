@@ -30,11 +30,19 @@ export interface AppDeps {
   logStream?: Writable;
 }
 
-/** Entra's callback carries the authorization code and state in its query: never log them. */
-function loggedUrl(url: string): string {
+declare module "fastify" {
+  interface FastifyContextConfig {
+    /** The route's query carries secrets (such as an authorization code): never log it. */
+    secretQuery?: boolean;
+  }
+}
+
+/** The request's URL as logged: without its query on routes whose query is secret. */
+function loggedUrl(request: FastifyRequest): string {
+  const { url } = request;
   const query = url.indexOf("?");
-  const path = query === -1 ? url : url.slice(0, query);
-  return path.startsWith("/api/auth/callback") && query !== -1 ? `${path}?[redacted]` : url;
+  if (query === -1 || request.routeOptions.config.secretQuery !== true) return url;
+  return `${url.slice(0, query)}?[redacted]`;
 }
 
 export async function buildApp({
@@ -52,7 +60,7 @@ export async function buildApp({
       serializers: {
         req: (request: FastifyRequest) => ({
           method: request.method,
-          url: loggedUrl(request.url),
+          url: loggedUrl(request),
           host: request.host,
           remoteAddress: request.ip,
         }),
