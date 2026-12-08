@@ -1,11 +1,10 @@
 import { isProblem, problemSchema, type Problem, type SessionStatus } from "@customcrm/shared";
 import type { FastifyInstance } from "fastify";
-import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/db/database.ts";
 import { SESSION_COOKIE } from "../src/auth/guard.ts";
 import { buildApp } from "../src/http/app.ts";
-import { createMigratedSchema, testDatabaseUrl } from "./db.ts";
+import { createMigratedSchema, resetDatabase, testDatabaseUrl } from "./db.ts";
 import { ADA, CSRF, devSignIn, signIn } from "./sign-in.ts";
 
 const url = testDatabaseUrl();
@@ -28,7 +27,7 @@ describe.runIf(url)("sign-in and sessions", () => {
     await cleanup();
   });
   beforeEach(async () => {
-    await sql`truncate sessions, users, contact_persons, companies`.execute(db);
+    await resetDatabase(db);
   });
 
   describe("without a session", () => {

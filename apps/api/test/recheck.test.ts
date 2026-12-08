@@ -5,13 +5,12 @@ import {
   type SessionStatus,
 } from "@customcrm/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
-import { sql } from "kysely";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { EntraUnavailable } from "../src/auth/entra.ts";
 import { SESSION_COOKIE } from "../src/auth/guard.ts";
 import type { Db } from "../src/db/database.ts";
 import { buildApp } from "../src/http/app.ts";
-import { createMigratedSchema, testDatabaseUrl } from "./db.ts";
+import { createMigratedSchema, resetDatabase, testDatabaseUrl } from "./db.ts";
 import { CSRF } from "./sign-in.ts";
 import {
   ADMIN_GROUP,
@@ -40,7 +39,7 @@ describe.runIf(url)("10-minute recheck with Entra, over HTTP", () => {
     await cleanup();
   });
   beforeEach(async () => {
-    await sql`truncate sessions, users, contact_persons, companies`.execute(db);
+    await resetDatabase(db);
     fake = new FakeEntra();
     now = SIGNED_IN_AT;
     app = await buildApp({

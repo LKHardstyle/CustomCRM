@@ -7,10 +7,9 @@ import {
 } from "@customcrm/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { sql } from "kysely";
 import type { Db } from "../src/db/database.ts";
 import { buildApp } from "../src/http/app.ts";
-import { createMigratedSchema, testDatabaseUrl } from "./db.ts";
+import { createMigratedSchema, resetDatabase, testDatabaseUrl } from "./db.ts";
 import { ADA, CSRF, signIn } from "./sign-in.ts";
 
 const url = testDatabaseUrl();
@@ -31,7 +30,7 @@ describe.runIf(url)("contacts API", () => {
   });
   let cookies: Record<string, string>;
   beforeEach(async () => {
-    await sql`truncate sessions, users, contact_persons, companies`.execute(db);
+    await resetDatabase(db);
     // Admins may do everything, including archiving.
     cookies = await signIn(app, { ...ADA, role: "admin" });
   });
