@@ -5,10 +5,10 @@ import {
   companyPageSchema,
   companySchema,
   companyUpdateSchema,
-  employeeCreateSchema,
-  employeePageSchema,
-  employeeSchema,
-  employeeUpdateSchema,
+  contactPersonCreateSchema,
+  contactPersonPageSchema,
+  contactPersonSchema,
+  contactPersonUpdateSchema,
   idParamsSchema,
   listQuerySchema,
   type ProblemName,
@@ -85,59 +85,59 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
       },
     );
 
-    // ----- Employees -----
+    // ----- Contact persons -----
 
     app.get(
-      "/companies/:id/employees",
+      "/companies/:id/contact-persons",
       {
         config: member("not-found"),
         schema: {
           params: idParamsSchema,
           querystring: listQuerySchema,
-          response: { 200: employeePageSchema },
+          response: { 200: contactPersonPageSchema },
         },
       },
-      (request) => repo.listEmployees(db, request.params.id, request.query),
+      (request) => repo.listContactPersons(db, request.params.id, request.query),
     );
 
     app.post(
-      "/companies/:id/employees",
+      "/companies/:id/contact-persons",
       {
         config: member("not-found", "duplicate"),
         schema: {
           params: idParamsSchema,
-          body: employeeCreateSchema,
-          response: { 201: employeeSchema },
+          body: contactPersonCreateSchema,
+          response: { 201: contactPersonSchema },
         },
       },
       async (request, reply) =>
-        reply.code(201).send(await repo.createEmployee(db, request.params.id, request.body)),
+        reply.code(201).send(await repo.createContactPerson(db, request.params.id, request.body)),
     );
 
     app.get(
-      "/employees/:id",
+      "/contact-persons/:id",
       {
         config: member("not-found"),
-        schema: { params: idParamsSchema, response: { 200: employeeSchema } },
+        schema: { params: idParamsSchema, response: { 200: contactPersonSchema } },
       },
-      (request) => repo.getEmployee(db, request.params.id),
+      (request) => repo.getContactPerson(db, request.params.id),
     );
 
     app.patch(
-      "/employees/:id",
+      "/contact-persons/:id",
       {
         config: member("not-found", "stale-version", "duplicate"),
         schema: {
           params: idParamsSchema,
-          body: employeeUpdateSchema,
-          response: { 200: employeeSchema },
+          body: contactPersonUpdateSchema,
+          response: { 200: contactPersonSchema },
         },
       },
-      (request) => repo.updateEmployee(db, request.params.id, request.body),
+      (request) => repo.updateContactPerson(db, request.params.id, request.body),
     );
 
     app.post(
-      "/employees/:id/archive",
+      "/contact-persons/:id/archive",
       {
         config: archiver("not-found", "stale-version"),
         schema: {
@@ -147,7 +147,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
         },
       },
       async (request, reply) => {
-        await repo.archiveEmployee(db, request.params.id, request.body.version);
+        await repo.archiveContactPerson(db, request.params.id, request.body.version);
         return reply.code(204).send(null);
       },
     );

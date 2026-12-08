@@ -1,10 +1,14 @@
-import { employeeCreateSchema, type Employee, type EmployeeCreate } from "@customcrm/shared";
+import {
+  contactPersonCreateSchema,
+  type ContactPerson,
+  type ContactPersonCreate,
+} from "@customcrm/shared";
 import { useState, type ReactElement } from "react";
 import { toFailure, validate, type FormFailure } from "../forms.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { Field } from "./Field.tsx";
 
-type Values = Required<{ [K in keyof EmployeeCreate]: string }>;
+type Values = Required<{ [K in keyof ContactPersonCreate]: string }>;
 
 const FIELDS: {
   key: keyof Values;
@@ -19,30 +23,35 @@ const FIELDS: {
   { key: "jobTitle", label: "Job title" },
 ];
 
-function initialValues(employee?: Employee): Values {
+function initialValues(contactPerson?: ContactPerson): Values {
   return {
-    firstName: employee?.firstName ?? "",
-    lastName: employee?.lastName ?? "",
-    email: employee?.email ?? "",
-    phone: employee?.phone ?? "",
-    jobTitle: employee?.jobTitle ?? "",
+    firstName: contactPerson?.firstName ?? "",
+    lastName: contactPerson?.lastName ?? "",
+    email: contactPerson?.email ?? "",
+    phone: contactPerson?.phone ?? "",
+    jobTitle: contactPerson?.jobTitle ?? "",
   };
 }
 
 interface Props {
-  employee?: Employee;
+  contactPerson?: ContactPerson;
   submitLabel: string;
-  onSubmit: (values: EmployeeCreate) => Promise<unknown>;
+  onSubmit: (values: ContactPersonCreate) => Promise<unknown>;
   onCancel?: () => void;
 }
 
-export function EmployeeForm({ employee, submitLabel, onSubmit, onCancel }: Props): ReactElement {
-  const [values, setValues] = useState<Values>(() => initialValues(employee));
+export function ContactPersonForm({
+  contactPerson,
+  submitLabel,
+  onSubmit,
+  onCancel,
+}: Props): ReactElement {
+  const [values, setValues] = useState<Values>(() => initialValues(contactPerson));
   const [failure, setFailure] = useState<FormFailure>({ fields: {}, message: undefined });
   const [busy, setBusy] = useState(false);
 
   async function submit(): Promise<void> {
-    const checked = validate(employeeCreateSchema, values);
+    const checked = validate(contactPersonCreateSchema, values);
     if (!checked.ok) {
       setFailure(checked.failure);
       return;
@@ -51,7 +60,7 @@ export function EmployeeForm({ employee, submitLabel, onSubmit, onCancel }: Prop
     try {
       await onSubmit(checked.data);
       setFailure({ fields: {}, message: undefined });
-      if (employee === undefined) setValues(initialValues());
+      if (contactPerson === undefined) setValues(initialValues());
     } catch (error) {
       setFailure(toFailure(error));
     } finally {

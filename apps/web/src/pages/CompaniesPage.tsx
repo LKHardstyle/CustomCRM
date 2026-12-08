@@ -83,7 +83,7 @@ export function CompaniesPage(): ReactElement {
             <th scope="col">Name</th>
             <th scope="col">City</th>
             <th scope="col" className="num">
-              Employees
+              Contact persons
             </th>
           </tr>
         </thead>
@@ -96,7 +96,7 @@ export function CompaniesPage(): ReactElement {
                 </Link>
               </td>
               <td>{company.city ?? ""}</td>
-              <td className="num">{company.employeeCount}</td>
+              <td className="num">{company.contactPersonCount}</td>
             </tr>
           ))}
           {companies.data?.items.length === 0 ? (

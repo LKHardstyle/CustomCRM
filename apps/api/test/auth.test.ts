@@ -28,7 +28,7 @@ describe.runIf(url)("sign-in and sessions", () => {
     await cleanup();
   });
   beforeEach(async () => {
-    await sql`truncate sessions, users, employees, companies`.execute(db);
+    await sql`truncate sessions, users, contact_persons, companies`.execute(db);
   });
 
   describe("without a session", () => {
@@ -38,11 +38,11 @@ describe.runIf(url)("sign-in and sessions", () => {
       ["GET", `/api/companies/${ANY_ID}`],
       ["PATCH", `/api/companies/${ANY_ID}`],
       ["POST", `/api/companies/${ANY_ID}/archive`],
-      ["GET", `/api/companies/${ANY_ID}/employees`],
-      ["POST", `/api/companies/${ANY_ID}/employees`],
-      ["GET", `/api/employees/${ANY_ID}`],
-      ["PATCH", `/api/employees/${ANY_ID}`],
-      ["POST", `/api/employees/${ANY_ID}/archive`],
+      ["GET", `/api/companies/${ANY_ID}/contact-persons`],
+      ["POST", `/api/companies/${ANY_ID}/contact-persons`],
+      ["GET", `/api/contact-persons/${ANY_ID}`],
+      ["PATCH", `/api/contact-persons/${ANY_ID}`],
+      ["POST", `/api/contact-persons/${ANY_ID}/archive`],
       ["GET", "/api/auth/me"],
     ] as const)("answers %s %s with 401", async (method, path) => {
       // With the CSRF header, so it is the missing session that is refused.

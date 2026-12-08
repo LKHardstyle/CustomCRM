@@ -38,7 +38,7 @@ describe.runIf(url)("sign-in through Entra ID", () => {
     await cleanup();
   });
   beforeEach(async () => {
-    await sql`truncate sessions, users, employees, companies`.execute(db);
+    await sql`truncate sessions, users, contact_persons, companies`.execute(db);
     fake = new FakeEntra();
     now = new Date("2026-12-07T09:00:00Z");
     logs = [];
