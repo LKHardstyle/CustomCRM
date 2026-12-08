@@ -135,17 +135,17 @@ td {
 .details dd {
   margin: 0;
 }
-.employees {
+.contact-persons {
   list-style: none;
   padding: 0;
 }
-.employee {
+.contact-person {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
 }
-.employee .actions {
+.contact-person .actions {
   margin-top: 0;
 }
 .muted {

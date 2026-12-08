@@ -58,7 +58,7 @@ describe.runIf(url)("every problem has a type", () => {
     await cleanup();
   });
   beforeEach(async () => {
-    await sql`truncate sessions, users, employees, companies`.execute(db);
+    await sql`truncate sessions, users, contact_persons, companies`.execute(db);
     cookies = await signIn(app, { ...ADA, role: "admin" });
   });
 
@@ -130,7 +130,7 @@ describe.runIf(url)("every problem has a type", () => {
 
   it("not-found, for a record and for a route", async () => {
     expectProblem(await call("GET", `/companies/${MISSING_ID}`), "not-found");
-    expectProblem(await call("GET", `/employees/${MISSING_ID}`), "not-found");
+    expectProblem(await call("GET", `/contact-persons/${MISSING_ID}`), "not-found");
     expectProblem(await call("GET", "/nope"), "not-found");
   });
 
@@ -154,12 +154,12 @@ describe.runIf(url)("every problem has a type", () => {
     it("names a Contact person's email address as the field in use", async () => {
       const company = await createCompany();
       const person = { firstName: "Ada", lastName: "Lovelace", email: "ada@example.com" };
-      expect((await call("POST", `/companies/${company.id}/employees`, person)).statusCode).toBe(
-        201,
-      );
-      const res = await call("POST", `/companies/${company.id}/employees`, person);
+      expect(
+        (await call("POST", `/companies/${company.id}/contact-persons`, person)).statusCode,
+      ).toBe(201);
+      const res = await call("POST", `/companies/${company.id}/contact-persons`, person);
       expect(expectProblem(res, "duplicate").errors).toEqual([
-        { path: "/email", message: "A person with this email address already exists." },
+        { path: "/email", message: "A Contact person with this email address already exists." },
       ]);
     });
   });

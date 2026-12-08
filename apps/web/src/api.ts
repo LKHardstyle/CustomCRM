@@ -4,8 +4,8 @@ import {
   IDLE_EXPIRES_IN_HEADER,
   companyPageSchema,
   companySchema,
-  employeePageSchema,
-  employeeSchema,
+  contactPersonPageSchema,
+  contactPersonSchema,
   healthSchema,
   isProblem,
   problemSchema,
@@ -16,10 +16,10 @@ import {
   type CompanyPage,
   type CompanyUpdate,
   type DevSignIn,
-  type Employee,
-  type EmployeeCreate,
-  type EmployeePage,
-  type EmployeeUpdate,
+  type ContactPerson,
+  type ContactPersonCreate,
+  type ContactPersonPage,
+  type ContactPersonUpdate,
   type Health,
   type ListQuery,
   type Problem,
@@ -168,25 +168,28 @@ export const api = {
       body: { version },
     }),
 
-  listEmployees: (
+  listContactPersons: (
     companyId: string,
     params: ListQuery,
     signal?: AbortSignal,
-  ): Promise<EmployeePage> =>
+  ): Promise<ContactPersonPage> =>
     request(
-      employeePageSchema,
-      `/companies/${encodeURIComponent(companyId)}/employees${query(params)}`,
+      contactPersonPageSchema,
+      `/companies/${encodeURIComponent(companyId)}/contact-persons${query(params)}`,
       { signal },
     ),
-  createEmployee: (companyId: string, body: EmployeeCreate): Promise<Employee> =>
-    request(employeeSchema, `/companies/${encodeURIComponent(companyId)}/employees`, {
+  createContactPerson: (companyId: string, body: ContactPersonCreate): Promise<ContactPerson> =>
+    request(contactPersonSchema, `/companies/${encodeURIComponent(companyId)}/contact-persons`, {
       method: "POST",
       body,
     }),
-  updateEmployee: (id: string, body: EmployeeUpdate): Promise<Employee> =>
-    request(employeeSchema, `/employees/${encodeURIComponent(id)}`, { method: "PATCH", body }),
-  archiveEmployee: (id: string, version: number): Promise<null> =>
-    request(noContent, `/employees/${encodeURIComponent(id)}/archive`, {
+  updateContactPerson: (id: string, body: ContactPersonUpdate): Promise<ContactPerson> =>
+    request(contactPersonSchema, `/contact-persons/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body,
+    }),
+  archiveContactPerson: (id: string, version: number): Promise<null> =>
+    request(noContent, `/contact-persons/${encodeURIComponent(id)}/archive`, {
       method: "POST",
       body: { version },
     }),

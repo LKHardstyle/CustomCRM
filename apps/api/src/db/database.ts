@@ -4,7 +4,7 @@ import pg from "pg";
 
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>;
 
-/** Mirrors migrations/0001_contacts.sql. */
+/** Mirrors migrations/0001_contacts.sql, with 0003_contact_persons.sql. */
 export interface CompaniesTable {
   id: Generated<string>;
   name: string;
@@ -21,7 +21,7 @@ export interface CompaniesTable {
   version: Generated<number>;
 }
 
-export interface EmployeesTable {
+export interface ContactPersonsTable {
   id: Generated<string>;
   company_id: string;
   first_name: string;
@@ -61,7 +61,7 @@ export interface SessionsTable {
  */
 export interface Database {
   companies: CompaniesTable;
-  employees: EmployeesTable;
+  contact_persons: ContactPersonsTable;
   users: UsersTable;
   sessions: SessionsTable;
 }

@@ -40,7 +40,7 @@ describe.runIf(url)("10-minute recheck with Entra, over HTTP", () => {
     await cleanup();
   });
   beforeEach(async () => {
-    await sql`truncate sessions, users, employees, companies`.execute(db);
+    await sql`truncate sessions, users, contact_persons, companies`.execute(db);
     fake = new FakeEntra();
     now = SIGNED_IN_AT;
     app = await buildApp({

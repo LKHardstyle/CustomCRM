@@ -2,13 +2,13 @@ import type {
   Company,
   CompanyCreateData,
   CompanyUpdateData,
-  Employee,
-  EmployeeCreateData,
-  EmployeeUpdateData,
+  ContactPerson,
+  ContactPersonCreateData,
+  ContactPersonUpdateData,
   ListQueryData,
 } from "@customcrm/shared";
 import { sql, type Selectable, type Transaction } from "kysely";
-import type { CompaniesTable, Database, Db, EmployeesTable } from "../db/database.ts";
+import type { CompaniesTable, Database, Db, ContactPersonsTable } from "../db/database.ts";
 import { duplicate, notFound, staleVersion } from "../http/errors.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
@@ -27,7 +27,7 @@ function likePattern(search: string): string {
 
 // ---------- Mapping ----------
 
-type CompanyRow = Selectable<CompaniesTable> & { employee_count: number };
+type CompanyRow = Selectable<CompaniesTable> & { contact_person_count: number };
 
 function toCompany(row: CompanyRow): Company {
   return {
@@ -40,14 +40,14 @@ function toCompany(row: CompanyRow): Company {
     postalCode: row.postal_code,
     city: row.city,
     countryCode: row.country_code,
-    employeeCount: row.employee_count,
+    contactPersonCount: row.contact_person_count,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     version: row.version,
   };
 }
 
-function toEmployee(row: Selectable<EmployeesTable>): Employee {
+function toContactPerson(row: Selectable<ContactPersonsTable>): ContactPerson {
   return {
     id: row.id,
     companyId: row.company_id,
@@ -82,7 +82,7 @@ function companyColumns(input: Omit<CompanyUpdateData, "version">) {
   });
 }
 
-function employeeColumns(input: Omit<EmployeeUpdateData, "version">) {
+function contactPersonColumns(input: Omit<ContactPersonUpdateData, "version">) {
   return definedOnly({
     company_id: input.companyId,
     first_name: input.firstName,
@@ -98,9 +98,9 @@ function employeeColumns(input: Omit<EmployeeUpdateData, "version">) {
 /** Each unique constraint: the field in the request body it is about, and a safe message. */
 const UNIQUE_FIELDS: Record<string, { path: string; message: string }> = {
   companies_active_name_key: { path: "/name", message: "A company with this name already exists." },
-  employees_active_email_key: {
+  contact_persons_active_email_key: {
     path: "/email",
-    message: "A person with this email address already exists.",
+    message: "A Contact person with this email address already exists.",
   },
 };
 
@@ -127,11 +127,11 @@ function companyQuery(db: Db | Transaction<Database>) {
     .selectAll("c")
     .select((eb) =>
       eb
-        .selectFrom("employees as e")
-        .whereRef("e.company_id", "=", "c.id")
-        .where("e.archived_at", "is", null)
+        .selectFrom("contact_persons as cp")
+        .whereRef("cp.company_id", "=", "c.id")
+        .where("cp.archived_at", "is", null)
         .select(sql<number>`count(*)::int`.as("n"))
-        .as("employee_count"),
+        .as("contact_person_count"),
     )
     .where("c.archived_at", "is", null);
 }
@@ -139,10 +139,10 @@ function companyQuery(db: Db | Transaction<Database>) {
 async function findCompany(db: Db | Transaction<Database>, id: string): Promise<Company> {
   const row = await companyQuery(db).where("c.id", "=", id).executeTakeFirst();
   if (row === undefined) throw notFound("The company");
-  return toCompany({ ...row, employee_count: row.employee_count ?? 0 });
+  return toCompany({ ...row, contact_person_count: row.contact_person_count ?? 0 });
 }
 
-/** Locks an active company row so it cannot be archived while we attach people to it. */
+/** Locks an active company row so it cannot be archived while we attach Contact persons to it. */
 async function lockActiveCompany(trx: Transaction<Database>, id: string): Promise<void> {
   const row = await trx
     .selectFrom("companies")
@@ -181,7 +181,9 @@ export async function listCompanies(db: Db, options: ListOptions): Promise<Page<
   ]);
 
   return {
-    items: rows.map((row) => toCompany({ ...row, employee_count: row.employee_count ?? 0 })),
+    items: rows.map((row) =>
+      toCompany({ ...row, contact_person_count: row.contact_person_count ?? 0 }),
+    ),
     total: count.total,
   };
 }
@@ -198,7 +200,7 @@ export async function createCompany(db: Db, input: CompanyCreateData): Promise<C
     .returningAll()
     .executeTakeFirstOrThrow()
     .catch(mapUniqueViolation);
-  return toCompany({ ...row, employee_count: 0 });
+  return toCompany({ ...row, contact_person_count: 0 });
 }
 
 export async function updateCompany(
@@ -229,7 +231,7 @@ export async function updateCompany(
   });
 }
 
-/** Archives the company and every active person working there, atomically. */
+/** Archives the company and every active Contact person working there, atomically. */
 export async function archiveCompany(db: Db, id: string, version: number): Promise<void> {
   await db.transaction().execute(async (trx) => {
     const archived = await trx
@@ -245,7 +247,7 @@ export async function archiveCompany(db: Db, id: string, version: number): Promi
       throw staleVersion();
     }
     await trx
-      .updateTable("employees")
+      .updateTable("contact_persons")
       .set({ archived_at: sql`now()`, version: sql`version + 1`, updated_at: sql`now()` })
       .where("company_id", "=", id)
       .where("archived_at", "is", null)
@@ -253,28 +255,31 @@ export async function archiveCompany(db: Db, id: string, version: number): Promi
   });
 }
 
-// ---------- Employees ----------
+// ---------- Contact persons ----------
 
-async function findEmployee(db: Db | Transaction<Database>, id: string): Promise<Employee> {
+async function findContactPerson(
+  db: Db | Transaction<Database>,
+  id: string,
+): Promise<ContactPerson> {
   const row = await db
-    .selectFrom("employees")
+    .selectFrom("contact_persons")
     .selectAll()
     .where("id", "=", id)
     .where("archived_at", "is", null)
     .executeTakeFirst();
-  if (row === undefined) throw notFound("The person");
-  return toEmployee(row);
+  if (row === undefined) throw notFound("The Contact person");
+  return toContactPerson(row);
 }
 
-export async function listEmployees(
+export async function listContactPersons(
   db: Db,
   companyId: string,
   options: ListOptions,
-): Promise<Page<Employee>> {
+): Promise<Page<ContactPerson>> {
   await findCompany(db, companyId);
 
   let query = db
-    .selectFrom("employees")
+    .selectFrom("contact_persons")
     .where("company_id", "=", companyId)
     .where("archived_at", "is", null);
   if (options.search !== undefined && options.search !== "") {
@@ -300,25 +305,25 @@ export async function listEmployees(
       .execute(),
     query.select(sql<number>`count(*)::int`.as("total")).executeTakeFirstOrThrow(),
   ]);
-  return { items: rows.map(toEmployee), total: count.total };
+  return { items: rows.map(toContactPerson), total: count.total };
 }
 
-export function getEmployee(db: Db, id: string): Promise<Employee> {
-  return findEmployee(db, id);
+export function getContactPerson(db: Db, id: string): Promise<ContactPerson> {
+  return findContactPerson(db, id);
 }
 
-export async function createEmployee(
+export async function createContactPerson(
   db: Db,
   companyId: string,
-  input: EmployeeCreateData,
-): Promise<Employee> {
+  input: ContactPersonCreateData,
+): Promise<ContactPerson> {
   const { firstName, lastName, ...rest } = input;
   return db.transaction().execute(async (trx) => {
     await lockActiveCompany(trx, companyId);
     const row = await trx
-      .insertInto("employees")
+      .insertInto("contact_persons")
       .values({
-        ...employeeColumns(rest),
+        ...contactPersonColumns(rest),
         company_id: companyId,
         first_name: firstName,
         last_name: lastName,
@@ -326,22 +331,22 @@ export async function createEmployee(
       .returningAll()
       .executeTakeFirstOrThrow()
       .catch(mapUniqueViolation);
-    return toEmployee(row);
+    return toContactPerson(row);
   });
 }
 
-export async function updateEmployee(
+export async function updateContactPerson(
   db: Db,
   id: string,
-  input: EmployeeUpdateData,
-): Promise<Employee> {
+  input: ContactPersonUpdateData,
+): Promise<ContactPerson> {
   const { version, ...fields } = input;
   return db.transaction().execute(async (trx) => {
     if (fields.companyId !== undefined) await lockActiveCompany(trx, fields.companyId);
     const row = await trx
-      .updateTable("employees")
+      .updateTable("contact_persons")
       .set({
-        ...employeeColumns(fields),
+        ...contactPersonColumns(fields),
         version: sql`version + 1`,
         updated_at: sql`now()`,
       })
@@ -352,16 +357,16 @@ export async function updateEmployee(
       .executeTakeFirst()
       .catch(mapUniqueViolation);
     if (row === undefined) {
-      await findEmployee(trx, id);
+      await findContactPerson(trx, id);
       throw staleVersion();
     }
-    return toEmployee(row);
+    return toContactPerson(row);
   });
 }
 
-export async function archiveEmployee(db: Db, id: string, version: number): Promise<void> {
+export async function archiveContactPerson(db: Db, id: string, version: number): Promise<void> {
   const archived = await db
-    .updateTable("employees")
+    .updateTable("contact_persons")
     .set({ archived_at: sql`now()`, version: sql`version + 1`, updated_at: sql`now()` })
     .where("id", "=", id)
     .where("archived_at", "is", null)
@@ -369,7 +374,7 @@ export async function archiveEmployee(db: Db, id: string, version: number): Prom
     .returning("id")
     .executeTakeFirst();
   if (archived === undefined) {
-    await findEmployee(db, id);
+    await findContactPerson(db, id);
     throw staleVersion();
   }
 }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   companyCreateSchema,
   companyUpdateSchema,
-  employeeCreateSchema,
+  contactPersonCreateSchema,
   listQuerySchema,
 } from "../src/contacts.ts";
 
@@ -56,10 +56,10 @@ describe("companyUpdateSchema", () => {
   });
 });
 
-describe("employeeCreateSchema", () => {
+describe("contactPersonCreateSchema", () => {
   it("lower-cases emails", () => {
     expect(
-      employeeCreateSchema.parse({
+      contactPersonCreateSchema.parse({
         firstName: "Ada",
         lastName: "Lovelace",
         email: " Ada@Example.COM ",
@@ -69,9 +69,11 @@ describe("employeeCreateSchema", () => {
 
   it("rejects invalid emails and phone numbers", () => {
     const base = { firstName: "Ada", lastName: "Lovelace" };
-    expect(employeeCreateSchema.safeParse({ ...base, email: "not-an-email" }).success).toBe(false);
-    expect(employeeCreateSchema.safeParse({ ...base, phone: "<script>" }).success).toBe(false);
-    expect(employeeCreateSchema.parse({ ...base, phone: "+49 (30) 123-456" }).phone).toBe(
+    expect(contactPersonCreateSchema.safeParse({ ...base, email: "not-an-email" }).success).toBe(
+      false,
+    );
+    expect(contactPersonCreateSchema.safeParse({ ...base, phone: "<script>" }).success).toBe(false);
+    expect(contactPersonCreateSchema.parse({ ...base, phone: "+49 (30) 123-456" }).phone).toBe(
       "+49 (30) 123-456",
     );
   });

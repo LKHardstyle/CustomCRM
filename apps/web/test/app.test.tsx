@@ -2,7 +2,7 @@ import {
   PROBLEM_STATUS,
   problemType,
   type Company,
-  type Employee,
+  type ContactPerson,
   type ProblemName,
   type User,
 } from "@customcrm/shared";
@@ -23,13 +23,13 @@ const COMPANY: Company = {
   postalCode: "10115",
   city: "Berlin",
   countryCode: "DE",
-  employeeCount: 1,
+  contactPersonCount: 1,
   createdAt: "2026-12-06T10:00:00.000Z",
   updatedAt: "2026-12-06T10:00:00.000Z",
   version: 1,
 };
 
-const EMPLOYEE: Employee = {
+const CONTACT_PERSON: ContactPerson = {
   id: "22222222-2222-4222-8222-222222222222",
   companyId: COMPANY.id,
   firstName: "Ada",
@@ -115,7 +115,7 @@ afterEach(() => {
 });
 
 describe("companies page", () => {
-  it("lists companies with their employee counts", async () => {
+  it("lists companies with their Contact person counts", async () => {
     mockApi({
       "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }),
     });
@@ -178,8 +178,8 @@ describe("company page", () => {
   beforeEach(() => {
     mockApi({
       [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
-      [`GET /api/companies/${COMPANY.id}/employees`]: () =>
-        Response.json({ items: [EMPLOYEE], total: 1 }),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
       [`PATCH /api/companies/${COMPANY.id}`]: () =>
         problem("stale-version", {
           detail: "Someone else changed this record since you loaded it. Reload and try again.",
@@ -190,7 +190,7 @@ describe("company page", () => {
   const companyLoads = () =>
     calls.filter((c) => c.method === "GET" && c.path === `/api/companies/${COMPANY.id}`).length;
 
-  it("shows company details and its employees", async () => {
+  it("shows company details and its Contact persons", async () => {
     renderAt(`/companies/${COMPANY.id}`);
     expect(await screen.findByRole("heading", { name: "Acme GmbH" })).toBeDefined();
     expect(await screen.findByText("Ada Lovelace")).toBeDefined();
@@ -222,8 +222,8 @@ describe("company page", () => {
     const taken = "A company with this name already exists.";
     mockApi({
       [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
-      [`GET /api/companies/${COMPANY.id}/employees`]: () =>
-        Response.json({ items: [EMPLOYEE], total: 1 }),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
       [`PATCH /api/companies/${COMPANY.id}`]: () =>
         problem("duplicate", { detail: taken, errors: [{ path: "/name", message: taken }] }),
     });
@@ -240,7 +240,7 @@ describe("company page", () => {
 
   it("offers an Admin the archive buttons", async () => {
     renderAt(`/companies/${COMPANY.id}`);
-    await screen.findByText("Ada Lovelace", { selector: ".employee *" });
+    await screen.findByText("Ada Lovelace", { selector: ".contact-person *" });
     // One for the Company, one for its Contact person.
     expect(screen.getAllByRole("button", { name: "Archive" })).toHaveLength(2);
   });
@@ -249,11 +249,11 @@ describe("company page", () => {
     mockApi({
       "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
       [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
-      [`GET /api/companies/${COMPANY.id}/employees`]: () =>
-        Response.json({ items: [EMPLOYEE], total: 1 }),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
     });
     renderAt(`/companies/${COMPANY.id}`);
-    await screen.findByText("Ada Lovelace", { selector: ".employee *" });
+    await screen.findByText("Ada Lovelace", { selector: ".contact-person *" });
     expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
   });
@@ -341,7 +341,8 @@ describe("development sign-in", () => {
       "POST /api/auth/dev-sign-in": () => Response.json(session()),
       "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }),
       [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
-      [`GET /api/companies/${COMPANY.id}/employees`]: () => Response.json({ items: [], total: 0 }),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [], total: 0 }),
     });
   });
 
@@ -384,7 +385,8 @@ describe("requests", () => {
       "GET /api/companies": () => Response.json({ items: [], total: 0 }),
       "POST /api/companies": () => Response.json(COMPANY, { status: 201 }),
       [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
-      [`GET /api/companies/${COMPANY.id}/employees`]: () => Response.json({ items: [], total: 0 }),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [], total: 0 }),
     });
     renderAt("/");
     const user = userEvent.setup();
@@ -486,8 +488,8 @@ describe("idle limit", () => {
   it("tells the User their session has ended and brings them back to the same page", async () => {
     mockApi({
       [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
-      [`GET /api/companies/${COMPANY.id}/employees`]: () =>
-        Response.json({ items: [EMPLOYEE], total: 1 }),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
       [`PATCH /api/companies/${COMPANY.id}`]: unauthorized,
     });
     renderAt(`/companies/${COMPANY.id}?tab=people`);

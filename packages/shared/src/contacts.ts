@@ -75,16 +75,16 @@ export const companySchema = z.object({
   postalCode: z.string().nullable(),
   city: z.string().nullable(),
   countryCode: z.string().nullable(),
-  employeeCount: z.number().int().min(0),
+  contactPersonCount: z.number().int().min(0),
   createdAt: z.iso.datetime({ offset: true }),
   updatedAt: z.iso.datetime({ offset: true }),
   version: versionSchema,
 });
 export type Company = z.infer<typeof companySchema>;
 
-// ---------- Employees ----------
+// ---------- Contact persons ----------
 
-const employeeFields = {
+const contactPersonFields = {
   firstName: requiredText(100),
   lastName: requiredText(100),
   email: z
@@ -104,28 +104,28 @@ const employeeFields = {
   jobTitle: optionalText(200),
 };
 
-export const employeeCreateSchema = z.strictObject({
-  firstName: employeeFields.firstName,
-  lastName: employeeFields.lastName,
-  email: employeeFields.email.optional(),
-  phone: employeeFields.phone.optional(),
-  jobTitle: employeeFields.jobTitle.optional(),
+export const contactPersonCreateSchema = z.strictObject({
+  firstName: contactPersonFields.firstName,
+  lastName: contactPersonFields.lastName,
+  email: contactPersonFields.email.optional(),
+  phone: contactPersonFields.phone.optional(),
+  jobTitle: contactPersonFields.jobTitle.optional(),
 });
 /** What a client sends. */
-export type EmployeeCreate = z.input<typeof employeeCreateSchema>;
+export type ContactPersonCreate = z.input<typeof contactPersonCreateSchema>;
 /** What the server works with after validation and normalisation. */
-export type EmployeeCreateData = z.output<typeof employeeCreateSchema>;
+export type ContactPersonCreateData = z.output<typeof contactPersonCreateSchema>;
 
-/** `companyId` moves the person to another company (a job change). */
-export const employeeUpdateSchema = employeeCreateSchema
+/** `companyId` moves the Contact person to another company (a job change). */
+export const contactPersonUpdateSchema = contactPersonCreateSchema
   .partial()
   .extend({ companyId: idSchema.optional(), version: versionSchema });
 /** What a client sends. */
-export type EmployeeUpdate = z.input<typeof employeeUpdateSchema>;
+export type ContactPersonUpdate = z.input<typeof contactPersonUpdateSchema>;
 /** What the server works with after validation and normalisation. */
-export type EmployeeUpdateData = z.output<typeof employeeUpdateSchema>;
+export type ContactPersonUpdateData = z.output<typeof contactPersonUpdateSchema>;
 
-export const employeeSchema = z.object({
+export const contactPersonSchema = z.object({
   id: idSchema,
   companyId: idSchema,
   firstName: z.string(),
@@ -137,7 +137,7 @@ export const employeeSchema = z.object({
   updatedAt: z.iso.datetime({ offset: true }),
   version: versionSchema,
 });
-export type Employee = z.infer<typeof employeeSchema>;
+export type ContactPerson = z.infer<typeof contactPersonSchema>;
 
 // ---------- Shared request shapes ----------
 
@@ -163,7 +163,7 @@ const pageSchema = <T extends z.ZodType>(item: T) =>
 
 export const companyPageSchema = pageSchema(companySchema);
 export type CompanyPage = z.infer<typeof companyPageSchema>;
-export const employeePageSchema = pageSchema(employeeSchema);
-export type EmployeePage = z.infer<typeof employeePageSchema>;
+export const contactPersonPageSchema = pageSchema(contactPersonSchema);
+export type ContactPersonPage = z.infer<typeof contactPersonPageSchema>;
 
 export const idParamsSchema = z.strictObject({ id: idSchema });

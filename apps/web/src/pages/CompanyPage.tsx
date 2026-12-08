@@ -1,11 +1,11 @@
-import type { Company, Employee } from "@customcrm/shared";
+import type { Company, ContactPerson } from "@customcrm/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactElement } from "react";
 import { api, isApiProblem } from "../api.ts";
 import { CompanyForm } from "../components/CompanyForm.tsx";
 import { CompanyPicker } from "../components/CompanyPicker.tsx";
-import { EmployeeForm } from "../components/EmployeeForm.tsx";
+import { ContactPersonForm } from "../components/ContactPersonForm.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
 import { toFailure } from "../forms.ts";
 import { useCanArchive } from "../signedInUser.ts";
@@ -101,7 +101,7 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
                 onClick={() => {
                   if (
                     window.confirm(
-                      `Archive ${company.name} and its ${String(company.employeeCount)} employee(s)?`,
+                      `Archive ${company.name} and its ${String(company.contactPersonCount)} Contact person(s)?`,
                     )
                   ) {
                     archive.mutate();
@@ -148,23 +148,23 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
         </dl>
       )}
 
-      <Employees company={company} />
+      <ContactPersons company={company} />
     </section>
   );
 }
 
-function Employees({ company }: { company: Company }): ReactElement {
+function ContactPersons({ company }: { company: Company }): ReactElement {
   const queryClient = useQueryClient();
   const [adding, setAdding] = useState(false);
 
-  const employees = useQuery({
-    queryKey: ["employees", company.id],
-    queryFn: ({ signal }) => api.listEmployees(company.id, { limit: 100 }, signal),
+  const contactPersons = useQuery({
+    queryKey: ["contact-persons", company.id],
+    queryFn: ({ signal }) => api.listContactPersons(company.id, { limit: 100 }, signal),
   });
 
   const create = useMutation({
-    mutationFn: (values: Parameters<typeof api.createEmployee>[1]) =>
-      api.createEmployee(company.id, values),
+    mutationFn: (values: Parameters<typeof api.createContactPerson>[1]) =>
+      api.createContactPerson(company.id, values),
     onSuccess: async () => {
       setAdding(false);
       await invalidateContacts(queryClient);
@@ -174,7 +174,7 @@ function Employees({ company }: { company: Company }): ReactElement {
   return (
     <section>
       <header className="page-header">
-        <h2>Employees ({employees.data?.total ?? company.employeeCount})</h2>
+        <h2>Contact persons ({contactPersons.data?.total ?? company.contactPersonCount})</h2>
         {adding ? null : (
           <button
             type="button"
@@ -182,15 +182,15 @@ function Employees({ company }: { company: Company }): ReactElement {
               setAdding(true);
             }}
           >
-            Add employee
+            Add Contact person
           </button>
         )}
       </header>
 
       {adding ? (
         <div className="card">
-          <EmployeeForm
-            submitLabel="Add employee"
+          <ContactPersonForm
+            submitLabel="Add Contact person"
             onSubmit={(values) => create.mutateAsync(values)}
             onCancel={() => {
               setAdding(false);
@@ -199,14 +199,17 @@ function Employees({ company }: { company: Company }): ReactElement {
         </div>
       ) : null}
 
-      <ErrorMessage message={employees.isError ? "Could not load employees." : undefined} />
-      <ul className="employees">
-        {employees.data?.items.map((employee) => (
-          <EmployeeRow key={employee.id} employee={employee} />
+      <ErrorMessage
+        message={contactPersons.isError ? "Could not load Contact persons." : undefined}
+      />
+      <ul className="contact-persons">
+        {contactPersons.data?.items.map((contactPerson) => (
+          <ContactPersonRow key={contactPerson.id} contactPerson={contactPerson} />
         ))}
       </ul>
-      {employees.data !== undefined && employees.data.total > employees.data.items.length ? (
-        <p>Showing the first {employees.data.items.length} employees.</p>
+      {contactPersons.data !== undefined &&
+      contactPersons.data.total > contactPersons.data.items.length ? (
+        <p>Showing the first {contactPersons.data.items.length} Contact persons.</p>
       ) : null}
     </section>
   );
@@ -214,20 +217,20 @@ function Employees({ company }: { company: Company }): ReactElement {
 
 async function invalidateContacts(queryClient: ReturnType<typeof useQueryClient>): Promise<void> {
   await Promise.all([
-    queryClient.invalidateQueries({ queryKey: ["employees"] }),
+    queryClient.invalidateQueries({ queryKey: ["contact-persons"] }),
     queryClient.invalidateQueries({ queryKey: ["company"] }),
     queryClient.invalidateQueries({ queryKey: ["companies"] }),
   ]);
 }
 
-function EmployeeRow({ employee }: { employee: Employee }): ReactElement {
+function ContactPersonRow({ contactPerson }: { contactPerson: ContactPerson }): ReactElement {
   const queryClient = useQueryClient();
   const [mode, setMode] = useState<"view" | "edit" | "move">("view");
   const [error, setError] = useState<string | undefined>();
 
   const update = useMutation({
-    mutationFn: (values: Parameters<typeof api.updateEmployee>[1]) =>
-      api.updateEmployee(employee.id, values),
+    mutationFn: (values: Parameters<typeof api.updateContactPerson>[1]) =>
+      api.updateContactPerson(contactPerson.id, values),
     onSuccess: async () => {
       setMode("view");
       setError(undefined);
@@ -241,7 +244,7 @@ function EmployeeRow({ employee }: { employee: Employee }): ReactElement {
 
   const canArchive = useCanArchive();
   const archive = useMutation({
-    mutationFn: () => api.archiveEmployee(employee.id, employee.version),
+    mutationFn: () => api.archiveContactPerson(contactPerson.id, contactPerson.version),
     onSuccess: () => invalidateContacts(queryClient),
     onError: async (err) => {
       setError(toFailure(err).message);
@@ -249,26 +252,26 @@ function EmployeeRow({ employee }: { employee: Employee }): ReactElement {
     },
   });
 
-  const name = `${employee.firstName} ${employee.lastName}`;
+  const name = `${contactPerson.firstName} ${contactPerson.lastName}`;
 
   return (
     <li className="card">
       {mode === "edit" ? (
-        <EmployeeForm
-          employee={employee}
-          submitLabel="Save employee"
-          onSubmit={(values) => update.mutateAsync({ ...values, version: employee.version })}
+        <ContactPersonForm
+          contactPerson={contactPerson}
+          submitLabel="Save Contact person"
+          onSubmit={(values) => update.mutateAsync({ ...values, version: contactPerson.version })}
           onCancel={() => {
             setMode("view");
           }}
         />
       ) : (
-        <div className="employee">
+        <div className="contact-person">
           <div>
             <strong>{name}</strong>
-            {employee.jobTitle === null ? null : <span> · {employee.jobTitle}</span>}
+            {contactPerson.jobTitle === null ? null : <span> · {contactPerson.jobTitle}</span>}
             <div className="muted">
-              {[employee.email, employee.phone].filter((v) => v !== null).join(" · ")}
+              {[contactPerson.email, contactPerson.phone].filter((v) => v !== null).join(" · ")}
             </div>
           </div>
           <div className="actions">
@@ -307,10 +310,10 @@ function EmployeeRow({ employee }: { employee: Employee }): ReactElement {
       )}
       {mode === "move" ? (
         <CompanyPicker
-          excludeId={employee.companyId}
+          excludeId={contactPerson.companyId}
           onPick={(companyId, companyName) => {
             if (window.confirm(`Move ${name} to ${companyName}?`)) {
-              update.mutate({ companyId, version: employee.version });
+              update.mutate({ companyId, version: contactPerson.version });
             }
           }}
         />
