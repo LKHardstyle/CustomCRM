@@ -548,6 +548,8 @@ describe("Interactions", () => {
     outcome: "reached",
     happenedAt: "2026-12-02T09:00:00.000Z",
     summary: null,
+    unanswered: false,
+    markedAnswered: false,
     createdAt: "2026-12-02T09:05:00.000Z",
     updatedAt: "2026-12-02T09:05:00.000Z",
     version: 1,
@@ -1022,6 +1024,7 @@ describe("Interactions", () => {
                   { field: "summary", old: "Talked.", new: null },
                   { field: "contactPersons", old: "Tom Meier", new: null },
                   { field: "users", old: null, new: "Ada Lovelace" },
+                  { field: "markedAnswered", old: "false", new: "true" },
                 ],
                 alongWithCompany: null,
                 note: null,
@@ -1054,8 +1057,193 @@ describe("Interactions", () => {
         "SummaryTalked.–",
         "Contact personTom Meier–",
         "User–Ada Lovelace",
+        "Marked answeredNoYes",
       ]);
     });
+  });
+
+  describe("Unanswered", () => {
+    /** Ada's email, waiting for an answer. */
+    const waiting = interaction({
+      id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+      kind: "email",
+      unanswered: true,
+      version: 4,
+    });
+    /** Ben's call that reached nobody: Ada didn't take part. */
+    const bens = interaction({
+      id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      outcome: "not-reached",
+      users: [{ ...BEN, deactivated: false }],
+      unanswered: true,
+    });
+    /** Ada's email, marked answered by hand. */
+    const marked = interaction({
+      id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      kind: "email",
+      markedAnswered: true,
+      version: 2,
+    });
+    /** A reached call: never Unanswered. */
+    const reached = interaction({ id: "ffffffff-ffff-4fff-8fff-ffffffffffff" });
+
+    function mockUnanswered(): void {
+      mockApi({
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [CONTACT_PERSON], total: 1 }),
+        [`GET /api/companies/${COMPANY.id}/interactions`]: () =>
+          Response.json(page([waiting, bens, marked, reached])),
+        [`PATCH /api/interactions/${waiting.id}`]: () =>
+          Response.json({ ...waiting, unanswered: false, markedAnswered: true, version: 5 }),
+        [`PATCH /api/interactions/${marked.id}`]: () =>
+          Response.json({ ...marked, unanswered: true, markedAnswered: false, version: 3 }),
+      });
+    }
+
+    async function listed(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement[]> {
+      renderAt(`/companies/${COMPANY.id}`);
+      await user.click(await screen.findByRole("tab", { name: "Interactions" }));
+      const panel = await screen.findByRole("tabpanel", { name: "Interactions" });
+      return within(panel).findAllByRole("listitem");
+    }
+
+    it("marks each Unanswered Interaction with a badge", async () => {
+      mockUnanswered();
+      const [first, second, third, fourth] = await listed(userEvent.setup());
+      expect(within(first as HTMLElement).getByText("Unanswered")).toBeDefined();
+      expect(within(second as HTMLElement).getByText("Unanswered")).toBeDefined();
+      expect(within(third as HTMLElement).queryByText("Unanswered")).toBeNull();
+      expect(within(fourth as HTMLElement).queryByText("Unanswered")).toBeNull();
+    });
+
+    it("offers Mark answered to the Users who took part, and sends it with the version", async () => {
+      mockUnanswered();
+      const user = userEvent.setup();
+      const [first, second, , fourth] = await listed(user);
+      expect(
+        within(second as HTMLElement).queryByRole("button", { name: "Mark answered" }),
+      ).toBeNull();
+      expect(
+        within(fourth as HTMLElement).queryByRole("button", { name: "Mark answered" }),
+      ).toBeNull();
+
+      await user.click(within(first as HTMLElement).getByRole("button", { name: "Mark answered" }));
+      await vi.waitFor(() => {
+        expect(calls.find((c) => c.method === "PATCH")).toMatchObject({
+          path: `/api/interactions/${waiting.id}`,
+          body: { markedAnswered: true, version: 4 },
+        });
+      });
+    });
+
+    it("shows one marked answered as such, and undoes that", async () => {
+      mockUnanswered();
+      const user = userEvent.setup();
+      const [, , third] = await listed(user);
+      expect(within(third as HTMLElement).getByText("Marked answered")).toBeDefined();
+
+      await user.click(within(third as HTMLElement).getByRole("button", { name: "Undo" }));
+      await vi.waitFor(() => {
+        expect(calls.find((c) => c.method === "PATCH")).toMatchObject({
+          path: `/api/interactions/${marked.id}`,
+          body: { markedAnswered: false, version: 2 },
+        });
+      });
+    });
+
+    it("reports a concurrent change", async () => {
+      const stale = "Someone else changed this record since you loaded it. Reload and try again.";
+      mockApi({
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [CONTACT_PERSON], total: 1 }),
+        [`GET /api/companies/${COMPANY.id}/interactions`]: () => Response.json(page([waiting])),
+        [`PATCH /api/interactions/${waiting.id}`]: () =>
+          problem("stale-version", { detail: stale }),
+      });
+      const user = userEvent.setup();
+      const [first] = await listed(user);
+      await user.click(within(first as HTMLElement).getByRole("button", { name: "Mark answered" }));
+      expect(await within(first as HTMLElement).findByText(stale)).toBeDefined();
+    });
+  });
+});
+
+describe("Unanswered page", () => {
+  const BEN = { id: "77777777-7777-4777-8777-777777777777", displayName: "Ben Bauer" };
+  const waiting: Interaction = {
+    id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+    company: { id: COMPANY.id, name: COMPANY.name },
+    contactPersons: [
+      { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+    ],
+    users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+    kind: "email",
+    direction: "outgoing",
+    outcome: "reached",
+    happenedAt: "2026-12-02T09:00:00.000Z",
+    summary: null,
+    unanswered: true,
+    markedAnswered: false,
+    createdAt: "2026-12-02T09:05:00.000Z",
+    updatedAt: "2026-12-02T09:05:00.000Z",
+    version: 1,
+  };
+
+  beforeEach(() => {
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/users": () =>
+        Response.json({
+          items: [
+            { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+            { ...BEN, deactivated: true },
+          ],
+        }),
+      "GET /api/interactions/unanswered": (url) =>
+        url.searchParams.get("userId") === ADA.id
+          ? Response.json({ items: [waiting], total: 1 })
+          : Response.json({ items: [], total: 0 }),
+    });
+  });
+
+  it("is in the navigation, and lists the signed-in User's Unanswered Interactions", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Unanswered" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "My Unanswered Interactions" }),
+    ).toBeDefined();
+    const [item] = await screen.findAllByRole("listitem");
+    expect(item?.querySelector("h3")?.textContent).toBe(
+      "Email · Ada Lovelace → Ada Lovelace (Acme GmbH) · 2 Dec 2026, 10:00",
+    );
+    expect(within(item as HTMLElement).getByText("Unanswered")).toBeDefined();
+    const listCall = calls.find((c) => c.path === "/api/interactions/unanswered");
+    expect(new URLSearchParams(listCall?.search).get("userId")).toBe(ADA.id);
+    expect(screen.queryByRole("button", { name: "Log Interaction" })).toBeNull();
+  });
+
+  it("switches to any User's, and says when nothing is Unanswered", async () => {
+    renderAt("/unanswered");
+    const user = userEvent.setup();
+    const picker = await screen.findByLabelText("User");
+    await within(picker).findByRole("option", { name: "Ben Bauer (no longer has access)" });
+    await user.selectOptions(picker, "Ben Bauer (no longer has access)");
+
+    expect(
+      await screen.findByRole("heading", { name: "Ben Bauer's Unanswered Interactions" }),
+    ).toBeDefined();
+    expect(await screen.findByText("Nothing is Unanswered.")).toBeDefined();
+    expect(
+      calls.some(
+        (c) =>
+          c.path === "/api/interactions/unanswered" &&
+          new URLSearchParams(c.search).get("userId") === BEN.id,
+      ),
+    ).toBe(true);
   });
 });
 
@@ -1074,6 +1262,8 @@ describe("My Interactions", () => {
     outcome: "reached",
     happenedAt: "2026-12-02T09:00:00.000Z",
     summary: null,
+    unanswered: false,
+    markedAnswered: false,
     createdAt: "2026-12-02T09:05:00.000Z",
     updatedAt: "2026-12-02T09:05:00.000Z",
     version: 1,

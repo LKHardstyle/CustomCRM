@@ -37,7 +37,7 @@ An **Interaction** is a call, meeting, email or other contact the team had with 
 Each Interaction has its own **History**, newest first, which every User reads (`GET /api/interactions/:id/history`, `limit` up to 100, `offset`). It starts when Interactions got a History: an Interaction logged before then has no entry for its logging.
 
 - Logging it is a `created` entry by the User who logged it, listing everything it was logged with.
-- Each edit that changes something is an `edited` entry by the User who made it, with each changed field's old and new value: `kind`, `direction`, `outcome`, `happenedAt` (an exact moment) and `summary`.
+- Each edit that changes something is an `edited` entry by the User who made it, with each changed field's old and new value: `kind`, `direction`, `outcome`, `happenedAt` (an exact moment), `summary`, and `markedAnswered` (`true` or `false`, see [Unanswered](#unanswered)).
 - The Contact persons and Users who were added or removed are listed one by one, by name as it was then: a removed one as the old value (`contactPersons` or `users`), an added one as the new.
 - As for every History, nobody can change or remove an entry once it is written (ADR 0005). An entry belongs to exactly one Company, Contact person or Interaction.
 
@@ -47,6 +47,19 @@ The web app shows it under each Interaction, like the History tab of a Company.
 
 - Every User can list the Interactions any User took part in (`GET /api/users/:id/interactions`), a Deactivated User's included, at any active Company, newest first, in pages. An Interaction is in the list of each User who took part and no one else's: logging one for others doesn't put it in your own.
 - The web app's **My Interactions** page shows the signed-in User's by default, with a choice of any User, Deactivated Users marked as such. It lists them from `GET /api/users?includeDeactivated=true`.
+
+## Unanswered
+
+An Interaction is **Unanswered** while the team waits for a reply to it. It is worked out from the Interactions on every read, never entered, so it always follows the current facts: editing an Interaction (its moment, direction, outcome or Contact persons) can make others Unanswered again, or answered.
+
+- Only an outgoing Email, or an outgoing Call that reached nobody, waits for an answer. Meetings, Other contact, reached outgoing Calls and every incoming Interaction are never Unanswered.
+- It is Unanswered from the moment it happened, with no time threshold, until either:
+  - a **later** (by its moment) incoming, reached Interaction of any kind involves any of the Contact persons it was aimed at, at whichever Company it was logged. One from another Contact person of the same Company doesn't answer it, nor does an outgoing one, one that reached nobody, or one from before it; or
+  - a User who took part **marks it answered** by hand, for a reply that wasn't logged.
+- Every Interaction in a response says whether it is Unanswered (`unanswered`) and whether it was marked answered by hand (`markedAnswered`).
+- Marking it answered, and undoing that, is an edit (`PATCH /api/interactions/:id` with `markedAnswered` and `version`): only by a User who took part (`403` otherwise), `409` if stale, and recorded in its History as a change of `markedAnswered`. Only an outgoing Email, or an outgoing Call that reached nobody, as the edit leaves it, can be marked answered (`400` at `/markedAnswered`). One already answered by a reply can be marked too, so it stays answered if that reply is later edited away. Undoing is always allowed.
+- `GET /api/interactions/unanswered` lists the Unanswered Interactions at every active Company, oldest first, so the longest waiting comes first, in pages (`limit` up to 100, `offset`). With `userId`, only those that User took part in (`404` if there is no such User).
+- The web app marks each Unanswered Interaction with an **Unanswered** badge, and offers **Mark answered** to the Users who took part, and **Undo** on one they marked. Its **Unanswered** page lists the signed-in User's by default, with a choice of any User, like My Interactions.
 
 ## Heading
 
@@ -64,19 +77,20 @@ A Company's page and a Contact person's page list their Interactions, newest fir
 
 Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/interactions/routes.ts`.
 
-| Method | Path                                    | Role   | Purpose                                                                           |
-| ------ | --------------------------------------- | ------ | --------------------------------------------------------------------------------- |
-| POST   | `/api/companies/:id/interactions`       | Member | Log an Interaction on a company                                                   |
-| GET    | `/api/companies/:id/interactions`       | Member | A company's Interactions, newest first (`limit`, `offset`)                        |
-| GET    | `/api/contact-persons/:id/interactions` | Member | A Contact person's Interactions, at any company, newest first (`limit`, `offset`) |
-| GET    | `/api/interactions/:id`                 | Member | One Interaction                                                                   |
-| PATCH  | `/api/interactions/:id`                 | Member | Edit an Interaction, everything but its Company (only a User who took part)       |
-| GET    | `/api/interactions/:id/history`         | Member | An Interaction's History, newest first (`limit`, `offset`)                        |
-| GET    | `/api/users`                            | Member | The active Users, by name, to pick those who took part (`includeDeactivated`)     |
-| GET    | `/api/users/:id/interactions`           | Member | The Interactions a User took part in, newest first (`limit`, `offset`)            |
+| Method | Path                                    | Role   | Purpose                                                                                          |
+| ------ | --------------------------------------- | ------ | ------------------------------------------------------------------------------------------------ |
+| POST   | `/api/companies/:id/interactions`       | Member | Log an Interaction on a company                                                                  |
+| GET    | `/api/companies/:id/interactions`       | Member | A company's Interactions, newest first (`limit`, `offset`)                                       |
+| GET    | `/api/contact-persons/:id/interactions` | Member | A Contact person's Interactions, at any company, newest first (`limit`, `offset`)                |
+| GET    | `/api/interactions/unanswered`          | Member | The Unanswered Interactions, oldest first (`userId`, `limit`, `offset`)                          |
+| GET    | `/api/interactions/:id`                 | Member | One Interaction                                                                                  |
+| PATCH  | `/api/interactions/:id`                 | Member | Edit an Interaction, everything but its Company, or mark it answered (only a User who took part) |
+| GET    | `/api/interactions/:id/history`         | Member | An Interaction's History, newest first (`limit`, `offset`)                                       |
+| GET    | `/api/users`                            | Member | The active Users, by name, to pick those who took part (`includeDeactivated`)                    |
+| GET    | `/api/users/:id/interactions`           | Member | The Interactions a User took part in, newest first (`limit`, `offset`)                           |
 
 Errors are RFC 9457 problem responses; validation errors list the offending fields. Editing an Interaction someone else took part in answers `403` with the `not-a-participant` problem.
 
 ## Not yet
 
-Unanswered, and archiving and restoring Interactions come in later sub-issues of #48.
+Archiving and restoring Interactions come in a later sub-issue of #48.

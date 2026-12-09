@@ -61,9 +61,14 @@ export type InteractionCreateData = z.output<typeof interactionCreateSchema>;
  * that people already named on it may stay though they have been archived, moved to another
  * Company or Deactivated since.
  */
-export const interactionUpdateSchema = interactionCreateSchema
-  .partial()
-  .extend({ version: versionSchema });
+export const interactionUpdateSchema = interactionCreateSchema.partial().extend({
+  /**
+   * Marks it answered by hand, for a reply that wasn't logged, or undoes that. Only an outgoing
+   * Email, or an outgoing Call that reached nobody, as the edit leaves it, can be marked answered.
+   */
+  markedAnswered: z.boolean().optional(),
+  version: versionSchema,
+});
 /** What a client sends. */
 export type InteractionUpdate = z.input<typeof interactionUpdateSchema>;
 /** What the server works with after validation and normalisation. */
@@ -92,6 +97,14 @@ export const interactionSchema = z.object({
   outcome: interactionOutcomeSchema,
   happenedAt: z.iso.datetime({ offset: true }),
   summary: z.string().nullable(),
+  /**
+   * Worked out, never entered: an outgoing Email, or an outgoing Call that reached nobody, until a
+   * later incoming, reached Interaction with any of its Contact persons, or until it is marked
+   * answered.
+   */
+  unanswered: z.boolean(),
+  /** A User who took part marked it answered by hand, for a reply that wasn't logged. */
+  markedAnswered: z.boolean(),
   createdAt: z.iso.datetime({ offset: true }),
   updatedAt: z.iso.datetime({ offset: true }),
   version: versionSchema,
@@ -110,6 +123,16 @@ export const interactionQuerySchema = historyQuerySchema;
 /** What a client sends (as query-string parameters). */
 export type InteractionQuery = HistoryQuery;
 export type InteractionQueryData = z.output<typeof interactionQuerySchema>;
+
+/** A page of Unanswered Interactions, oldest first: everyone's, or those a User took part in. */
+export const unansweredQuerySchema = interactionQuerySchema.extend({
+  userId: idSchema.optional(),
+});
+/** What a client sends (as query-string parameters). */
+export interface UnansweredQuery extends InteractionQuery {
+  userId?: string;
+}
+export type UnansweredQueryData = z.output<typeof unansweredQuerySchema>;
 
 /**
  * A User, as offered to choose from: the Users who took part in an Interaction, or whose

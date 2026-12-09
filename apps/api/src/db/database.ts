@@ -64,7 +64,7 @@ export interface HistoryEntriesTable {
   note: string | null;
 }
 
-/** Mirrors migrations/0007_interactions.sql. */
+/** Mirrors migrations/0007_interactions.sql and 0009_unanswered.sql. */
 export interface InteractionsTable {
   id: Generated<string>;
   company_id: string;
@@ -74,6 +74,8 @@ export interface InteractionsTable {
   happened_at: Date;
   summary: string | null;
   logged_by: string;
+  /** A User who took part marked it answered by hand. */
+  marked_answered: Generated<boolean>;
   created_at: Generated<Date>;
   updated_at: Timestamp;
   version: Generated<number>;

@@ -7,9 +7,16 @@ import type {
   InteractionPage,
   InteractionQueryData,
   InteractionUpdateData,
+  UnansweredQueryData,
   UserChoiceList,
 } from "@customcrm/shared";
-import { sql, type Transaction } from "kysely";
+import {
+  sql,
+  type ExpressionBuilder,
+  type ExpressionWrapper,
+  type SqlBool,
+  type Transaction,
+} from "kysely";
 import type { Database, Db } from "../db/database.ts";
 import { changedFields, readHistory, recordChange } from "../history/history.ts";
 import {
@@ -143,7 +150,22 @@ export async function updateInteraction(
       contactPersonIds: new Set(before.contactPersons.map((cp) => cp.id)),
       userIds: new Set(before.users.map((user) => user.id)),
     };
-    await checkInput(trx, company, fields, now, named);
+    const markErrors: FieldError[] =
+      fields.markedAnswered === true &&
+      !waitsForAnswer({
+        kind: fields.kind ?? before.kind,
+        direction: fields.direction ?? before.direction,
+        outcome: fields.outcome ?? before.outcome,
+      })
+        ? [
+            {
+              path: "/markedAnswered",
+              message:
+                "Only an outgoing email, or an outgoing call that reached nobody, waits for an answer.",
+            },
+          ]
+        : [];
+    await checkInput(trx, company, fields, now, named, markErrors);
     if (!changesAnything(before, fields, named)) return before;
 
     await trx
@@ -154,6 +176,7 @@ export async function updateInteraction(
         ...(fields.outcome === undefined ? {} : { outcome: fields.outcome }),
         ...(fields.happenedAt === undefined ? {} : { happened_at: new Date(fields.happenedAt) }),
         ...(fields.summary === undefined ? {} : { summary: fields.summary }),
+        ...(fields.markedAnswered === undefined ? {} : { marked_answered: fields.markedAnswered }),
         version: sql`version + 1`,
         updated_at: sql`now()`,
       })
@@ -212,6 +235,16 @@ function interactionChanges(before: Interaction | null, after: Interaction): His
     (interaction?.users ?? []).map((user) => ({ id: user.id, name: user.displayName }));
   return [
     ...changedFields(INTERACTION_FIELDS, before, after),
+    // Every Interaction is logged unmarked, so only an edit lists whether it is marked answered.
+    ...(before !== null && before.markedAnswered !== after.markedAnswered
+      ? [
+          {
+            field: "markedAnswered",
+            old: String(before.markedAnswered),
+            new: String(after.markedAnswered),
+          },
+        ]
+      : []),
     ...people("contactPersons", contactPersons(before), contactPersons(after)),
     ...people("users", users(before), users(after)),
   ];
@@ -245,6 +278,7 @@ function changesAnything(
     differs(fields.direction, before.direction) ||
     differs(fields.outcome, before.outcome) ||
     differs(fields.summary, before.summary) ||
+    differs(fields.markedAnswered, before.markedAnswered) ||
     (fields.happenedAt !== undefined &&
       new Date(fields.happenedAt).getTime() !== new Date(before.happenedAt).getTime()) ||
     !sameIds(fields.contactPersonIds, named.contactPersonIds) ||
@@ -290,7 +324,8 @@ const NOBODY_NAMED: Named = { contactPersonIds: new Set(), userIds: new Set() };
  * Checks what is given of an Interaction being logged or edited, and answers 400 naming every
  * problem: Contact persons who are not active or don't work for the Company, Users who are not
  * active, and a moment in the future (by `now`, the server's clock). People in `named` are
- * already on the Interaction and may stay. Locks the people it checks.
+ * already on the Interaction and may stay. `otherErrors`, found by the caller, are named along
+ * with them. Locks the people it checks.
  */
 async function checkInput(
   trx: Transaction<Database>,
@@ -302,8 +337,10 @@ async function checkInput(
   },
   now: Date,
   named: Named,
+  otherErrors: readonly FieldError[] = [],
 ): Promise<void> {
   const errors = [
+    ...otherErrors,
     ...(input.contactPersonIds === undefined
       ? []
       : await contactPersonErrors(trx, company, input.contactPersonIds, named.contactPersonIds)),
@@ -447,6 +484,30 @@ export async function userInteractions(
 }
 
 /**
+ * The Unanswered Interactions, at any active Company, oldest first, so the longest waiting comes
+ * first: everyone's, or with `userId` those that User took part in (404 if there is no such User).
+ */
+export async function unansweredInteractions(
+  db: Db,
+  query: UnansweredQueryData,
+): Promise<InteractionPage> {
+  const { userId } = query;
+  let rows = interactionRows(db).where(isUnanswered);
+  if (userId !== undefined) {
+    const user = await db
+      .selectFrom("users")
+      .select("id")
+      .where("id", "=", userId)
+      .executeTakeFirst();
+    if (user === undefined) throw notFound("The User");
+    rows = rows.where("i.id", "in", (eb) =>
+      eb.selectFrom("interaction_users").select("interaction_id").where("user_id", "=", userId),
+    );
+  }
+  return readPage(db, rows, query, "oldest");
+}
+
+/**
  * Users by name, to choose from: the active ones, who can take part in an Interaction, or with
  * `includeDeactivated` everyone, such as to read a Deactivated User's Interactions.
  */
@@ -472,13 +533,13 @@ export async function listUsers(
 
 // ---------- Reading ----------
 
-/** Interactions of active Companies, with their Company's name. */
+/** Interactions of active Companies, with their Company's name and whether each is Unanswered. */
 function interactionRows(db: Db | Transaction<Database>) {
   return db
     .selectFrom("interactions as i")
     .innerJoin("companies as c", "c.id", "i.company_id")
     .where("c.archived_at", "is", null)
-    .select([
+    .select((eb) => [
       "i.id",
       "i.company_id",
       "c.name as company_name",
@@ -487,10 +548,68 @@ function interactionRows(db: Db | Transaction<Database>) {
       "i.outcome",
       "i.happened_at",
       "i.summary",
+      "i.marked_answered",
       "i.created_at",
       "i.updated_at",
       "i.version",
+      // Postgres answers a boolean, never the 0 or 1 that SqlBool allows for other databases.
+      isUnanswered(eb).$castTo<boolean>().as("unanswered"),
     ]);
+}
+
+/**
+ * Whether an Interaction with these facts waits for an answer: an outgoing Email, or an outgoing
+ * Call that reached nobody. Only such a one can be Unanswered, or marked answered. `isUnanswered`
+ * says the same in SQL.
+ */
+function waitsForAnswer(facts: Pick<Interaction, "kind" | "direction" | "outcome">): boolean {
+  return (
+    facts.direction === "outgoing" &&
+    (facts.kind === "email" || (facts.kind === "call" && facts.outcome === "not-reached"))
+  );
+}
+
+/** A query with the Interactions table as `i`. */
+type WithInteraction = Database & { i: Database["interactions"] };
+
+/**
+ * Whether the Interaction `i` is Unanswered (see GLOSSARY.md), worked out from the current facts
+ * on every read; the only place that says so. It is an outgoing Email, or an outgoing Call that
+ * reached nobody, not marked answered by hand, and no later incoming, reached Interaction of any
+ * kind, at any Company, involves any of the Contact persons it was aimed at.
+ */
+function isUnanswered(
+  eb: ExpressionBuilder<WithInteraction, "i">,
+): ExpressionWrapper<WithInteraction, "i", SqlBool> {
+  return eb.and([
+    eb("i.direction", "=", "outgoing"),
+    eb.or([
+      eb("i.kind", "=", "email"),
+      eb.and([eb("i.kind", "=", "call"), eb("i.outcome", "=", "not-reached")]),
+    ]),
+    eb("i.marked_answered", "=", false),
+    eb.not(
+      eb.exists(
+        eb
+          .selectFrom("interactions as answer")
+          .innerJoin(
+            "interaction_contact_persons as answer_cp",
+            "answer_cp.interaction_id",
+            "answer.id",
+          )
+          .innerJoin(
+            "interaction_contact_persons as aimed_at",
+            "aimed_at.contact_person_id",
+            "answer_cp.contact_person_id",
+          )
+          .select(eb.lit(1).as("one"))
+          .whereRef("aimed_at.interaction_id", "=", "i.id")
+          .where("answer.direction", "=", "incoming")
+          .where("answer.outcome", "=", "reached")
+          .whereRef("answer.happened_at", ">", "i.happened_at"),
+      ),
+    ),
+  ]);
 }
 
 /** One Interaction of an active Company, naming everyone in it; undefined if there is none. */
@@ -508,16 +627,18 @@ async function findInteraction(
 type InteractionRows = ReturnType<typeof interactionRows>;
 type InteractionRow = Awaited<ReturnType<InteractionRows["execute"]>>[number];
 
-/** One page of these Interactions, newest first by the moment each happened. */
+/** One page of these Interactions, newest (or oldest) first by the moment each happened. */
 async function readPage(
   db: Db,
   rows: InteractionRows,
   query: InteractionQueryData,
+  first: "newest" | "oldest" = "newest",
 ): Promise<InteractionPage> {
+  const direction = first === "newest" ? "desc" : "asc";
   const [items, count] = await Promise.all([
     rows
-      .orderBy("i.happened_at", "desc")
-      .orderBy("i.created_at", "desc")
+      .orderBy("i.happened_at", direction)
+      .orderBy("i.created_at", direction)
       .orderBy("i.id")
       .limit(query.limit)
       .offset(query.offset)
@@ -580,6 +701,8 @@ async function withParticipants(
     outcome: row.outcome,
     happenedAt: row.happened_at.toISOString(),
     summary: row.summary,
+    unanswered: row.unanswered,
+    markedAnswered: row.marked_answered,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     version: row.version,

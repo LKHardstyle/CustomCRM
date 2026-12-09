@@ -43,6 +43,7 @@ import {
   type Problem,
   type ProblemName,
   type SessionStatus,
+  type UnansweredQuery,
   type UserChoiceList,
   type UserChoiceQuery,
 } from "@customcrm/shared";
@@ -154,7 +155,7 @@ async function request<T extends z.ZodType>(
 }
 
 /** The query string of these parameters; those left out, and an empty search, are not sent. */
-function query(params: ListQuery | HistoryQuery | UserChoiceQuery): string {
+function query(params: ListQuery | HistoryQuery | UserChoiceQuery | UnansweredQuery): string {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(params)) {
     if (
@@ -273,6 +274,12 @@ export const api = {
       `/users/${encodeURIComponent(userId)}/interactions${query(params)}`,
       { signal },
     ),
+  /** The Unanswered Interactions, oldest first: everyone's, or those `userId` took part in. */
+  unansweredInteractions: (
+    params: UnansweredQuery,
+    signal?: AbortSignal,
+  ): Promise<InteractionPage> =>
+    request(interactionPageSchema, `/interactions/unanswered${query(params)}`, { signal }),
   updateInteraction: (id: string, body: InteractionUpdate): Promise<Interaction> =>
     request(interactionSchema, `/interactions/${encodeURIComponent(id)}`, {
       method: "PATCH",

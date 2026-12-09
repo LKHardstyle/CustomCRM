@@ -86,17 +86,31 @@ const contactPersonRoute = createRoute({
   },
 });
 
+/** The User whose Interactions a page lists, when it isn't the signed-in User. */
+function userSearch(search: Record<string, unknown>): { user?: string } {
+  const user = idSchema.safeParse(search["user"]);
+  return user.success ? { user: user.data } : {};
+}
+
 /** "My Interactions": the signed-in User's, or with `user` another User's. */
 const interactionsRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/interactions",
-  validateSearch: (search: Record<string, unknown>): { user?: string } => {
-    const user = idSchema.safeParse(search["user"]);
-    return user.success ? { user: user.data } : {};
-  },
+  validateSearch: userSearch,
   component: function InteractionsRouteComponent() {
     const { user } = interactionsRoute.useSearch();
     return <InteractionsPage userId={user} />;
+  },
+});
+
+/** The Unanswered Interactions the signed-in User took part in, or with `user` another User. */
+const unansweredRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/unanswered",
+  validateSearch: userSearch,
+  component: function UnansweredRouteComponent() {
+    const { user } = unansweredRoute.useSearch();
+    return <InteractionsPage userId={user} unanswered />;
   },
 });
 
@@ -150,6 +164,7 @@ const routeTree = rootRoute.addChildren([
     companyRoute,
     contactPersonRoute,
     interactionsRoute,
+    unansweredRoute,
     archivedRoute,
   ]),
   devSignInRoute,

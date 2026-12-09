@@ -7,11 +7,18 @@ import { InteractionList } from "../components/InteractionList.tsx";
 import { useSignedInUser } from "../signedInUser.ts";
 
 /**
- * "My Interactions": the Interactions a User took part in, newest first. The signed-in User's
- * by default, with a choice of any User, Deactivated Users included and marked, so anyone can
- * pick up a colleague's work.
+ * "My Interactions": the Interactions a User took part in, newest first; or with `unanswered` the
+ * Unanswered ones, oldest first, so the longest waiting comes first. The signed-in User's by
+ * default, with a choice of any User, Deactivated Users included and marked, so anyone can pick
+ * up a colleague's work.
  */
-export function InteractionsPage({ userId }: { userId: string | undefined }): ReactElement {
+export function InteractionsPage({
+  userId,
+  unanswered = false,
+}: {
+  userId: string | undefined;
+  unanswered?: boolean;
+}): ReactElement {
   const me = useSignedInUser();
   const navigate = useNavigate();
   const pickerId = useId();
@@ -24,11 +31,12 @@ export function InteractionsPage({ userId }: { userId: string | undefined }): Re
     { id: me.id, displayName: me.displayName, deactivated: false },
   ];
   const name = users.data?.items.find((user) => user.id === shown)?.displayName;
+  const what = unanswered ? "Unanswered Interactions" : "Interactions";
 
   return (
     <>
       <header className="page-header">
-        <h1>{shown === me.id ? "My Interactions" : `${name ?? "A User"}'s Interactions`}</h1>
+        <h1>{shown === me.id ? `My ${what}` : `${name ?? "A User"}'s ${what}`}</h1>
         <div className="field">
           <label htmlFor={pickerId}>User</label>
           <select
@@ -37,7 +45,7 @@ export function InteractionsPage({ userId }: { userId: string | undefined }): Re
             onChange={(event) => {
               const chosen = event.target.value;
               void navigate({
-                to: "/interactions",
+                to: unanswered ? "/unanswered" : "/interactions",
                 search: chosen === me.id ? {} : { user: chosen },
               });
             }}
@@ -51,7 +59,7 @@ export function InteractionsPage({ userId }: { userId: string | undefined }): Re
         </div>
       </header>
       <ErrorMessage message={users.isError ? "Could not load Users." : undefined} />
-      <InteractionList key={shown} of="user" userId={shown} />
+      <InteractionList key={shown} of={unanswered ? "unanswered" : "user"} userId={shown} />
     </>
   );
 }

@@ -7,6 +7,7 @@ import {
   interactionQuerySchema,
   interactionSchema,
   interactionUpdateSchema,
+  unansweredQuerySchema,
   userChoiceListSchema,
   userChoiceQuerySchema,
   type ProblemName,
@@ -75,6 +76,17 @@ export function interactionsRoutes(db: Db, clock: () => Date): FastifyPluginCall
         },
       },
       (request) => repo.contactPersonInteractions(db, request.params.id, request.query),
+    );
+
+    // Everyone's, or with `userId` those that User took part in. Fastify matches this static
+    // path before `/interactions/:id`.
+    app.get(
+      "/interactions/unanswered",
+      {
+        config: member("not-found"),
+        schema: { querystring: unansweredQuerySchema, response: { 200: interactionPageSchema } },
+      },
+      (request) => repo.unansweredInteractions(db, request.query),
     );
 
     app.get(

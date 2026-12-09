@@ -1,7 +1,8 @@
 import type { Interaction } from "@customcrm/shared";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ReactElement } from "react";
 import { api } from "../api.ts";
+import { toFailure } from "../forms.ts";
 import { interactionHeading, summaryParts } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
 import { useSignedInUser } from "../signedInUser.ts";
@@ -11,10 +12,11 @@ import { InteractionDialog, type ContactPersonName } from "./InteractionDialog.t
 
 /**
  * The Interactions of a Company, of a Contact person at whichever Company each took place, or
- * that a User took part in, newest first. On a Company's or Contact person's page there is a
- * button to log one: from a Contact person's page, the new Interaction is with their Company and
- * they are ticked. Each Interaction shows its History on request, and offers to edit it to the
- * Users who took part.
+ * that a User took part in, newest first; or the Unanswered ones a User took part in, oldest
+ * first. On a Company's or Contact person's page there is a button to log one: from a Contact
+ * person's page, the new Interaction is with their Company and they are ticked. Each Interaction
+ * shows its History on request, and offers to edit it, or mark it answered, to the Users who took
+ * part.
  */
 export function InteractionList(
   props:
@@ -24,7 +26,8 @@ export function InteractionList(
         company: { id: string; name: string | undefined };
         contactPerson: ContactPersonName;
       }
-    | { of: "user"; userId: string },
+    | { of: "user"; userId: string }
+    | { of: "unanswered"; userId: string },
 ): ReactElement {
   const [logging, setLogging] = useState(false);
   const interactions = useInfiniteQuery({
@@ -33,24 +36,30 @@ export function InteractionList(
         ? ["interactions", "company", props.company.id]
         : props.of === "contact-person"
           ? ["interactions", "contact-person", props.contactPerson.id]
-          : ["interactions", "user", props.userId],
+          : ["interactions", props.of, props.userId],
     queryFn: ({ pageParam, signal }) => {
       const params = { limit: PAGE_SIZE, offset: pageParam };
-      if (props.of === "company") return api.companyInteractions(props.company.id, params, signal);
-      if (props.of === "contact-person") {
-        return api.contactPersonInteractions(props.contactPerson.id, params, signal);
+      switch (props.of) {
+        case "company":
+          return api.companyInteractions(props.company.id, params, signal);
+        case "contact-person":
+          return api.contactPersonInteractions(props.contactPerson.id, params, signal);
+        case "user":
+          return api.userInteractions(props.userId, params, signal);
+        case "unanswered":
+          return api.unansweredInteractions({ ...params, userId: props.userId }, signal);
       }
-      return api.userInteractions(props.userId, params, signal);
     },
     initialPageParam: 0,
     getNextPageParam: nextOffset,
   });
+  const ofCompany = props.of === "company" || props.of === "contact-person";
 
   return (
     <section>
       <header className="page-header">
         <h2>Interactions</h2>
-        {props.of === "user" ? null : (
+        {ofCompany ? (
           <button
             type="button"
             onClick={() => {
@@ -59,9 +68,9 @@ export function InteractionList(
           >
             Log Interaction
           </button>
-        )}
+        ) : null}
       </header>
-      {logging && props.of !== "user" ? (
+      {logging && ofCompany ? (
         <InteractionDialog
           company={props.company}
           contactPersons={props.of === "contact-person" ? [props.contactPerson] : []}
@@ -75,7 +84,9 @@ export function InteractionList(
       {interactions.data === undefined ? null : (
         <>
           {interactions.data.pages[0]?.total === 0 ? (
-            <p className="muted">No Interactions yet.</p>
+            <p className="muted">
+              {props.of === "unanswered" ? "Nothing is Unanswered." : "No Interactions yet."}
+            </p>
           ) : (
             <ol className="interactions">
               {interactions.data.pages
@@ -94,7 +105,7 @@ export function InteractionList(
                 void interactions.fetchNextPage();
               }}
             >
-              Show older Interactions
+              {props.of === "unanswered" ? "Show more" : "Show older Interactions"}
             </button>
           ) : null}
         </>
@@ -105,20 +116,57 @@ export function InteractionList(
 
 function InteractionItem({ interaction }: { interaction: Interaction }): ReactElement {
   const me = useSignedInUser();
+  const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const historyId = useId();
   const heading = interactionHeading(interaction);
-  // The API lets only those who took part edit it.
+  // The API lets only those who took part edit it, or mark it answered.
   const tookPart = interaction.users.some((user) => user.id === me.id);
+  const markAnswered = useMutation({
+    mutationFn: (markedAnswered: boolean) =>
+      api.updateInteraction(interaction.id, { markedAnswered, version: interaction.version }),
+    // Marking one answered can change whether it is listed, and adds to its History.
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["interactions"] }),
+        queryClient.invalidateQueries({ queryKey: ["history", "interaction"] }),
+      ]),
+  });
   return (
     <li className="card">
       <h3>
         {heading.lead} · <time dateTime={interaction.happenedAt}>{heading.moment}</time>
         {heading.tail}
       </h3>
+      {interaction.unanswered ? <span className="badge">Unanswered</span> : null}
+      {interaction.markedAnswered ? <span className="muted">Marked answered</span> : null}
       {interaction.summary === null ? null : <Summary summary={interaction.summary} />}
       <div className="actions">
+        {tookPart && interaction.unanswered ? (
+          <button
+            type="button"
+            className="secondary"
+            disabled={markAnswered.isPending}
+            onClick={() => {
+              markAnswered.mutate(true);
+            }}
+          >
+            Mark answered
+          </button>
+        ) : null}
+        {tookPart && interaction.markedAnswered ? (
+          <button
+            type="button"
+            className="secondary"
+            disabled={markAnswered.isPending}
+            onClick={() => {
+              markAnswered.mutate(false);
+            }}
+          >
+            Undo
+          </button>
+        ) : null}
         {tookPart ? (
           <button
             type="button"
@@ -142,6 +190,9 @@ function InteractionItem({ interaction }: { interaction: Interaction }): ReactEl
           History
         </button>
       </div>
+      <ErrorMessage
+        message={markAnswered.isError ? toFailure(markAnswered.error).message : undefined}
+      />
       {showHistory ? (
         <div id={historyId}>
           <HistoryList interactionId={interaction.id} />
