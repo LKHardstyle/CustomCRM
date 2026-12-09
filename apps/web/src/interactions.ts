@@ -68,13 +68,15 @@ const TRAILING_PUNCTUATION = /[.,;:!?'")\]]+$/;
 /** Splits a summary into text and the http(s) links in it, so links can be made clickable. */
 export function summaryParts(summary: string): SummaryPart[] {
   const parts: SummaryPart[] = [];
-  let rest = 0;
+  let textStart = 0;
   for (const match of summary.matchAll(URL_PATTERN)) {
     const link = match[0].replace(TRAILING_PUNCTUATION, "");
-    if (match.index > rest) parts.push({ text: summary.slice(rest, match.index) });
+    if (match.index > textStart) {
+      parts.push({ text: summary.slice(textStart, match.index) });
+    }
     parts.push({ link });
-    rest = match.index + link.length;
+    textStart = match.index + link.length;
   }
-  if (rest < summary.length) parts.push({ text: summary.slice(rest) });
+  if (textStart < summary.length) parts.push({ text: summary.slice(textStart) });
   return parts;
 }

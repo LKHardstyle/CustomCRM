@@ -7,14 +7,11 @@ import type {
 } from "@customcrm/shared";
 import { sql, type Transaction } from "kysely";
 import type { Database, Db } from "../db/database.ts";
-import { invalidRequest, notFound } from "../http/errors.ts";
+import { invalidRequest, notFound, type FieldErrors } from "../http/errors.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
-interface FieldError {
-  path: string;
-  message: string;
-}
+type FieldError = FieldErrors[number];
 
 /**
  * Logs an Interaction on an active Company: 404 if there is no such active Company, 400 naming
@@ -155,7 +152,7 @@ export async function companyInteractions(
     .where("archived_at", "is", null)
     .executeTakeFirst();
   if (company === undefined) throw notFound("The company");
-  return page(db, interactionRows(db).where("i.company_id", "=", companyId), query);
+  return readPage(db, interactionRows(db).where("i.company_id", "=", companyId), query);
 }
 
 /**
@@ -175,7 +172,7 @@ export async function contactPersonInteractions(
     .where("archived_at", "is", null)
     .executeTakeFirst();
   if (contactPerson === undefined) throw notFound("The Contact person");
-  return page(
+  return readPage(
     db,
     interactionRows(db).where("i.id", "in", (eb) =>
       eb
@@ -226,7 +223,7 @@ type InteractionRows = ReturnType<typeof interactionRows>;
 type InteractionRow = Awaited<ReturnType<InteractionRows["execute"]>>[number];
 
 /** One page of these Interactions, newest first by the moment each happened. */
-async function page(
+async function readPage(
   db: Db,
   rows: InteractionRows,
   query: InteractionQueryData,

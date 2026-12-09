@@ -14,7 +14,7 @@ An **Interaction** is a call, meeting, email or other contact the team had with 
   - the exact **moment** it happened, never in the future;
   - an optional **summary**: plain text, trimmed, at most 5,000 characters. A blank summary is none.
 - Any User may log one (`POST /api/companies/:id/interactions`), on an active Company only (`404` otherwise).
-- Every Contact person must be active and work for that Company, and every User must be active, not **Deactivated**. Otherwise the API answers `400`, naming each offending one at its place in `contactPersonIds` or `userIds` (for example `/contactPersonIds/1`: "Peter Gibbons doesn't work for Globex."). Naming someone twice names them once.
+- Every Contact person must be active and work for that Company, and every User must be active, not **Deactivated**. Otherwise the API answers `400`, naming each offending one at its place in `contactPersonIds` or `userIds` (for example `/contactPersonIds/1`: "Peter Gibbons doesn't work for Globex."). Naming someone twice names them once. One Interaction names at most 50 Contact persons and 50 Users.
 - "Not in the future" is checked against the server's clock (`400` at `/happenedAt`). The moment is stored exactly and shown in each viewer's local time zone.
 - The User logging an Interaction need not be among those who took part. The web app ticks them by default.
 - The Company, its Contact persons and the Users are locked while an Interaction is logged, so none of them can be archived, moved or Deactivated at the same moment.

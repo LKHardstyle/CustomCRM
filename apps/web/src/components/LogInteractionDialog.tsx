@@ -36,6 +36,19 @@ interface Values {
 }
 
 /**
+ * Every ticked id: those listed in the order they are listed, then any that aren't (such as the
+ * Contact person the dialog was opened for, when not among the first ones listed).
+ */
+function inListedOrder(
+  ticked: ReadonlySet<string>,
+  listed: readonly { id: string }[] | undefined,
+): string[] {
+  const ids = (listed ?? []).map((item) => item.id);
+  const shown = new Set(ids);
+  return [...ids.filter((id) => ticked.has(id)), ...[...ticked].filter((id) => !shown.has(id))];
+}
+
+/**
  * The checks the browser can make before sending. The API makes them too, and also checks that
  * everyone chosen is still active.
  */
@@ -106,13 +119,8 @@ export function LogInteractionDialog({
     if (Object.keys(found).length > 0) return;
     const summary = values.summary.trim();
     log.mutate({
-      // In the order they are listed.
-      contactPersonIds: (contactPersons.data?.items ?? [])
-        .map((cp) => cp.id)
-        .filter((id) => values.contactPersonIds.has(id)),
-      userIds: (users.data?.items ?? [])
-        .map((user) => user.id)
-        .filter((id) => values.userIds.has(id)),
+      contactPersonIds: inListedOrder(values.contactPersonIds, contactPersons.data?.items),
+      userIds: inListedOrder(values.userIds, users.data?.items),
       kind: values.kind,
       direction: values.direction,
       outcome: values.outcome,

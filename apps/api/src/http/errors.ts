@@ -7,7 +7,8 @@ import {
 } from "@customcrm/shared";
 import { STATUS_CODES } from "node:http";
 
-type FieldErrors = ProblemOf<"duplicate">["errors"];
+/** The fields a problem is about, each with a message safe to show. */
+export type FieldErrors = ProblemOf<"duplicate">["errors"];
 
 /**
  * An error that is safe to show to the client, as the typed problem it answers with. Anything

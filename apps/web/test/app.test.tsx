@@ -634,9 +634,13 @@ describe("Interactions", () => {
     ]);
   });
 
-  /** Stubs the API for logging an Interaction on Acme; the POST answers with `answer`. */
+  /**
+   * Stubs the API for logging an Interaction on Acme; the POST answers with `answer`. `overrides`
+   * replaces some of the stubs.
+   */
   function mockLogging(
     answer: () => Response = () => Response.json(interaction({}), { status: 201 }),
+    overrides: Record<string, Handler> = {},
   ) {
     let logged = false;
     mockApi({
@@ -658,6 +662,7 @@ describe("Interactions", () => {
         logged = res.ok;
         return res;
       },
+      ...overrides,
     });
   }
 
@@ -752,6 +757,33 @@ describe("Interactions", () => {
           outcome: "reached",
           happenedAt: "2026-12-01T08:30:00.000Z",
         },
+      });
+    });
+  });
+
+  it("keeps the Contact person whose page it was opened from, even if not among those listed", async () => {
+    // Only the first 100 of a Company's Contact persons are listed to pick from.
+    const listed = Array.from({ length: 100 }, (_, i) => ({
+      ...CONTACT_PERSON,
+      id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+      lastName: `Person ${String(i)}`,
+    }));
+    mockLogging(undefined, {
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: listed, total: 101 }),
+    });
+    renderAt(`/contact-persons/${CONTACT_PERSON.id}`);
+    const user = userEvent.setup();
+    const dialog = await openLogDialog(user);
+    await within(dialog).findByRole("checkbox", { name: "Ada Person 99" });
+    fireEvent.change(within(dialog).getByLabelText("When *"), {
+      target: { value: "2026-12-01T09:30" },
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Log Interaction" }));
+
+    await vi.waitFor(() => {
+      expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
+        contactPersonIds: [CONTACT_PERSON.id],
       });
     });
   });

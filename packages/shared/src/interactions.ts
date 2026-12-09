@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema, versionSchema } from "./contacts.ts";
+import { historyQuerySchema, type HistoryQuery } from "./history.ts";
 
 /**
  * Interactions: calls, meetings, emails and other contact the team has with the Contact persons of
@@ -24,8 +25,8 @@ export const SUMMARY_MAX_LENGTH = 5000;
 /** The most Contact persons, and the most Users, one Interaction can name. */
 export const INTERACTION_PARTICIPANTS_MAX = 50;
 
-/** One or more ids, each named once. */
-const ids = z
+/** The Contact persons or Users of an Interaction: one or more ids, each named once. */
+const participantIdsSchema = z
   .array(idSchema)
   .min(1)
   .max(INTERACTION_PARTICIPANTS_MAX)
@@ -37,8 +38,8 @@ const ids = z
  * server's clock; the API checks those. The User logging it need not be among `userIds`.
  */
 export const interactionCreateSchema = z.strictObject({
-  contactPersonIds: ids,
-  userIds: ids,
+  contactPersonIds: participantIdsSchema,
+  userIds: participantIdsSchema,
   kind: interactionKindSchema,
   direction: interactionDirectionSchema,
   outcome: interactionOutcomeSchema,
@@ -94,16 +95,10 @@ export const interactionPageSchema = z.object({
 });
 export type InteractionPage = z.infer<typeof interactionPageSchema>;
 
-export const interactionQuerySchema = z.strictObject({
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-  offset: z.coerce.number().int().min(0).max(100_000).default(0),
-});
+/** A page of Interactions, paged as History is. */
+export const interactionQuerySchema = historyQuerySchema;
 /** What a client sends (as query-string parameters). */
-export interface InteractionQuery {
-  limit?: number;
-  offset?: number;
-}
-/** What the server works with after validation and normalisation. */
+export type InteractionQuery = HistoryQuery;
 export type InteractionQueryData = z.output<typeof interactionQuerySchema>;
 
 /** An active User, as offered to pick the Users who took part in an Interaction. */
