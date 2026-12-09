@@ -91,11 +91,13 @@ export const rateLimited = (): HttpProblem =>
     detail: "Too many requests. Please wait a minute and try again.",
   });
 
-export const internalError = (): HttpProblem =>
+/** `detail` is for developers only: never pass it anything a client must not see. */
+export const internalError = (detail?: string): HttpProblem =>
   new HttpProblem({
     type: problemType("internal-error"),
     title: "Internal Server Error",
     status: 500,
+    ...(detail === undefined ? {} : { detail }),
   });
 
 export const signInUnavailable = (detail: string): HttpProblem =>
