@@ -1,5 +1,4 @@
 import {
-  activeUserListSchema,
   CSRF_HEADER,
   CSRF_HEADER_VALUE,
   IDLE_EXPIRES_IN_HEADER,
@@ -17,7 +16,7 @@ import {
   problemSchema,
   readIdleExpiresIn,
   sessionStatusSchema,
-  type ActiveUserList,
+  userChoiceListSchema,
   type Archive,
   type ArchivedCompanyPage,
   type ArchivedContactPersonPage,
@@ -39,10 +38,13 @@ import {
   type InteractionCreate,
   type InteractionPage,
   type InteractionQuery,
+  type InteractionUpdate,
   type ListQuery,
   type Problem,
   type ProblemName,
   type SessionStatus,
+  type UserChoiceList,
+  type UserChoiceQuery,
 } from "@customcrm/shared";
 import { z } from "zod";
 
@@ -151,11 +153,18 @@ async function request<T extends z.ZodType>(
   return schema.parse(res.status === 204 ? null : await res.json());
 }
 
-function query(params: ListQuery): string {
+/** The query string of these parameters; those left out, and an empty search, are not sent. */
+function query(params: ListQuery | HistoryQuery | UserChoiceQuery): string {
   const search = new URLSearchParams();
-  if (params.search !== undefined && params.search !== "") search.set("search", params.search);
-  if (params.limit !== undefined) search.set("limit", String(params.limit));
-  if (params.offset !== undefined) search.set("offset", String(params.offset));
+  for (const [name, value] of Object.entries(params)) {
+    if (
+      typeof value === "string"
+        ? value !== ""
+        : typeof value === "number" || typeof value === "boolean"
+    ) {
+      search.set(name, String(value));
+    }
+  }
   const text = search.toString();
   return text === "" ? "" : `?${text}`;
 }
@@ -254,9 +263,35 @@ export const api = {
       `/contact-persons/${encodeURIComponent(id)}/interactions${query(params)}`,
       { signal },
     ),
-  /** The active Users, who can take part in an Interaction. */
-  listUsers: (signal?: AbortSignal): Promise<ActiveUserList> =>
-    request(activeUserListSchema, "/users", { signal }),
+  userInteractions: (
+    userId: string,
+    params: InteractionQuery,
+    signal?: AbortSignal,
+  ): Promise<InteractionPage> =>
+    request(
+      interactionPageSchema,
+      `/users/${encodeURIComponent(userId)}/interactions${query(params)}`,
+      { signal },
+    ),
+  updateInteraction: (id: string, body: InteractionUpdate): Promise<Interaction> =>
+    request(interactionSchema, `/interactions/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body,
+    }),
+  interactionHistory: (
+    id: string,
+    params: HistoryQuery,
+    signal?: AbortSignal,
+  ): Promise<HistoryPage> =>
+    request(historyPageSchema, `/interactions/${encodeURIComponent(id)}/history${query(params)}`, {
+      signal,
+    }),
+  /**
+   * Users by name: the active ones, who can take part in an Interaction, or with
+   * `includeDeactivated` everyone.
+   */
+  listUsers: (params: UserChoiceQuery, signal?: AbortSignal): Promise<UserChoiceList> =>
+    request(userChoiceListSchema, `/users${query(params)}`, { signal }),
 
   listArchivedCompanies: (params: ListQuery, signal?: AbortSignal): Promise<ArchivedCompanyPage> =>
     request(archivedCompanyPageSchema, `/archived/companies${query(params)}`, { signal }),

@@ -58,6 +58,14 @@ export const csrfHeaderMissing = (): HttpProblem =>
     detail: "The request was refused. Reload the page and try again.",
   });
 
+export const notAParticipant = (): HttpProblem =>
+  new HttpProblem({
+    type: problemType("not-a-participant"),
+    title: "Forbidden",
+    status: 403,
+    detail: "Only a User who took part in this Interaction can change it.",
+  });
+
 export const notFound = (what: string): HttpProblem =>
   new HttpProblem({
     type: problemType("not-found"),

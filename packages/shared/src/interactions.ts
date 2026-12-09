@@ -56,6 +56,20 @@ export type InteractionCreate = z.input<typeof interactionCreateSchema>;
 export type InteractionCreateData = z.output<typeof interactionCreateSchema>;
 
 /**
+ * Edits an Interaction: any of its fields but the Company, which never changes. Fields left out
+ * stay as they are. Only a User who took part may edit it. It is checked as logging is, except
+ * that people already named on it may stay though they have been archived, moved to another
+ * Company or Deactivated since.
+ */
+export const interactionUpdateSchema = interactionCreateSchema
+  .partial()
+  .extend({ version: versionSchema });
+/** What a client sends. */
+export type InteractionUpdate = z.input<typeof interactionUpdateSchema>;
+/** What the server works with after validation and normalisation. */
+export type InteractionUpdateData = z.output<typeof interactionUpdateSchema>;
+
+/**
  * An Interaction, naming everyone in it. People archived or Deactivated since stay named, marked
  * as such.
  */
@@ -97,10 +111,29 @@ export const interactionQuerySchema = historyQuerySchema;
 export type InteractionQuery = HistoryQuery;
 export type InteractionQueryData = z.output<typeof interactionQuerySchema>;
 
-/** An active User, as offered to pick the Users who took part in an Interaction. */
-export const activeUserSchema = z.object({ id: idSchema, displayName: z.string() });
-export type ActiveUser = z.infer<typeof activeUserSchema>;
+/**
+ * A User, as offered to choose from: the Users who took part in an Interaction, or whose
+ * Interactions to list. A Deactivated User is marked as such.
+ */
+export const userChoiceSchema = z.object({
+  id: idSchema,
+  displayName: z.string(),
+  deactivated: z.boolean(),
+});
+export type UserChoice = z.infer<typeof userChoiceSchema>;
 
-/** Every active User, by name. */
-export const activeUserListSchema = z.object({ items: z.array(activeUserSchema) });
-export type ActiveUserList = z.infer<typeof activeUserListSchema>;
+/** Users by name: the active ones, who can take part in an Interaction, or everyone. */
+export const userChoiceListSchema = z.object({ items: z.array(userChoiceSchema) });
+export type UserChoiceList = z.infer<typeof userChoiceListSchema>;
+
+export const userChoiceQuerySchema = z.strictObject({
+  /** Lists Deactivated Users too, such as to read their Interactions. */
+  includeDeactivated: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
+});
+/** What a client sends (as query-string parameters). */
+export interface UserChoiceQuery {
+  includeDeactivated?: boolean;
+}

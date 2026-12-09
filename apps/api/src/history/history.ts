@@ -15,10 +15,26 @@ import type { Database, Db } from "../db/database.ts";
  */
 
 /** The record a History entry belongs to. */
-export type HistoryRecord = { companyId: string } | { contactPersonId: string };
+export type HistoryRecord =
+  { companyId: string } | { contactPersonId: string } | { interactionId: string };
 
-/** The migration that started History; when it ran is when History starts. */
-const HISTORY_MIGRATION = "0004_history.sql";
+/** The record's id in each of the History table's record columns: one set, the others null. */
+function recordColumns(record: HistoryRecord): {
+  company_id: string | null;
+  contact_person_id: string | null;
+  interaction_id: string | null;
+} {
+  return {
+    company_id: "companyId" in record ? record.companyId : null,
+    contact_person_id: "contactPersonId" in record ? record.contactPersonId : null,
+    interaction_id: "interactionId" in record ? record.interactionId : null,
+  };
+}
+
+/** The migration that started each record's History; when it ran is when that History starts. */
+function historyMigration(record: HistoryRecord): string {
+  return "interactionId" in record ? "0008_interaction_history.sql" : "0004_history.sql";
+}
 
 /**
  * The fields that changed between two versions of a record, in the order given. `before` is null
@@ -54,8 +70,7 @@ export async function recordChange(
   const row = await trx
     .insertInto("history_entries")
     .values({
-      company_id: "companyId" in entry.record ? entry.record.companyId : null,
-      contact_person_id: "contactPersonId" in entry.record ? entry.record.contactPersonId : null,
+      ...recordColumns(entry.record),
       kind: entry.kind,
       user_id: entry.userId,
       changes: JSON.stringify(entry.changes),
@@ -73,13 +88,14 @@ export async function readHistory(
   record: HistoryRecord,
   query: HistoryQueryData,
 ): Promise<HistoryPage> {
-  const base = db
-    .selectFrom("history_entries as h")
-    .where(
-      "companyId" in record
-        ? (eb) => eb("h.company_id", "=", record.companyId)
-        : (eb) => eb("h.contact_person_id", "=", record.contactPersonId),
-    );
+  const migration = historyMigration(record);
+  const base = db.selectFrom("history_entries as h").where((eb) => {
+    if ("companyId" in record) return eb("h.company_id", "=", record.companyId);
+    if ("contactPersonId" in record) {
+      return eb("h.contact_person_id", "=", record.contactPersonId);
+    }
+    return eb("h.interaction_id", "=", record.interactionId);
+  });
 
   const [rows, count, started] = await Promise.all([
     base
@@ -105,12 +121,12 @@ export async function readHistory(
       .execute(),
     base.select(sql<number>`count(*)::int`.as("total")).executeTakeFirstOrThrow(),
     sql<{ applied_at: Date }>`
-      select applied_at from schema_migrations where name = ${HISTORY_MIGRATION}
+      select applied_at from schema_migrations where name = ${migration}
     `.execute(db),
   ]);
 
   const startedAt = started.rows[0]?.applied_at;
-  if (startedAt === undefined) throw new Error(`${HISTORY_MIGRATION} has not been applied`);
+  if (startedAt === undefined) throw new Error(`${migration} has not been applied`);
 
   // Contact persons archived or restored along with a Company, listed on the Company's entries.
   const archiveIds = rows

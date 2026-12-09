@@ -44,11 +44,15 @@ export interface ContactPersonsTable {
   version: Generated<number>;
 }
 
-/** Mirrors migrations/0004_history.sql and 0006_history_notes.sql. Rows are never updated or deleted (ADR 0005). */
+/**
+ * Mirrors migrations/0004_history.sql, 0006_history_notes.sql and 0008_interaction_history.sql.
+ * Rows are never updated or deleted (ADR 0005). Exactly one of the record ids is set.
+ */
 export interface HistoryEntriesTable {
   id: Generated<string>;
   company_id: string | null;
   contact_person_id: string | null;
+  interaction_id: string | null;
   kind: HistoryKind;
   user_id: string;
   seq: Generated<string>;
