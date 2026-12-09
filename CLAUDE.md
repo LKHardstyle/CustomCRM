@@ -6,7 +6,9 @@
 - SQL only through Kysely; never build SQL from strings. Schema changes are new files in `apps/api/src/db/migrations/NNNN_name.sql`; never edit an applied migration.
 - Tests first for domain logic. Database behaviour is tested against real Postgres, not mocks.
 - Never skip or weaken a test to make CI pass.
-- Run `pnpm check` before pushing.
+- Run `pnpm check` before pushing. One test file: `pnpm --filter @customcrm/<api|web> exec vitest run <path>`. Run tools with `pnpm exec`.
+- Record a spec decision (a scope change, a route or limit the ticket didn't ask for) on the ticket: a scope line and a comment saying why. A PR description only reports it.
+- Back a claim about how a library or the database behaves with the command or test that showed it.
 - Pin exact dependency versions; justify each new dependency in the PR.
 
 ## Agent skills
