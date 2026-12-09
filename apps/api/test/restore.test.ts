@@ -233,6 +233,33 @@ describe.runIf(url)("Archived records and restoring them", () => {
       expect((await call("GET", `/contact-persons/${ada.id}`)).statusCode).toBe(404);
     });
 
+    it("refuses when someone at the chosen Company uses their email address", async () => {
+      const globex = await createCompany({ name: "Globex" });
+      const ada = await createContactPerson(globex.id, {
+        firstName: "Ada",
+        lastName: "Lovelace",
+        email: "ada@example.com",
+      });
+      await archive(`/companies/${globex.id}`, 1);
+      const initech = await createCompany({ name: "Initech" });
+      const byron = await createContactPerson(initech.id, {
+        firstName: "Ada",
+        lastName: "Byron",
+        email: "ada@example.com",
+      });
+
+      const res = await call("POST", `/contact-persons/${ada.id}/restore`, {
+        version: 2,
+        companyId: initech.id,
+      });
+      expect(res.statusCode).toBe(409);
+      expect(problemSchema.parse(res.json())).toMatchObject({
+        clash: { record: "contact-person", id: byron.id, name: "Ada Byron" },
+      });
+      expect((await call("GET", `/contact-persons/${ada.id}`)).statusCode).toBe(404);
+      expect((await history(`/contact-persons/${ada.id}`)).items[0]?.kind).toBe("archived");
+    });
+
     it("refuses a chosen Company that is archived too", async () => {
       const { ada, globex } = await adaAtArchivedGlobex();
       const res = await call("POST", `/contact-persons/${ada.id}/restore`, {

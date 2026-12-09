@@ -130,7 +130,7 @@ function ArchivedCompanies({
           />
         ))}
       </ul>
-      <Showing page={companies.data} empty="No archived companies found." />
+      <ListNotice page={companies.data} empty="No archived companies found." />
     </>
   );
 }
@@ -193,7 +193,7 @@ function ArchivedContactPersons({
           />
         ))}
       </ul>
-      <Showing page={contactPersons.data} empty="No archived Contact persons found." />
+      <ListNotice page={contactPersons.data} empty="No archived Contact persons found." />
     </>
   );
 }
@@ -219,7 +219,8 @@ function ContactPersonSummary({
   );
 }
 
-function Showing({
+/** Says when a list is empty, or shows only the most recent records. */
+function ListNotice({
   page,
   empty,
 }: {

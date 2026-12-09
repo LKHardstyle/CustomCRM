@@ -837,6 +837,27 @@ function archivedAt(value: Date | null): string {
 }
 
 /**
+ * Locks an archived Contact person row for a restore and returns it: 404 if there is no such
+ * archived Contact person, 409 if it is no longer at the version the client loaded.
+ */
+async function lockArchivedContactPerson(
+  trx: Transaction<Database>,
+  id: string,
+  version: number,
+): Promise<Selectable<ContactPersonsTable>> {
+  const row = await trx
+    .selectFrom("contact_persons")
+    .selectAll()
+    .where("id", "=", id)
+    .where("archived_at", "is not", null)
+    .forUpdate()
+    .executeTakeFirst();
+  if (row === undefined) throw notArchived("The archived Contact person");
+  if (row.version !== version) throw staleVersion();
+  return row;
+}
+
+/**
  * The active Company to restore a Contact person into: their own if it is active (choosing
  * another is refused), otherwise the one the Admin chose (required). Locks it, like any Company a
  * Contact person is attached to, so it can't be archived at the same moment.
@@ -887,15 +908,7 @@ export async function restoreContactPerson(
   userId: string,
 ): Promise<ContactPerson> {
   return db.transaction().execute(async (trx) => {
-    const before = await trx
-      .selectFrom("contact_persons")
-      .selectAll()
-      .where("id", "=", id)
-      .where("archived_at", "is not", null)
-      .forUpdate()
-      .executeTakeFirst();
-    if (before === undefined) throw notArchived("The archived Contact person");
-    if (before.version !== input.version) throw staleVersion();
+    const before = await lockArchivedContactPerson(trx, id, input.version);
 
     const companyId = await restoreTarget(trx, before, input.companyId);
     const clash = await findEmailClash(trx, [id]);
