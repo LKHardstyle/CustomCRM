@@ -11,7 +11,7 @@ import { ErrorMessage } from "../components/ErrorMessage.tsx";
 import { HistoryList } from "../components/HistoryList.tsx";
 import { NoteField, noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
-import { toFailure } from "../forms.ts";
+import { failureMessage, toFailure } from "../forms.ts";
 import { useCanArchive } from "../signedInUser.ts";
 
 export function CompanyPage({ companyId }: { companyId: string }): ReactElement {
@@ -111,7 +111,7 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
             setArchiving(false);
           }}
         >
-          <p>{alongWith(company.contactPersonCount)}</p>
+          <p>{archivedAlongWithSentence(company.contactPersonCount)}</p>
         </ArchiveDialog>
       ) : null}
 
@@ -375,7 +375,8 @@ function ContactPersonRow({ contactPerson }: { contactPerson: ContactPerson }): 
   );
 }
 
-function alongWith(count: number): string {
+/** Says who is archived along with a Company of `count` active Contact persons. */
+function archivedAlongWithSentence(count: number): string {
   if (count === 0) return "No active Contact persons work there.";
   return count === 1
     ? "1 Contact person is archived along with it."
@@ -417,11 +418,4 @@ function ArchiveDialog({
       </div>
     </Dialog>
   );
-}
-
-/** What to tell the Admin when archiving failed, or nothing. */
-function failureMessage(error: unknown): string | undefined {
-  if (error === null || error === undefined) return undefined;
-  const failure = toFailure(error);
-  return failure.message ?? Object.values(failure.fields)[0];
 }

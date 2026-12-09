@@ -10,7 +10,7 @@ import { ErrorMessage } from "../components/ErrorMessage.tsx";
 import { HistoryList } from "../components/HistoryList.tsx";
 import { NoteField, noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
-import { toFailure } from "../forms.ts";
+import { failureMessage } from "../forms.ts";
 import { useCanArchive } from "../signedInUser.ts";
 import { useDebounced } from "../useDebounced.ts";
 
@@ -353,8 +353,7 @@ function RestoreFailure({ error }: { error: unknown }): ReactElement | null {
       </div>
     );
   }
-  const failure = toFailure(error);
-  return <ErrorMessage message={failure.message ?? Object.values(failure.fields)[0]} />;
+  return <ErrorMessage message={failureMessage(error)} />;
 }
 
 function RestoreCompanyDialog({
