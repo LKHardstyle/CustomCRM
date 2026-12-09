@@ -1,5 +1,4 @@
 import {
-  ARCHIVE_ROLE,
   archiveSchema,
   archivedCompanyPageSchema,
   archivedContactPersonPageSchema,
@@ -17,30 +16,12 @@ import {
   historyQuerySchema,
   idParamsSchema,
   listQuerySchema,
-  roleIncludes,
-  type ProblemName,
 } from "@customcrm/shared";
-import type { FastifyRequest } from "fastify";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { signedInSession } from "../auth/guard.ts";
+import { archiver, canSeeArchived, member, userId } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
 import * as repo from "./repository.ts";
-
-/**
- * Route config: who may call a route, and the problems it answers with besides the guard's.
- * Members work with Companies and Contact persons; archiving, the Archived view and restoring
- * need a higher Role.
- */
-const member = (...problems: ProblemName[]) => ({ access: "member" as const, problems });
-const archiver = (...problems: ProblemName[]) => ({ access: ARCHIVE_ROLE, problems });
-
-/** The signed-in User, who is the author of any change the request makes. */
-const userId = (request: FastifyRequest): string => signedInSession(request).user.id;
-
-/** Archived records stay with the Role that can archive them: others are told they're gone. */
-const canSeeArchived = (request: FastifyRequest): boolean =>
-  roleIncludes(signedInSession(request).user.role, ARCHIVE_ROLE);
 
 export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
   return (app, _options, done) => {
