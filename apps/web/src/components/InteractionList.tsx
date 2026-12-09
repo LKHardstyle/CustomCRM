@@ -1,4 +1,4 @@
-import type { Interaction } from "@customcrm/shared";
+import type { Interaction, InteractionPage } from "@customcrm/shared";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ReactElement } from "react";
 import { api, isApiProblem } from "../api.ts";
@@ -20,38 +20,14 @@ import { noteBody } from "./NoteField.tsx";
  * shows its History on request, and offers to edit it, or mark it answered, to the Users who took
  * part, and to archive it to an Admin.
  */
-export function InteractionList(
-  props:
-    | { of: "company"; company: { id: string; name: string | undefined } }
-    | {
-        of: "contact-person";
-        company: { id: string; name: string | undefined };
-        contactPerson: ContactPersonName;
-      }
-    | { of: "user"; userId: string }
-    | { of: "unanswered"; userId: string },
-): ReactElement {
+export function InteractionList(props: ListOf): ReactElement {
   const [logging, setLogging] = useState(false);
+  const source = sourceOf(props);
+  const { empty, more } = WORDING[props.of];
   const interactions = useInfiniteQuery({
-    queryKey:
-      props.of === "company"
-        ? ["interactions", "company", props.company.id]
-        : props.of === "contact-person"
-          ? ["interactions", "contact-person", props.contactPerson.id]
-          : ["interactions", props.of, props.userId],
-    queryFn: ({ pageParam, signal }) => {
-      const params = { limit: PAGE_SIZE, offset: pageParam };
-      switch (props.of) {
-        case "company":
-          return api.companyInteractions(props.company.id, params, signal);
-        case "contact-person":
-          return api.contactPersonInteractions(props.contactPerson.id, params, signal);
-        case "user":
-          return api.userInteractions(props.userId, params, signal);
-        case "unanswered":
-          return api.unansweredInteractions({ ...params, userId: props.userId }, signal);
-      }
-    },
+    queryKey: ["interactions", ...source.key],
+    queryFn: ({ pageParam, signal }) =>
+      source.load({ limit: PAGE_SIZE, offset: pageParam }, signal),
     initialPageParam: 0,
     getNextPageParam: nextOffset,
   });
@@ -86,9 +62,7 @@ export function InteractionList(
       {interactions.data === undefined ? null : (
         <>
           {interactions.data.pages[0]?.total === 0 ? (
-            <p className="muted">
-              {props.of === "unanswered" ? "Nothing is Unanswered." : "No Interactions yet."}
-            </p>
+            <p className="muted">{empty}</p>
           ) : (
             <ol className="interactions">
               {interactions.data.pages
@@ -107,13 +81,62 @@ export function InteractionList(
                 void interactions.fetchNextPage();
               }}
             >
-              {props.of === "unanswered" ? "Show more" : "Show older Interactions"}
+              {more}
             </button>
           ) : null}
         </>
       )}
     </section>
   );
+}
+
+/** Which Interactions a list shows. */
+type ListOf =
+  | { of: "company"; company: { id: string; name: string | undefined } }
+  | {
+      of: "contact-person";
+      company: { id: string; name: string | undefined };
+      contactPerson: ContactPersonName;
+    }
+  | { of: "user"; userId: string }
+  | { of: "unanswered"; userId: string };
+
+/** What each kind of list says when it is empty, and on the button that loads more. */
+const WORDING: Record<ListOf["of"], { empty: string; more: string }> = {
+  company: { empty: "No Interactions yet.", more: "Show older Interactions" },
+  "contact-person": { empty: "No Interactions yet.", more: "Show older Interactions" },
+  user: { empty: "No Interactions yet.", more: "Show older Interactions" },
+  unanswered: { empty: "Nothing is Unanswered.", more: "Show more" },
+};
+
+/** Where a list's pages come from, and the cache key they are kept under (after "interactions"). */
+function sourceOf(list: ListOf): {
+  key: readonly string[];
+  load: (page: { limit: number; offset: number }, signal: AbortSignal) => Promise<InteractionPage>;
+} {
+  switch (list.of) {
+    case "company":
+      return {
+        key: ["company", list.company.id],
+        load: (page, signal) => api.companyInteractions(list.company.id, page, signal),
+      };
+    case "contact-person":
+      return {
+        key: ["contact-person", list.contactPerson.id],
+        load: (page, signal) => api.contactPersonInteractions(list.contactPerson.id, page, signal),
+      };
+    case "user":
+      return {
+        key: ["user", list.userId],
+        load: (page, signal) => api.userInteractions(list.userId, page, signal),
+      };
+    case "unanswered":
+      return {
+        key: ["unanswered", list.userId],
+        load: (page, signal) =>
+          api.unansweredInteractions({ ...page, userId: list.userId }, signal),
+      };
+  }
 }
 
 function InteractionItem({ interaction }: { interaction: Interaction }): ReactElement {
