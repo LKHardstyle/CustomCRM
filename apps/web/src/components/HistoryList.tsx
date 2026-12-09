@@ -1,19 +1,8 @@
-import {
-  interactionDirectionSchema,
-  interactionKindSchema,
-  interactionOutcomeSchema,
-  type HistoryEntry,
-  type HistoryKind,
-} from "@customcrm/shared";
+import type { HistoryEntry, HistoryKind } from "@customcrm/shared";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { api } from "../api.ts";
-import {
-  DIRECTION_LABELS,
-  formatMoment,
-  KIND_LABELS as INTERACTION_KIND_LABELS,
-  OUTCOME_LABELS,
-} from "../interactions.ts";
+import { interactionFieldValue } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 
@@ -42,28 +31,6 @@ const FIELD_LABELS: Record<string, string> = {
   contactPersons: "Contact person",
   users: "User",
 };
-
-/** A stored value of an Interaction's field, in the words of the form that sets it. */
-function interactionValue(field: string, text: string): string | undefined {
-  switch (field) {
-    case "kind": {
-      const kind = interactionKindSchema.safeParse(text);
-      return kind.success ? INTERACTION_KIND_LABELS[kind.data] : undefined;
-    }
-    case "direction": {
-      const direction = interactionDirectionSchema.safeParse(text);
-      return direction.success ? DIRECTION_LABELS[direction.data] : undefined;
-    }
-    case "outcome": {
-      const outcome = interactionOutcomeSchema.safeParse(text);
-      return outcome.success ? OUTCOME_LABELS[outcome.data] : undefined;
-    }
-    case "happenedAt":
-      return formatMoment(text);
-    default:
-      return undefined;
-  }
-}
 
 const KIND_LABELS: Record<HistoryKind, string> = {
   created: "Created",
@@ -149,7 +116,7 @@ function HistoryItem({
   const value = (field: string, text: string | null): string => {
     if (field === "companyId") return companyName(text);
     if (text === null) return "–";
-    return interactionValue(field, text) ?? text;
+    return interactionFieldValue(field, text) ?? text;
   };
 
   // A restore into another Company is one entry: "Restored, into Initech (was Globex)".

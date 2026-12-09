@@ -1,8 +1,11 @@
-import type {
-  Interaction,
-  InteractionDirection,
-  InteractionKind,
-  InteractionOutcome,
+import {
+  interactionDirectionSchema,
+  interactionKindSchema,
+  interactionOutcomeSchema,
+  type Interaction,
+  type InteractionDirection,
+  type InteractionKind,
+  type InteractionOutcome,
 } from "@customcrm/shared";
 
 export const KIND_LABELS: Record<InteractionKind, string> = {
@@ -27,6 +30,31 @@ const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle
 
 export function formatMoment(iso: string): string {
   return moment.format(new Date(iso));
+}
+
+/**
+ * A value of an Interaction's field as History stores it, in the words of the form that sets it;
+ * undefined for a field shown as it is stored, such as the summary.
+ */
+export function interactionFieldValue(field: string, text: string): string | undefined {
+  switch (field) {
+    case "kind": {
+      const kind = interactionKindSchema.safeParse(text);
+      return kind.success ? KIND_LABELS[kind.data] : undefined;
+    }
+    case "direction": {
+      const direction = interactionDirectionSchema.safeParse(text);
+      return direction.success ? DIRECTION_LABELS[direction.data] : undefined;
+    }
+    case "outcome": {
+      const outcome = interactionOutcomeSchema.safeParse(text);
+      return outcome.success ? OUTCOME_LABELS[outcome.data] : undefined;
+    }
+    case "happenedAt":
+      return formatMoment(text);
+    default:
+      return undefined;
+  }
 }
 
 /**

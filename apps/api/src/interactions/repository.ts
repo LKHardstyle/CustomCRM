@@ -114,16 +114,20 @@ export async function updateInteraction(
 ): Promise<Interaction> {
   const { version, ...fields } = input;
   return db.transaction().execute(async (trx) => {
+    // One row at a time, the Company first as logging and archiving lock it: locking both rows
+    // in one query and then the Interaction for update deadlocks two edits made at once.
+    // An Interaction's Company never changes, so it can be looked up before anything is locked.
     const company = await trx
-      .selectFrom("interactions as i")
-      .innerJoin("companies as c", "c.id", "i.company_id")
-      .select(["c.id", "c.name"])
-      .where("i.id", "=", id)
-      .where("c.archived_at", "is", null)
+      .selectFrom("companies")
+      .select(["id", "name"])
+      .where("id", "=", (eb) =>
+        eb.selectFrom("interactions").select("company_id").where("id", "=", id),
+      )
+      .where("archived_at", "is", null)
       .forShare()
       .executeTakeFirst();
     if (company === undefined) throw notFound("The Interaction");
-    const locked = await trx
+    const current = await trx
       .selectFrom("interactions")
       .select("version")
       .where("id", "=", id)
@@ -133,14 +137,14 @@ export async function updateInteraction(
     if (before === undefined) throw notFound("The Interaction");
 
     if (!before.users.some((user) => user.id === userId)) throw notAParticipant();
-    if (locked.version !== version) throw staleVersion();
+    if (current.version !== version) throw staleVersion();
 
     const named: Named = {
       contactPersonIds: new Set(before.contactPersons.map((cp) => cp.id)),
       userIds: new Set(before.users.map((user) => user.id)),
     };
     await checkInput(trx, company, fields, now, named);
-    if (!changes(before, fields, named)) return before;
+    if (!changesAnything(before, fields, named)) return before;
 
     await trx
       .updateTable("interactions")
@@ -227,7 +231,7 @@ export async function interactionHistory(
 }
 
 /** Whether an edit changes anything of the Interaction. */
-function changes(
+function changesAnything(
   before: Interaction,
   fields: Omit<InteractionUpdateData, "version">,
   named: Named,

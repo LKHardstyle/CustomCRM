@@ -184,6 +184,23 @@ describe.runIf(url)("Editing Interactions", () => {
     expect((await edit(MISSING_ID, { version: 1, kind: "email" })).statusCode).toBe(404);
   });
 
+  it("answers 409, not a failure, to the loser of two edits made at once", async () => {
+    const globex = await createCompany();
+    const maria = await createContactPerson(globex.id);
+    const interaction = await logged(globex.id, logBody(maria));
+
+    for (let round = 0; round < 5; round++) {
+      const { version } = (
+        await call("GET", `/interactions/${interaction.id}`)
+      ).json<Interaction>();
+      const answers = await Promise.all([
+        edit(interaction.id, { version, summary: `A ${String(round)}` }),
+        edit(interaction.id, { version, summary: `B ${String(round)}` }),
+      ]);
+      expect(answers.map((res) => res.statusCode).sort()).toEqual([200, 409]);
+    }
+  });
+
   it("answers 404 for an Interaction of an archived Company", async () => {
     const globex = await createCompany();
     const maria = await createContactPerson(globex.id);
