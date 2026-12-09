@@ -4,13 +4,17 @@ import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 
 /**
- * Returns the test database URL. Database tests are mandatory in CI:
- * a missing TEST_DATABASE_URL fails the run there instead of silently skipping.
+ * Returns the test database URL. Database tests are mandatory in CI: a missing
+ * TEST_DATABASE_URL fails the run there. Elsewhere they are skipped, with a warning.
  */
 export function testDatabaseUrl(): string | undefined {
   const url = process.env["TEST_DATABASE_URL"];
   if (url === undefined && process.env["CI"] !== undefined) {
     throw new Error("TEST_DATABASE_URL must be set in CI");
+  }
+  if (url === undefined) {
+    // A skipped test passes: say so, or a run without a database looks like a green one.
+    process.emitWarning("TEST_DATABASE_URL is not set: this file's database tests are skipped.");
   }
   return url;
 }

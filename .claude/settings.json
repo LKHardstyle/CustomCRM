@@ -8,6 +8,12 @@
             "shell": "bash",
             "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/node-path.sh\" || true",
             "statusMessage": "Setting up Node from .nvmrc"
+          },
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/check-postgres.sh\" || true",
+            "statusMessage": "Checking Postgres for the database tests"
           }
         ]
       }
