@@ -1,4 +1,11 @@
-import type { HistoryChange, HistoryKind, Role } from "@customcrm/shared";
+import type {
+  HistoryChange,
+  HistoryKind,
+  InteractionDirection,
+  InteractionKind,
+  InteractionOutcome,
+  Role,
+} from "@customcrm/shared";
 import { Kysely, PostgresDialect, type ColumnType, type Generated } from "kysely";
 import pg from "pg";
 
@@ -53,6 +60,31 @@ export interface HistoryEntriesTable {
   note: string | null;
 }
 
+/** Mirrors migrations/0007_interactions.sql. */
+export interface InteractionsTable {
+  id: Generated<string>;
+  company_id: string;
+  kind: InteractionKind;
+  direction: InteractionDirection;
+  outcome: InteractionOutcome;
+  happened_at: Date;
+  summary: string | null;
+  logged_by: string;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+  version: Generated<number>;
+}
+
+export interface InteractionContactPersonsTable {
+  interaction_id: string;
+  contact_person_id: string;
+}
+
+export interface InteractionUsersTable {
+  interaction_id: string;
+  user_id: string;
+}
+
 /** Mirrors migrations/0002_users_sessions.sql. */
 export interface UsersTable {
   id: Generated<string>;
@@ -81,6 +113,9 @@ export interface Database {
   companies: CompaniesTable;
   contact_persons: ContactPersonsTable;
   history_entries: HistoryEntriesTable;
+  interactions: InteractionsTable;
+  interaction_contact_persons: InteractionContactPersonsTable;
+  interaction_users: InteractionUsersTable;
   users: UsersTable;
   sessions: SessionsTable;
 }

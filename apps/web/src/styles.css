@@ -218,3 +218,26 @@ td {
   margin: 0;
   font-size: 1rem;
 }
+.interactions {
+  list-style: none;
+  padding: 0;
+}
+.interactions h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.interactions .summary {
+  margin: 0.5rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.checkboxes {
+  max-height: 12rem;
+  overflow-y: auto;
+  margin: 0.5rem 0;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+}
+.checkbox {
+  display: block;
+}

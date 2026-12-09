@@ -6,7 +6,9 @@ interface FieldProps {
   value: string;
   onChange: (value: string) => void;
   error?: string | undefined;
-  type?: "text" | "email" | "tel" | "url";
+  type?: "text" | "email" | "tel" | "url" | "datetime-local";
+  /** The latest value a datetime-local field offers. */
+  max?: string | undefined;
   required?: boolean;
   autoComplete?: string;
 }
@@ -20,6 +22,7 @@ export function Field({
   type = "text",
   required = false,
   autoComplete = "off",
+  max,
 }: FieldProps): ReactElement {
   const id = useId();
   const errorId = `${id}-error`;
@@ -36,6 +39,7 @@ export function Field({
         value={value}
         required={required}
         autoComplete={autoComplete}
+        max={max}
         aria-invalid={error === undefined ? undefined : true}
         aria-describedby={error === undefined ? undefined : errorId}
         onChange={(event) => {

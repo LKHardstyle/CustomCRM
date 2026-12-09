@@ -7,12 +7,14 @@ import {
   type ContactPerson,
   type HistoryEntry,
   type HistoryPage,
+  type Interaction,
+  type InteractionPage,
   type ProblemName,
   type User,
 } from "@customcrm/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAppRouter } from "../src/router.tsx";
@@ -522,6 +524,357 @@ describe("History", () => {
     expect((await screen.findByRole("link", { name: "Ada Lovelace" })).getAttribute("href")).toBe(
       `/contact-persons/${CONTACT_PERSON.id}`,
     );
+  });
+});
+
+describe("Interactions", () => {
+  const BEN = { id: "77777777-7777-4777-8777-777777777777", displayName: "Ben Bauer" };
+  const TOM = {
+    id: "88888888-8888-4888-8888-888888888888",
+    firstName: "Tom",
+    lastName: "Meier",
+  };
+  const GLOBEX = { id: "99999999-9999-4999-8999-999999999999", name: "Globex" };
+
+  const interaction = (overrides: Partial<Interaction>): Interaction => ({
+    id: crypto.randomUUID(),
+    company: { id: COMPANY.id, name: COMPANY.name },
+    contactPersons: [
+      { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+    ],
+    users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+    kind: "call",
+    direction: "outgoing",
+    outcome: "reached",
+    happenedAt: "2026-12-02T09:00:00.000Z",
+    summary: null,
+    createdAt: "2026-12-02T09:05:00.000Z",
+    updatedAt: "2026-12-02T09:05:00.000Z",
+    version: 1,
+    ...overrides,
+  });
+
+  const page = (items: Interaction[]): InteractionPage => ({ items, total: items.length });
+
+  /** The headings of the listed Interactions, in order. */
+  const headings = (panel: HTMLElement): (string | null | undefined)[] =>
+    within(panel)
+      .getAllByRole("listitem")
+      .map((item) => item.querySelector("h3")?.textContent);
+
+  it("lists a Company's Interactions, each with a heading built from its facts", async () => {
+    mockApi({
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
+      [`GET /api/companies/${COMPANY.id}/interactions`]: () =>
+        Response.json(
+          page([
+            interaction({
+              kind: "meeting",
+              direction: "incoming",
+              contactPersons: [
+                { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+                { ...TOM, archived: true },
+              ],
+              users: [
+                { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+                { ...BEN, deactivated: true },
+              ],
+              happenedAt: "2026-12-03T13:30:00.000Z",
+              summary: "Agreed on a pilot.\nSlides: https://example.com/deck?v=2. Next: call back.",
+            }),
+            interaction({ outcome: "not-reached" }),
+          ]),
+        ),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Interactions" }));
+
+    const panel = await screen.findByRole("tabpanel", { name: "Interactions" });
+    await within(panel).findAllByRole("listitem");
+    // Shown in the viewer's local time (the tests view from Berlin).
+    expect(headings(panel)).toEqual([
+      "Meeting · Ada Lovelace, Tom Meier (archived) (Acme GmbH) → Ada Lovelace, Ben Bauer (no longer has access) · 3 Dec 2026, 14:30",
+      "Call · Ada Lovelace → Ada Lovelace (Acme GmbH) · 2 Dec 2026, 10:00 · not reached",
+    ]);
+    const first = nth(within(panel).getAllByRole("listitem"), 0);
+    expect(first.querySelector("time")?.getAttribute("datetime")).toBe("2026-12-03T13:30:00.000Z");
+    // The summary is plain text with its links made clickable, without the sentence's full stop.
+    const link = within(first).getByRole("link", { name: "https://example.com/deck?v=2" });
+    expect(link.getAttribute("href")).toBe("https://example.com/deck?v=2");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(first.querySelector(".summary")?.textContent).toBe(
+      "Agreed on a pilot.\nSlides: https://example.com/deck?v=2. Next: call back.",
+    );
+  });
+
+  it("lists a Contact person's Interactions, at whichever Company each took place", async () => {
+    mockApi({
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}`]: () => Response.json(CONTACT_PERSON),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}/interactions`]: () =>
+        Response.json(
+          page([
+            interaction({ kind: "email" }),
+            interaction({ kind: "other", company: GLOBEX, happenedAt: "2026-11-20T08:00:00.000Z" }),
+          ]),
+        ),
+    });
+    renderAt(`/contact-persons/${CONTACT_PERSON.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Interactions" }));
+
+    const panel = await screen.findByRole("tabpanel", { name: "Interactions" });
+    await within(panel).findAllByRole("listitem");
+    expect(headings(panel)).toEqual([
+      "Email · Ada Lovelace → Ada Lovelace (Acme GmbH) · 2 Dec 2026, 10:00",
+      "Other · Ada Lovelace → Ada Lovelace (Globex) · 20 Nov 2026, 09:00",
+    ]);
+  });
+
+  /**
+   * Stubs the API for logging an Interaction on Acme; the POST answers with `answer`. `overrides`
+   * replaces some of the stubs.
+   */
+  function mockLogging(
+    answer: () => Response = () => Response.json(interaction({}), { status: 201 }),
+    overrides: Record<string, Handler> = {},
+  ) {
+    let logged = false;
+    mockApi({
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}`]: () => Response.json(CONTACT_PERSON),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({
+          items: [CONTACT_PERSON, { ...CONTACT_PERSON, ...TOM, email: null }],
+          total: 2,
+        }),
+      "GET /api/users": () =>
+        Response.json({ items: [{ id: ADA.id, displayName: ADA.displayName }, BEN] }),
+      [`GET /api/companies/${COMPANY.id}/interactions`]: () =>
+        Response.json(page(logged ? [interaction({})] : [])),
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}/interactions`]: () =>
+        Response.json(page(logged ? [interaction({})] : [])),
+      [`POST /api/companies/${COMPANY.id}/interactions`]: () => {
+        const res = answer();
+        logged = res.ok;
+        return res;
+      },
+      ...overrides,
+    });
+  }
+
+  async function openLogDialog(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+    await user.click(await screen.findByRole("tab", { name: "Interactions" }));
+    await user.click(await screen.findByRole("button", { name: "Log Interaction" }));
+    const dialog = screen.getByRole("dialog", { name: "Log Interaction" });
+    // The Users come from the API.
+    await within(dialog).findByRole("checkbox", { name: "Ben Bauer" });
+    return dialog;
+  }
+
+  const group = (dialog: HTMLElement, name: string): HTMLElement =>
+    within(dialog).getByRole("group", { name });
+
+  it("logs one from a Company page, ticking the signed-in User by default", async () => {
+    mockLogging();
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    const dialog = await openLogDialog(user);
+
+    const contactPersons = group(dialog, "Contact persons *");
+    const users = group(dialog, "Users who took part *");
+    expect(within(contactPersons).getByRole("checkbox", { name: "Ada Lovelace" })).toHaveProperty(
+      "checked",
+      false,
+    );
+    expect(within(users).getByRole("checkbox", { name: "Ada Lovelace" })).toHaveProperty(
+      "checked",
+      true,
+    );
+    expect(within(users).getByRole("checkbox", { name: "Ben Bauer" })).toHaveProperty(
+      "checked",
+      false,
+    );
+
+    await user.selectOptions(within(dialog).getByLabelText("Kind"), "Meeting");
+    await user.selectOptions(within(dialog).getByLabelText("Direction"), "Incoming");
+    await user.selectOptions(within(dialog).getByLabelText("Outcome"), "Not reached");
+    fireEvent.change(within(dialog).getByLabelText("When *"), {
+      target: { value: "2026-12-01T09:30" },
+    });
+    await user.click(within(contactPersons).getByRole("checkbox", { name: "Tom Meier" }));
+    await user.click(within(users).getByRole("checkbox", { name: "Ben Bauer" }));
+    const summary = within(dialog).getByRole("textbox", { name: "Summary (optional)" });
+    expect(summary.getAttribute("maxlength")).toBe("5000");
+    await user.type(summary, "  Nobody came.  ");
+    await user.click(within(dialog).getByRole("button", { name: "Log Interaction" }));
+
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+      contactPersonIds: [TOM.id],
+      userIds: [ADA.id, BEN.id],
+      kind: "meeting",
+      direction: "incoming",
+      outcome: "not-reached",
+      // 9:30 in Berlin.
+      happenedAt: "2026-12-01T08:30:00.000Z",
+      summary: "Nobody came.",
+    });
+    // The list shows the new Interaction.
+    const panel = screen.getByRole("tabpanel", { name: "Interactions" });
+    expect(await within(panel).findAllByRole("listitem")).toHaveLength(1);
+  });
+
+  it("logs one from a Contact person's page, with them and their Company filled in", async () => {
+    mockLogging();
+    renderAt(`/contact-persons/${CONTACT_PERSON.id}`);
+    const user = userEvent.setup();
+    const dialog = await openLogDialog(user);
+
+    expect(within(dialog).getByText("With Acme GmbH")).toBeDefined();
+    const contactPersons = group(dialog, "Contact persons *");
+    expect(
+      await within(contactPersons).findByRole("checkbox", { name: "Ada Lovelace" }),
+    ).toHaveProperty("checked", true);
+    fireEvent.change(within(dialog).getByLabelText("When *"), {
+      target: { value: "2026-12-01T09:30" },
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Log Interaction" }));
+
+    await vi.waitFor(() => {
+      expect(calls.find((c) => c.method === "POST")).toMatchObject({
+        path: `/api/companies/${COMPANY.id}/interactions`,
+        body: {
+          contactPersonIds: [CONTACT_PERSON.id],
+          userIds: [ADA.id],
+          kind: "call",
+          direction: "outgoing",
+          outcome: "reached",
+          happenedAt: "2026-12-01T08:30:00.000Z",
+        },
+      });
+    });
+  });
+
+  /** 100 Contact persons, as many as the dialog lists at once, none of them Ada Lovelace. */
+  const firstHundred = Array.from({ length: 100 }, (_, i) => ({
+    ...CONTACT_PERSON,
+    id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+    lastName: `Person ${String(i)}`,
+  }));
+
+  it("keeps showing the Contact person whose page it was opened from, even if not listed", async () => {
+    mockLogging(undefined, {
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: firstHundred, total: 101 }),
+    });
+    renderAt(`/contact-persons/${CONTACT_PERSON.id}`);
+    const user = userEvent.setup();
+    const dialog = await openLogDialog(user);
+    const contactPersons = group(dialog, "Contact persons *");
+    await within(contactPersons).findByRole("checkbox", { name: "Ada Person 99" });
+    expect(within(contactPersons).getByRole("checkbox", { name: "Ada Lovelace" })).toHaveProperty(
+      "checked",
+      true,
+    );
+    expect(
+      within(contactPersons).getByText("Showing 100 of 101. Search to find the others."),
+    ).toBeDefined();
+    fireEvent.change(within(dialog).getByLabelText("When *"), {
+      target: { value: "2026-12-01T09:30" },
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Log Interaction" }));
+
+    await vi.waitFor(() => {
+      expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
+        contactPersonIds: [CONTACT_PERSON.id],
+      });
+    });
+  });
+
+  it("finds Contact persons beyond those listed, keeping those already ticked", async () => {
+    mockLogging(undefined, {
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: (url) =>
+        url.searchParams.get("search") === "tom"
+          ? Response.json({ items: [{ ...CONTACT_PERSON, ...TOM, email: null }], total: 1 })
+          : Response.json({ items: firstHundred, total: 101 }),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    const dialog = await openLogDialog(user);
+    const contactPersons = group(dialog, "Contact persons *");
+    await user.click(await within(contactPersons).findByRole("checkbox", { name: "Ada Person 7" }));
+
+    await user.type(
+      within(contactPersons).getByRole("searchbox", { name: "Find a Contact person" }),
+      "tom",
+    );
+    await user.click(await within(contactPersons).findByRole("checkbox", { name: "Tom Meier" }));
+    // Still ticked, though the search doesn't find them.
+    expect(within(contactPersons).queryByRole("checkbox", { name: "Ada Person 0" })).toBeNull();
+    expect(within(contactPersons).getByRole("checkbox", { name: "Ada Person 7" })).toHaveProperty(
+      "checked",
+      true,
+    );
+
+    fireEvent.change(within(dialog).getByLabelText("When *"), {
+      target: { value: "2026-12-01T09:30" },
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Log Interaction" }));
+    await vi.waitFor(() => {
+      expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
+        contactPersonIds: [firstHundred[7]?.id, TOM.id],
+      });
+    });
+  });
+
+  it("checks in the browser that someone was in it and that it isn't in the future", async () => {
+    mockLogging();
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    const dialog = await openLogDialog(user);
+
+    await user.click(
+      within(group(dialog, "Users who took part *")).getByRole("checkbox", {
+        name: "Ada Lovelace",
+      }),
+    );
+    fireEvent.change(within(dialog).getByLabelText("When *"), {
+      target: { value: "2999-01-01T09:30" },
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Log Interaction" }));
+
+    expect(within(dialog).getByText("Choose at least one Contact person.")).toBeDefined();
+    expect(within(dialog).getByText("Choose at least one User.")).toBeDefined();
+    expect(within(dialog).getByLabelText("When *").getAttribute("aria-invalid")).toBe("true");
+    expect(within(dialog).getByText("It can't be in the future.")).toBeDefined();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("shows whom the API refused, and keeps the dialog open", async () => {
+    const message = "Ben Bauer no longer has access.";
+    mockLogging(() => problem("invalid-request", { errors: [{ path: "/userIds/1", message }] }));
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    const dialog = await openLogDialog(user);
+    await user.click(
+      within(group(dialog, "Contact persons *")).getByRole("checkbox", { name: "Ada Lovelace" }),
+    );
+    await user.click(
+      within(group(dialog, "Users who took part *")).getByRole("checkbox", { name: "Ben Bauer" }),
+    );
+    fireEvent.change(within(dialog).getByLabelText("When *"), {
+      target: { value: "2026-12-01T09:30" },
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Log Interaction" }));
+
+    expect(await within(dialog).findByText(message)).toBeDefined();
+    expect(screen.getByRole("dialog", { name: "Log Interaction" })).toBe(dialog);
   });
 });
 

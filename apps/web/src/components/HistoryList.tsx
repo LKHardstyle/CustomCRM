@@ -2,6 +2,7 @@ import type { HistoryEntry, HistoryKind } from "@customcrm/shared";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { api } from "../api.ts";
+import { nextOffset, PAGE_SIZE } from "../paging.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 
 /** How History names each field, as the forms label them. */
@@ -30,9 +31,6 @@ const KIND_LABELS: Record<HistoryKind, string> = {
   restored: "Restored",
 };
 
-/** Entries loaded at a time; the API allows up to 100. */
-const PAGE_SIZE = 50;
-
 const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long" });
 const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
@@ -52,10 +50,7 @@ export function HistoryList(
         : api.contactPersonHistory(props.contactPersonId, params, signal);
     },
     initialPageParam: 0,
-    getNextPageParam: (last, pages) => {
-      const loaded = pages.reduce((sum, page) => sum + page.items.length, 0);
-      return loaded < last.total && last.items.length > 0 ? loaded : undefined;
-    },
+    getNextPageParam: nextOffset,
   });
 
   if (history.isPending) return <p>Loading…</p>;

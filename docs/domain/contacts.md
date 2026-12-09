@@ -9,6 +9,7 @@
 - Active company names are unique (case-insensitive). An archived company's name can be reused.
 - Active email addresses are unique across all Contact persons.
 - Contact persons can only be added to, or moved to, an active company. The company row is locked during this, so it cannot be archived at the same moment.
+- The team's calls, meetings, emails and other contact with Contact persons are logged as **Interactions**: see [interactions.md](interactions.md). An Interaction stays with its company when a Contact person moves.
 
 ## Restoring
 
