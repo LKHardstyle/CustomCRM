@@ -14,6 +14,12 @@
             "shell": "bash",
             "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/check-postgres.sh\" || true",
             "statusMessage": "Checking Postgres for the database tests"
+          },
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/check-main.sh\" || true",
+            "statusMessage": "Checking main is up to date with origin"
           }
         ]
       }
