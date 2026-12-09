@@ -4,6 +4,7 @@ import {
   isProblem,
   PROBLEM_STATUS,
   problemNameOf,
+  problemNameSchema,
   problemResponses,
   problemSchema,
   problemType,
@@ -14,6 +15,11 @@ describe("problem types", () => {
     expect(problemType("stale-version")).toBe("urn:customcrm:problem:stale-version");
     expect(problemNameOf("urn:customcrm:problem:stale-version")).toBe("stale-version");
     expect(problemNameOf("about:blank")).toBeUndefined();
+  });
+
+  it("are each accepted by problemSchema", () => {
+    const accepted = problemSchema.options.map((option) => option.shape.type.value);
+    expect(accepted.sort()).toEqual(problemNameSchema.options.map(problemType).sort());
   });
 
   it("each have one status", () => {

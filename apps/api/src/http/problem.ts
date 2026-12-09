@@ -41,8 +41,15 @@ export function declareProblems(route: RouteOptions, names: readonly ProblemName
 /**
  * Maps every error to a typed RFC 9457 problem response, which each route's response schemas
  * then check. Internal error details are logged but never sent to the client.
+ *
+ * A route answering with a problem it doesn't declare is a bug. In production the problem is
+ * still answered (and logged); elsewhere the answer is an internal error that names the problem,
+ * so the test that hits it says what to declare.
  */
-export function registerProblemHandlers(app: FastifyInstance): void {
+export function registerProblemHandlers(
+  app: FastifyInstance,
+  { production }: { production: boolean },
+): void {
   app.addHook("onRoute", (route) => {
     declareProblems(route, FRAMEWORK_PROBLEMS);
   });
@@ -80,8 +87,15 @@ export function registerProblemHandlers(app: FastifyInstance): void {
     const name = problemNameOf(problem.problem.type);
     const declared = request.routeOptions.config.problems;
     if (declared !== undefined && name !== undefined && !declared.includes(name)) {
-      // Still answered, but its response schema can't check it: declare it on the route.
       request.log.error({ problem: name }, "A route answered with a problem it doesn't declare");
+      if (!production) {
+        const message =
+          `${request.method} ${request.routeOptions.url ?? request.url} answered with the ` +
+          `"${name}" problem, which it doesn't declare. Add it to the route's problems.`;
+        // Shown even when logging is off, as it is in tests.
+        process.emitWarning(message, "UndeclaredProblem");
+        problem = internalError(message);
+      }
     }
 
     return reply

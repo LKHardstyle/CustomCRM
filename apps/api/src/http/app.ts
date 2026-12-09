@@ -76,7 +76,7 @@ export async function buildApp({
 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
-  registerProblemHandlers(app);
+  registerProblemHandlers(app, { production: env.NODE_ENV === "production" });
 
   await app.register(helmet, {
     // The API serves JSON only, so nothing may load or embed anything.

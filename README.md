@@ -31,7 +31,7 @@ Requirements: Node.js 26 (see `.nvmrc`), pnpm 10 (via `corepack enable`), Docker
 
 ```sh
 pnpm install
-docker compose up -d                  # Postgres on 127.0.0.1:5432
+pnpm db:up                            # Postgres on 127.0.0.1:5432 (needs Docker running)
 cp apps/api/.env.example apps/api/.env
 pnpm --filter @customcrm/api migrate
 pnpm --filter @customcrm/api dev      # API on http://127.0.0.1:3000
@@ -77,4 +77,4 @@ export TEST_DATABASE_URL=postgres://customcrm:customcrm@127.0.0.1:5432/customcrm
 pnpm check   # format, lint, typecheck, tests
 ```
 
-Database tests run whenever `TEST_DATABASE_URL` is set, and CI always sets it.
+Database tests run whenever `TEST_DATABASE_URL` is set, and CI always sets it. Without it they are skipped, with a warning.

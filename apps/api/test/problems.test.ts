@@ -6,11 +6,14 @@ import {
   type ProblemName,
   type ProblemOf,
 } from "@customcrm/shared";
-import type { FastifyInstance, LightMyRequestResponse } from "fastify";
+import Fastify, { type FastifyInstance, type LightMyRequestResponse } from "fastify";
+import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
 import { Writable } from "node:stream";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createDb, type Db } from "../src/db/database.ts";
 import { buildApp } from "../src/http/app.ts";
+import { staleVersion } from "../src/http/errors.ts";
+import { registerProblemHandlers } from "../src/http/problem.ts";
 import { createMigratedSchema, resetDatabase, testDatabaseUrl } from "./db.ts";
 import { ADA, CSRF, signIn } from "./sign-in.ts";
 
@@ -208,5 +211,39 @@ describe("every problem has a type (no database)", () => {
       await app.close();
       await db.destroy();
     }
+  });
+});
+
+describe("a problem the route doesn't declare", () => {
+  /** A bare app whose one route answers with stale-version, which it doesn't declare. */
+  async function appThatForgets(production: boolean): Promise<FastifyInstance> {
+    const app = Fastify({ logger: false });
+    app.setValidatorCompiler(validatorCompiler);
+    app.setSerializerCompiler(serializerCompiler);
+    registerProblemHandlers(app, { production });
+    app.get("/forgets", { config: { problems: ["not-found"] } }, () => {
+      throw staleVersion();
+    });
+    await app.ready();
+    return app;
+  }
+
+  it("is named in the answer outside production, so a failing test says what to declare", async () => {
+    const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+    const app = await appThatForgets(false);
+    const res = await app.inject({ method: "GET", url: "/forgets" });
+    expect(res.statusCode).toBe(500);
+    expect(expectProblem(res, "internal-error").detail).toContain('"stale-version"');
+    // Also on stderr, for a test that only looks at the status code.
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("GET /forgets"), "UndeclaredProblem");
+    warn.mockRestore();
+    await app.close();
+  });
+
+  it("is still answered in production, so a forgotten declaration never takes a route down", async () => {
+    const app = await appThatForgets(true);
+    const res = await app.inject({ method: "GET", url: "/forgets" });
+    expectProblem(res, "stale-version");
+    await app.close();
   });
 });
