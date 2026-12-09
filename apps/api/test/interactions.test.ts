@@ -208,6 +208,22 @@ describe.runIf(url)("Interactions API", () => {
     expect((await list(`/contact-persons/${maria.id}/interactions`)).items).toEqual([interaction]);
   });
 
+  it("names any number of Contact persons in one Interaction", async () => {
+    const globex = await createCompany();
+    const many: ContactPerson[] = [];
+    for (let i = 0; i < 51; i++) {
+      many.push(await createContactPerson(globex.id, "Maria", `Schmidt ${String(i)}`));
+    }
+    const [first] = many;
+    if (first === undefined) throw new Error("No Contact persons");
+
+    const interaction = await logged(
+      globex.id,
+      logBody(first, { kind: "meeting", contactPersonIds: many.map((cp) => cp.id) }),
+    );
+    expect(interaction.contactPersons).toHaveLength(51);
+  });
+
   it("lets a User log an Interaction they didn't take part in", async () => {
     const globex = await createCompany();
     const maria = await createContactPerson(globex.id);

@@ -22,14 +22,10 @@ export type InteractionOutcome = z.infer<typeof interactionOutcomeSchema>;
 
 export const SUMMARY_MAX_LENGTH = 5000;
 
-/** The most Contact persons, and the most Users, one Interaction can name. */
-export const INTERACTION_PARTICIPANTS_MAX = 50;
-
 /** The Contact persons or Users of an Interaction: one or more ids, each named once. */
 const participantIdsSchema = z
   .array(idSchema)
   .min(1)
-  .max(INTERACTION_PARTICIPANTS_MAX)
   .transform((values) => [...new Set(values)]);
 
 /**
