@@ -20,6 +20,10 @@ Archived records can be **restored**: brought back into use. Only an Admin may r
 - A restore that would clash with an active record (a company with the same name, or a Contact person with the same email address, including one coming back along with a company) is refused with `409 Conflict` (`restore-clash`). The problem names the active record it clashes with, and nothing is restored: sort out the clash first.
 - Restores send the `version` the client loaded, like every update; a stale one gets `409`.
 
+## Notes on archiving and restoring
+
+When archiving or restoring, an Admin can add an optional **note** saying why (`note` in the request body). It is plain text, trimmed, at most 500 characters (`400` if longer); a blank note is no note. The note is kept on the History entry, so every User can read it and nobody can change it (ADR 0005); the web app says so under the note field. A Contact person's entry made along with their company shows the company's note. Ordinary edits take no note.
+
 ## Concurrent edits
 
 Every record has a `version`. Updates and archives must send the version the client loaded. If someone else saved in the meantime, the API answers `409 Conflict` and the client reloads, so nobody silently overwrites a colleague's change.
@@ -39,24 +43,24 @@ Every company and Contact person has a **History**: each change, who made it (a 
 
 Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/contacts/routes.ts`.
 
-| Method | Path                                 | Role   | Purpose                                                                        |
-| ------ | ------------------------------------ | ------ | ------------------------------------------------------------------------------ |
-| GET    | `/api/companies`                     | Member | List active companies (`search`, `limit`, `offset`)                            |
-| POST   | `/api/companies`                     | Member | Create a company                                                               |
-| GET    | `/api/companies/:id`                 | Member | Read a company (with `contactPersonCount`)                                     |
-| PATCH  | `/api/companies/:id`                 | Member | Update a company (`version` required)                                          |
-| POST   | `/api/companies/:id/archive`         | Admin  | Archive a company and its Contact persons                                      |
-| GET    | `/api/companies/:id/history`         | Member | A company's History (`limit`, `offset`), newest first                          |
-| GET    | `/api/companies/:id/contact-persons` | Member | List a company's Contact persons                                               |
-| POST   | `/api/companies/:id/contact-persons` | Member | Add a Contact person                                                           |
-| GET    | `/api/contact-persons/:id`           | Member | Read a Contact person                                                          |
-| PATCH  | `/api/contact-persons/:id`           | Member | Update or move a Contact person (`version` required)                           |
-| POST   | `/api/contact-persons/:id/archive`   | Admin  | Archive a Contact person                                                       |
-| GET    | `/api/contact-persons/:id/history`   | Member | A Contact person's History (`limit`, `offset`)                                 |
-| POST   | `/api/companies/:id/restore`         | Admin  | Restore a company and its Contact persons archived along with it (`version`)   |
-| POST   | `/api/contact-persons/:id/restore`   | Admin  | Restore a Contact person (`version`, `companyId` if their company is archived) |
-| GET    | `/api/archived/companies`            | Admin  | List archived companies (`search`, `limit`, `offset`)                          |
-| GET    | `/api/archived/contact-persons`      | Admin  | List archived Contact persons (`search`, `limit`, `offset`)                    |
+| Method | Path                                 | Role   | Purpose                                                                                         |
+| ------ | ------------------------------------ | ------ | ----------------------------------------------------------------------------------------------- |
+| GET    | `/api/companies`                     | Member | List active companies (`search`, `limit`, `offset`)                                             |
+| POST   | `/api/companies`                     | Member | Create a company                                                                                |
+| GET    | `/api/companies/:id`                 | Member | Read a company (with `contactPersonCount`)                                                      |
+| PATCH  | `/api/companies/:id`                 | Member | Update a company (`version` required)                                                           |
+| POST   | `/api/companies/:id/archive`         | Admin  | Archive a company and its Contact persons (`version`, optional `note`)                          |
+| GET    | `/api/companies/:id/history`         | Member | A company's History (`limit`, `offset`), newest first                                           |
+| GET    | `/api/companies/:id/contact-persons` | Member | List a company's Contact persons                                                                |
+| POST   | `/api/companies/:id/contact-persons` | Member | Add a Contact person                                                                            |
+| GET    | `/api/contact-persons/:id`           | Member | Read a Contact person                                                                           |
+| PATCH  | `/api/contact-persons/:id`           | Member | Update or move a Contact person (`version` required)                                            |
+| POST   | `/api/contact-persons/:id/archive`   | Admin  | Archive a Contact person (`version`, optional `note`)                                           |
+| GET    | `/api/contact-persons/:id/history`   | Member | A Contact person's History (`limit`, `offset`)                                                  |
+| POST   | `/api/companies/:id/restore`         | Admin  | Restore a company and its Contact persons archived along with it (`version`, optional `note`)   |
+| POST   | `/api/contact-persons/:id/restore`   | Admin  | Restore a Contact person (`version`, `companyId` if their company is archived, optional `note`) |
+| GET    | `/api/archived/companies`            | Admin  | List archived companies (`search`, `limit`, `offset`)                                           |
+| GET    | `/api/archived/contact-persons`      | Admin  | List archived Contact persons (`search`, `limit`, `offset`)                                     |
 
 Errors are RFC 9457 problem responses; validation errors list the offending fields. Any route may answer `503 Service Unavailable` while Entra can't be reached for the recheck (see below); the session is kept, so trying again later works.
 
@@ -70,5 +74,4 @@ Sign-in through Entra ID has landed (ADR 0002), so the API no longer has to stay
 
 ## Not yet
 
-- Notes on archiving and restoring (#38).
 - True erasure for GDPR, including History entries (#34).

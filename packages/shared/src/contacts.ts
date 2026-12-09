@@ -141,8 +141,18 @@ export type ContactPerson = z.infer<typeof contactPersonSchema>;
 
 // ---------- Shared request shapes ----------
 
-export const archiveSchema = z.strictObject({ version: versionSchema });
-export type Archive = z.infer<typeof archiveSchema>;
+/**
+ * An Admin's optional note on an archive or restore: why it was done. It is shown to every User in
+ * History and can never be changed (ADR 0005). Plain text, trimmed; an empty note is no note.
+ */
+export const NOTE_MAX_LENGTH = 500;
+export const noteSchema = optionalText(NOTE_MAX_LENGTH).optional();
+
+export const archiveSchema = z.strictObject({ version: versionSchema, note: noteSchema });
+/** What a client sends. */
+export type Archive = z.input<typeof archiveSchema>;
+/** What the server works with after validation and normalisation. */
+export type ArchiveData = z.output<typeof archiveSchema>;
 
 export const listQuerySchema = z.strictObject({
   search: z.string().trim().max(200).optional(),
@@ -203,8 +213,11 @@ export const archivedContactPersonPageSchema = pageSchema(archivedContactPersonS
 export type ArchivedContactPersonPage = z.infer<typeof archivedContactPersonPageSchema>;
 
 /** Restores an archived Company, with the Contact persons archived along with it. */
-export const companyRestoreSchema = z.strictObject({ version: versionSchema });
-export type CompanyRestore = z.infer<typeof companyRestoreSchema>;
+export const companyRestoreSchema = archiveSchema;
+/** What a client sends. */
+export type CompanyRestore = z.input<typeof companyRestoreSchema>;
+/** What the server works with after validation and normalisation. */
+export type CompanyRestoreData = z.output<typeof companyRestoreSchema>;
 
 /**
  * Restores an archived Contact person. `companyId` is the active Company to restore them into:
@@ -213,4 +226,7 @@ export type CompanyRestore = z.infer<typeof companyRestoreSchema>;
 export const contactPersonRestoreSchema = companyRestoreSchema.extend({
   companyId: idSchema.optional(),
 });
-export type ContactPersonRestore = z.infer<typeof contactPersonRestoreSchema>;
+/** What a client sends. */
+export type ContactPersonRestore = z.input<typeof contactPersonRestoreSchema>;
+/** What the server works with after validation and normalisation. */
+export type ContactPersonRestoreData = z.output<typeof contactPersonRestoreSchema>;

@@ -37,7 +37,7 @@ export interface ContactPersonsTable {
   version: Generated<number>;
 }
 
-/** Mirrors migrations/0004_history.sql. Rows are never updated or deleted (ADR 0005). */
+/** Mirrors migrations/0004_history.sql and 0006_history_notes.sql. Rows are never updated or deleted (ADR 0005). */
 export interface HistoryEntriesTable {
   id: Generated<string>;
   company_id: string | null;
@@ -49,6 +49,8 @@ export interface HistoryEntriesTable {
   /** Written as JSON text, read back parsed. */
   changes: ColumnType<HistoryChange[], string, never>;
   cascaded_from: string | null;
+  /** An Admin's note on an archive or restore; never on a cascaded entry. */
+  note: string | null;
 }
 
 /** Mirrors migrations/0002_users_sessions.sql. */

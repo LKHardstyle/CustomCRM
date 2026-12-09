@@ -43,6 +43,11 @@ export const historyEntrySchema = z.object({
    * that Company's entry. Null when the change was made to the Contact person on their own.
    */
   alongWithCompany: z.object({ companyId: idSchema, entryId: idSchema }).nullable(),
+  /**
+   * The Admin's note on an archive or restore, or null. A Contact person's entry made along with
+   * their Company shows the Company's note.
+   */
+  note: z.string().nullable(),
   /** On a Company's archive or restore entry: the Contact persons archived or restored along with it. */
   contactPersons: z.array(z.object({ id: idSchema, firstName: z.string(), lastName: z.string() })),
 });

@@ -5,8 +5,10 @@ import { Link } from "@tanstack/react-router";
 import { useId, useState, type ReactElement, type ReactNode } from "react";
 import { api, ApiError, isApiProblem } from "../api.ts";
 import { CompanyPicker } from "../components/CompanyPicker.tsx";
+import { Dialog } from "../components/Dialog.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
 import { HistoryList } from "../components/HistoryList.tsx";
+import { NoteField, noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
 import { toFailure } from "../forms.ts";
 import { useCanArchive } from "../signedInUser.ts";
@@ -355,18 +357,6 @@ function RestoreFailure({ error }: { error: unknown }): ReactElement | null {
   return <ErrorMessage message={failure.message ?? Object.values(failure.fields)[0]} />;
 }
 
-function Dialog({ title, children }: { title: string; children: ReactNode }): ReactElement {
-  const titleId = useId();
-  return (
-    <div className="overlay">
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="card dialog">
-        <h2 id={titleId}>{title}</h2>
-        {children}
-      </div>
-    </div>
-  );
-}
-
 function RestoreCompanyDialog({
   company,
   onClose,
@@ -376,8 +366,9 @@ function RestoreCompanyDialog({
   onClose: () => void;
   onRestored: (restored: Restored) => void;
 }): ReactElement {
+  const [note, setNote] = useState("");
   const restore = useRestore(
-    () => api.restoreCompany(company.id, { version: company.version }),
+    () => api.restoreCompany(company.id, { version: company.version, ...noteBody(note) }),
     () => {
       onClose();
       onRestored({ name: company.name, companyId: company.id });
@@ -393,6 +384,7 @@ function RestoreCompanyDialog({
           : `The ${along} come back too.`}{" "}
         Contact persons archived on their own stay archived.
       </p>
+      <NoteField value={note} onChange={setNote} />
       <RestoreFailure error={restore.error} />
       <div className="actions">
         <button type="button" disabled={restore.isPending} onClick={restore.mutate}>
@@ -419,11 +411,13 @@ function RestoreContactPersonDialog({
   const { company } = contactPerson;
   // Their own Company if it's active; otherwise the Admin chooses an active one.
   const [chosen, setChosen] = useState<{ id: string; name: string } | undefined>();
+  const [note, setNote] = useState("");
   const restore = useRestore(
     () =>
       api.restoreContactPerson(contactPerson.id, {
         version: contactPerson.version,
         ...(chosen === undefined ? {} : { companyId: chosen.id }),
+        ...noteBody(note),
       }),
     () => {
       onClose();
@@ -446,6 +440,7 @@ function RestoreContactPersonDialog({
     return (
       <Dialog title={`Restore ${name} into ${company.name}?`}>
         <p>They come back at {company.name}, where they worked before.</p>
+        <NoteField value={note} onChange={setNote} />
         <RestoreFailure error={restore.error} />
         {actions("Restore")}
       </Dialog>
@@ -463,6 +458,7 @@ function RestoreContactPersonDialog({
           setChosen({ id, name: companyName });
         }}
       />
+      <NoteField value={note} onChange={setNote} />
       <RestoreFailure error={restore.error} />
       {chosen === undefined ? (
         <div className="actions">

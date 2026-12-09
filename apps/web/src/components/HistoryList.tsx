@@ -130,6 +130,8 @@ function HistoryItem({
       <p className="muted">
         <time dateTime={entry.at}>{moment.format(new Date(entry.at))}</time>
       </p>
+      {/* The Admin's note on an archive or restore: plain text, which React escapes. */}
+      {entry.note === null ? null : <blockquote className="note">{entry.note}</blockquote>}
       {entry.changes.length === 0 ? null : (
         <table>
           <thead>

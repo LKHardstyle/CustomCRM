@@ -47,6 +47,8 @@ export async function recordChange(
     userId: string;
     changes: HistoryChange[];
     cascadedFrom?: string;
+    /** An Admin's note on an archive or restore. A cascaded entry shows its parent's instead. */
+    note?: string | null | undefined;
   },
 ): Promise<string> {
   const row = await trx
@@ -58,6 +60,7 @@ export async function recordChange(
       user_id: entry.userId,
       changes: JSON.stringify(entry.changes),
       cascaded_from: entry.cascadedFrom ?? null,
+      note: entry.note ?? null,
     })
     .returning("id")
     .executeTakeFirstOrThrow();
@@ -89,6 +92,8 @@ export async function readHistory(
         "h.changes",
         "h.cascaded_from",
         "parent.company_id as parent_company_id",
+        // A cascaded entry shows the note of the Company's entry it was made along with.
+        sql<string | null>`coalesce(h.note, parent.note)`.as("note"),
         "u.id as author_id",
         "u.display_name as author_name",
         "u.deactivated_at as author_deactivated_at",
@@ -134,6 +139,7 @@ export async function readHistory(
       deactivated: row.author_deactivated_at !== null,
     },
     changes: row.changes,
+    note: row.note,
     alongWithCompany:
       row.cascaded_from === null || row.parent_company_id === null
         ? null
