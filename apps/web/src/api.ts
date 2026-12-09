@@ -1,4 +1,5 @@
 import {
+  activeUserListSchema,
   CSRF_HEADER,
   CSRF_HEADER_VALUE,
   IDLE_EXPIRES_IN_HEADER,
@@ -10,10 +11,13 @@ import {
   contactPersonSchema,
   healthSchema,
   historyPageSchema,
+  interactionPageSchema,
+  interactionSchema,
   isProblem,
   problemSchema,
   readIdleExpiresIn,
   sessionStatusSchema,
+  type ActiveUserList,
   type Archive,
   type ArchivedCompanyPage,
   type ArchivedContactPersonPage,
@@ -31,6 +35,10 @@ import {
   type Health,
   type HistoryPage,
   type HistoryQuery,
+  type Interaction,
+  type InteractionCreate,
+  type InteractionPage,
+  type InteractionQuery,
   type ListQuery,
   type Problem,
   type ProblemName,
@@ -220,6 +228,35 @@ export const api = {
       `/contact-persons/${encodeURIComponent(id)}/history${query(params)}`,
       { signal },
     ),
+
+  logInteraction: (companyId: string, body: InteractionCreate): Promise<Interaction> =>
+    request(interactionSchema, `/companies/${encodeURIComponent(companyId)}/interactions`, {
+      method: "POST",
+      body,
+    }),
+  companyInteractions: (
+    id: string,
+    params: InteractionQuery,
+    signal?: AbortSignal,
+  ): Promise<InteractionPage> =>
+    request(
+      interactionPageSchema,
+      `/companies/${encodeURIComponent(id)}/interactions${query(params)}`,
+      { signal },
+    ),
+  contactPersonInteractions: (
+    id: string,
+    params: InteractionQuery,
+    signal?: AbortSignal,
+  ): Promise<InteractionPage> =>
+    request(
+      interactionPageSchema,
+      `/contact-persons/${encodeURIComponent(id)}/interactions${query(params)}`,
+      { signal },
+    ),
+  /** The active Users, who can take part in an Interaction. */
+  listUsers: (signal?: AbortSignal): Promise<ActiveUserList> =>
+    request(activeUserListSchema, "/users", { signal }),
 
   listArchivedCompanies: (params: ListQuery, signal?: AbortSignal): Promise<ArchivedCompanyPage> =>
     request(archivedCompanyPageSchema, `/archived/companies${query(params)}`, { signal }),

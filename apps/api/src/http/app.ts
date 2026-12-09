@@ -15,6 +15,7 @@ import { createSessions } from "../auth/sessions.ts";
 import { contactsRoutes } from "../contacts/routes.ts";
 import type { Env } from "../config/env.ts";
 import type { Db } from "../db/database.ts";
+import { interactionsRoutes } from "../interactions/routes.ts";
 import { rateLimited } from "./errors.ts";
 import { healthRoutes } from "./health.ts";
 import { registerProblemHandlers } from "./problem.ts";
@@ -115,6 +116,7 @@ export async function buildApp({
     { prefix: "/api" },
   );
   await app.register(contactsRoutes(db), { prefix: "/api" });
+  await app.register(interactionsRoutes(db, clock), { prefix: "/api" });
 
   return app;
 }

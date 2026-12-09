@@ -20,6 +20,12 @@ _Avoid_: Deleted
 The state of an **Archived** **Company** or **Contact person** that has been brought back into use. Restoring a **Company** also restores the **Contact persons** archived along with it, but not those archived on their own. A **Contact person** is always restored into an active **Company**.
 _Avoid_: Unarchived, Undeleted
 
+## Interactions
+
+**Interaction**:
+A call, meeting, email or other contact the team had with one or more **Contact persons** of one **Company**, including an attempt that reached nobody. It is logged once and counts for every **User** who took part. It stays with its Company when a Contact person moves to another one.
+_Avoid_: Activity, Contact, Note, Log entry
+
 ## History
 
 **History**:

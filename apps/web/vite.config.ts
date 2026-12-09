@@ -11,6 +11,8 @@ export default defineConfig({
   build: { sourcemap: true },
   test: {
     environment: "jsdom",
+    // Times are shown in the viewer's local time zone: tests view them from Berlin.
+    env: { TZ: "Europe/Berlin" },
     include: ["test/**/*.test.tsx"],
   },
 });

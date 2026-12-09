@@ -9,6 +9,7 @@ import { ContactPersonForm } from "../components/ContactPersonForm.tsx";
 import { Dialog } from "../components/Dialog.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
 import { HistoryList } from "../components/HistoryList.tsx";
+import { InteractionList } from "../components/InteractionList.tsx";
 import { NoteField, noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
 import { failureMessage, toFailure } from "../forms.ts";
@@ -124,6 +125,12 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
       <Tabs
         tabs={[
           { label: "Contact persons", content: () => <ContactPersons company={company} /> },
+          {
+            label: "Interactions",
+            content: () => (
+              <InteractionList of="company" company={{ id: company.id, name: company.name }} />
+            ),
+          },
           { label: "History", content: () => <HistoryList companyId={company.id} /> },
         ]}
       />
