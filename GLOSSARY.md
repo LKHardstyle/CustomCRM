@@ -13,27 +13,31 @@ Someone who works for exactly one **Company** and whom the team deals with there
 _Avoid_: Employee, Person
 
 **Archived**:
-The state of a **Company** or **Contact person** that has been removed from use but whose data is kept. Archiving a **Company** also archives its **Contact persons** who are not yet **Archived**. A **Contact person** is therefore archived either on their own or along with their **Company**.
+The state of a **Company**, **Contact person** or **Interaction** that has been removed from use but whose data is kept. Archiving a **Company** also archives its **Contact persons** and **Interactions** that are not yet **Archived**. A **Contact person** is therefore archived either on their own or along with their **Company**.
 _Avoid_: Deleted
 
 **Restored**:
-The state of an **Archived** **Company** or **Contact person** that has been brought back into use. Restoring a **Company** also restores the **Contact persons** archived along with it, but not those archived on their own. A **Contact person** is always restored into an active **Company**.
+The state of an **Archived** **Company**, **Contact person** or **Interaction** that has been brought back into use. Restoring a **Company** also restores the **Contact persons** and **Interactions** archived along with it, but not those archived on their own. A **Contact person** is always restored into an active **Company**.
 _Avoid_: Unarchived, Undeleted
 
 ## Interactions
 
 **Interaction**:
-A call, meeting, email or other contact the team had with one or more **Contact persons** of one **Company**, including an attempt that reached nobody. It is logged once and counts for every **User** who took part. It stays with its Company when a Contact person moves to another one.
-_Avoid_: Activity, Contact, Note, Log entry
+A call, meeting, email or other contact, or an attempt at one, between one or more **Users** and one or more named **Contact persons** of exactly one **Company**, at a given date and time. It is logged once and counts for every User who took part. Every Interaction is either **outgoing** (the team made contact) or **incoming** (the Contact person did), and either **reached** or **not reached** (a call nobody answered, a meeting nobody came to). An Interaction records what already happened, never what is planned. Contact with two Companies at once is two Interactions. An Interaction stays with the Company it took place with, even after a Contact person moves to another.
+_Avoid_: Activity, Contact, Note, Touchpoint, Conversation
+
+**Unanswered**:
+The state of an outgoing **Interaction** that is an email, or a call that did not reach anyone, from the moment it happens until it is answered: by a later incoming Interaction that reached the team, of any kind, from any of the **Contact persons** it was aimed at, or by a **User** who took part marking it answered.
+_Avoid_: Pending, Open, Awaiting reply
 
 ## History
 
 **History**:
-The record of every change made to a **Company** or **Contact person**: who made it, when, and what changed. Nobody can change or remove an entry once it is written.
+The record of every change made to a **Company**, **Contact person** or **Interaction**: who made it, when, and what changed. Logging an Interaction is not a change to its Company, so it does not appear in the Company's History. Nobody can change or remove an entry once it is written.
 _Avoid_: Audit trail, Log, Changelog
 
 **Note**:
-An **Admin**'s optional explanation of why a **Company** or **Contact person** was **Archived** or **Restored**, kept in its **History** entry for every **User** to read. A Contact person archived or restored along with their Company shows the Company's Note.
+An **Admin**'s optional explanation of why a **Company**, **Contact person** or **Interaction** was **Archived** or **Restored**, kept in its **History** entry for every **User** to read. A Contact person archived or restored along with their Company shows the Company's Note.
 _Avoid_: Comment, Reason, Remark
 
 ## Access
