@@ -16,7 +16,7 @@ import type {
 } from "@customcrm/shared";
 import { sql, type Selectable, type Transaction } from "kysely";
 import type { CompaniesTable, Database, Db, ContactPersonsTable } from "../db/database.ts";
-import { changedFields, readHistory, recordChange } from "../history/history.ts";
+import { changedFields, readHistory, recordCascade, recordChange } from "../history/history.ts";
 import {
   duplicate,
   invalidRequest,
@@ -355,7 +355,7 @@ export async function archiveCompany(
       .set({ archived_at: sql`now()`, version: sql`version + 1`, updated_at: sql`now()` })
       .where("id", "=", id)
       .execute();
-    const alongWith = await trx
+    const archivedIds = await trx
       .updateTable("contact_persons")
       .set({
         archived_at: sql`now()`,
@@ -375,16 +375,13 @@ export async function archiveCompany(
       changes: [],
       note,
     });
-    for (const contactPerson of alongWith) {
-      await recordChange(trx, {
-        record: { contactPersonId: contactPerson.id },
-        kind: "archived",
-        userId,
-        changes: [],
-        cascadedFrom: entryId,
-      });
-    }
-    await archiveAlongWithCompany(trx, id, entryId, userId);
+    const cascade = { trx, companyId: id, entryId, userId };
+    await recordCascade(
+      cascade,
+      "archived",
+      archivedIds.map(({ id: contactPersonId }) => ({ contactPersonId })),
+    );
+    await archiveAlongWithCompany(cascade);
   });
 }
 
@@ -534,16 +531,13 @@ export async function restoreCompany(
       changes: [],
       note,
     });
-    for (const contactPersonId of alongWithIds) {
-      await recordChange(trx, {
-        record: { contactPersonId },
-        kind: "restored",
-        userId,
-        changes: [],
-        cascadedFrom: entryId,
-      });
-    }
-    await restoreAlongWithCompany(trx, id, entryId, userId);
+    const cascade = { trx, companyId: id, entryId, userId };
+    await recordCascade(
+      cascade,
+      "restored",
+      alongWithIds.map((contactPersonId) => ({ contactPersonId })),
+    );
+    await restoreAlongWithCompany(cascade);
     return findCompany(trx, id);
   });
 }

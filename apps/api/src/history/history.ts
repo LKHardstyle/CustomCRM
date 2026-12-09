@@ -82,6 +82,31 @@ export async function recordChange(
   return row.id;
 }
 
+/**
+ * A Company's archive or restore, as the records that go along with it see it: made in its
+ * transaction, by its author, with its History entry (`entryId`) to point to.
+ */
+export interface CompanyCascade {
+  trx: Transaction<Database>;
+  companyId: string;
+  entryId: string;
+  userId: string;
+}
+
+/**
+ * Writes an entry for each record archived or restored along with a Company, pointing to the
+ * Company's entry, which carries the Note.
+ */
+export async function recordCascade(
+  { trx, entryId, userId }: CompanyCascade,
+  kind: "archived" | "restored",
+  records: readonly HistoryRecord[],
+): Promise<void> {
+  for (const record of records) {
+    await recordChange(trx, { record, kind, userId, changes: [], cascadedFrom: entryId });
+  }
+}
+
 /** A record's History, newest first. The caller has already checked the record may be read. */
 export async function readHistory(
   db: Db,

@@ -19,9 +19,16 @@ import {
   type ExpressionWrapper,
   type SqlBool,
   type Transaction,
+  type UpdateObject,
 } from "kysely";
 import type { Database, Db } from "../db/database.ts";
-import { changedFields, readHistory, recordChange } from "../history/history.ts";
+import {
+  changedFields,
+  readHistory,
+  recordCascade,
+  recordChange,
+  type CompanyCascade,
+} from "../history/history.ts";
 import {
   companyArchived,
   invalidRequest,
@@ -306,12 +313,7 @@ export async function archiveInteraction(
 
     await trx
       .updateTable("interactions")
-      .set({
-        archived_at: sql`now()`,
-        archived_along_with_company: false,
-        version: sql`version + 1`,
-        updated_at: sql`now()`,
-      })
+      .set(archived("on its own"))
       .where("id", "=", id)
       .execute();
     await recordChange(trx, {
@@ -352,16 +354,7 @@ export async function restoreInteraction(
     if (company.archived_at !== null) throw companyArchived(company.name);
     if (interaction.version !== version) throw staleVersion();
 
-    await trx
-      .updateTable("interactions")
-      .set({
-        archived_at: null,
-        archived_along_with_company: null,
-        version: sql`version + 1`,
-        updated_at: sql`now()`,
-      })
-      .where("id", "=", id)
-      .execute();
+    await trx.updateTable("interactions").set(RESTORED).where("id", "=", id).execute();
     await recordChange(trx, {
       record: { interactionId: id },
       kind: "restored",
@@ -391,72 +384,63 @@ function lockCompanyOf(trx: Transaction<Database>, interactionId: string) {
     .executeTakeFirst();
 }
 
+/** What archiving sets on an Interaction: archived on its own, or along with its Company. */
+function archived(
+  how: "on its own" | "along with its Company",
+): UpdateObject<Database, "interactions"> {
+  return {
+    archived_at: sql`now()`,
+    archived_along_with_company: how === "along with its Company",
+    version: sql`version + 1`,
+    updated_at: sql`now()`,
+  };
+}
+
+/** What restoring sets on an Interaction. */
+const RESTORED: UpdateObject<Database, "interactions"> = {
+  archived_at: null,
+  archived_along_with_company: null,
+  version: sql`version + 1`,
+  updated_at: sql`now()`,
+};
+
 /**
- * Archives the active Interactions of a Company being archived, in its transaction, each with an
- * entry in its own History that points to the Company's (`entryId`). The caller has locked the
- * Company.
+ * Archives the active Interactions of a Company being archived, each with an entry in its own
+ * History that points to the Company's. The caller has locked the Company.
  */
-export async function archiveAlongWithCompany(
-  trx: Transaction<Database>,
-  companyId: string,
-  entryId: string,
-  userId: string,
-): Promise<void> {
-  const alongWith = await trx
+export async function archiveAlongWithCompany(cascade: CompanyCascade): Promise<void> {
+  const archivedIds = await cascade.trx
     .updateTable("interactions")
-    .set({
-      archived_at: sql`now()`,
-      archived_along_with_company: true,
-      version: sql`version + 1`,
-      updated_at: sql`now()`,
-    })
-    .where("company_id", "=", companyId)
+    .set(archived("along with its Company"))
+    .where("company_id", "=", cascade.companyId)
     .where("archived_at", "is", null)
     .returning("id")
     .execute();
-  for (const interaction of alongWith) {
-    await recordChange(trx, {
-      record: { interactionId: interaction.id },
-      kind: "archived",
-      userId,
-      changes: [],
-      cascadedFrom: entryId,
-    });
-  }
+  await recordCascade(
+    cascade,
+    "archived",
+    archivedIds.map(({ id }) => ({ interactionId: id })),
+  );
 }
 
 /**
- * Restores the Interactions archived along with a Company being restored, in its transaction, each
- * with an entry in its own History that points to the Company's (`entryId`). Those archived on
- * their own stay archived. The caller has locked the Company.
+ * Restores the Interactions archived along with a Company being restored, each with an entry in
+ * its own History that points to the Company's. Those archived on their own stay archived. The
+ * caller has locked the Company.
  */
-export async function restoreAlongWithCompany(
-  trx: Transaction<Database>,
-  companyId: string,
-  entryId: string,
-  userId: string,
-): Promise<void> {
-  const alongWith = await trx
+export async function restoreAlongWithCompany(cascade: CompanyCascade): Promise<void> {
+  const restoredIds = await cascade.trx
     .updateTable("interactions")
-    .set({
-      archived_at: null,
-      archived_along_with_company: null,
-      version: sql`version + 1`,
-      updated_at: sql`now()`,
-    })
-    .where("company_id", "=", companyId)
+    .set(RESTORED)
+    .where("company_id", "=", cascade.companyId)
     .where("archived_along_with_company", "=", true)
     .returning("id")
     .execute();
-  for (const interaction of alongWith) {
-    await recordChange(trx, {
-      record: { interactionId: interaction.id },
-      kind: "restored",
-      userId,
-      changes: [],
-      cascadedFrom: entryId,
-    });
-  }
+  await recordCascade(
+    cascade,
+    "restored",
+    restoredIds.map(({ id }) => ({ interactionId: id })),
+  );
 }
 
 /**
