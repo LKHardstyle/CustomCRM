@@ -325,9 +325,10 @@ export async function archiveInteraction(
 }
 
 /**
- * Restores an archived Interaction: 404 if there is no such archived Interaction, 409 if it is no
- * longer at the version the client loaded, and 409 (`company-archived`) while its Company is
- * archived. Restoring the Company restores those archived along with it.
+ * Restores an archived Interaction: 404 if there is no such archived Interaction, 409
+ * (`company-archived`) while its Company is archived, whatever the version, and 409 if it is no
+ * longer at the version the client loaded. Restoring the Company restores those archived along
+ * with it.
  */
 export async function restoreInteraction(
   db: Db,
@@ -347,8 +348,9 @@ export async function restoreInteraction(
     if (company === undefined || interaction === undefined) {
       throw notArchived("The archived Interaction");
     }
-    if (interaction.version !== version) throw staleVersion();
+    // Reloading wouldn't help while its Company is archived, so that is said first.
     if (company.archived_at !== null) throw companyArchived(company.name);
+    if (interaction.version !== version) throw staleVersion();
 
     await trx
       .updateTable("interactions")

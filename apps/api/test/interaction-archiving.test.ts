@@ -269,6 +269,18 @@ describe.runIf(url)("Archiving and restoring Interactions", () => {
       expect((await call("GET", `/interactions/${interaction.id}`)).statusCode).toBe(404);
       await restored(interaction.id, { version: 2 });
     });
+
+    it("says its Company is archived even to a restore at a stale version", async () => {
+      const { globexId, interaction } = await callToMaria();
+      expect(
+        (await asAdmin("POST", `/companies/${globexId}/archive`, { version: 1 })).statusCode,
+      ).toBe(204);
+
+      // Archiving it along with Globex moved it to version 2: version 1 is stale.
+      const res = await asAdmin("POST", `/interactions/${interaction.id}/restore`, { version: 1 });
+      expect(res.statusCode).toBe(409);
+      expect(isProblem(problemSchema.parse(res.json()), "company-archived")).toBe(true);
+    });
   });
 
   describe("Unanswered", () => {
