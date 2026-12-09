@@ -52,6 +52,8 @@ export function interactionFieldValue(field: string, text: string): string | und
     }
     case "happenedAt":
       return formatMoment(text);
+    case "markedAnswered":
+      return text === "true" ? "Yes" : text === "false" ? "No" : undefined;
     default:
       return undefined;
   }

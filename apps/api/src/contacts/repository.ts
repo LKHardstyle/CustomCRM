@@ -16,7 +16,7 @@ import type {
 } from "@customcrm/shared";
 import { sql, type Selectable, type Transaction } from "kysely";
 import type { CompaniesTable, Database, Db, ContactPersonsTable } from "../db/database.ts";
-import { changedFields, readHistory, recordChange } from "../history/history.ts";
+import { changedFields, readHistory, recordCascade, recordChange } from "../history/history.ts";
 import {
   duplicate,
   invalidRequest,
@@ -25,6 +25,7 @@ import {
   restoreClash,
   staleVersion,
 } from "../http/errors.ts";
+import { archiveAlongWithCompany, restoreAlongWithCompany } from "../interactions/repository.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
@@ -338,8 +339,8 @@ export async function updateCompany(
 }
 
 /**
- * Archives the company and every active Contact person working there, atomically. Each of them
- * gets an entry in their own History that points to the Company's.
+ * Archives the company, every active Contact person working there and its active Interactions,
+ * atomically. Each of them gets an entry in their own History that points to the Company's.
  */
 export async function archiveCompany(
   db: Db,
@@ -354,7 +355,7 @@ export async function archiveCompany(
       .set({ archived_at: sql`now()`, version: sql`version + 1`, updated_at: sql`now()` })
       .where("id", "=", id)
       .execute();
-    const alongWith = await trx
+    const archivedIds = await trx
       .updateTable("contact_persons")
       .set({
         archived_at: sql`now()`,
@@ -374,15 +375,13 @@ export async function archiveCompany(
       changes: [],
       note,
     });
-    for (const contactPerson of alongWith) {
-      await recordChange(trx, {
-        record: { contactPersonId: contactPerson.id },
-        kind: "archived",
-        userId,
-        changes: [],
-        cascadedFrom: entryId,
-      });
-    }
+    const cascade = { trx, companyId: id, entryId, userId };
+    await recordCascade(
+      cascade,
+      "archived",
+      archivedIds.map(({ id: contactPersonId }) => ({ contactPersonId })),
+    );
+    await archiveAlongWithCompany(cascade);
   });
 }
 
@@ -465,8 +464,9 @@ function findActiveCompanyNamed(trx: Transaction<Database>, name: string) {
 }
 
 /**
- * Restores an archived company and the Contact persons archived along with it, atomically: all of
- * them or, if any clashes with an active record, none. Those archived on their own stay archived.
+ * Restores an archived company and the Contact persons and Interactions archived along with it,
+ * atomically: all of them or, if any clashes with an active record, none. Those archived on their
+ * own stay archived.
  */
 export async function restoreCompany(
   db: Db,
@@ -531,15 +531,13 @@ export async function restoreCompany(
       changes: [],
       note,
     });
-    for (const contactPersonId of alongWithIds) {
-      await recordChange(trx, {
-        record: { contactPersonId },
-        kind: "restored",
-        userId,
-        changes: [],
-        cascadedFrom: entryId,
-      });
-    }
+    const cascade = { trx, companyId: id, entryId, userId };
+    await recordCascade(
+      cascade,
+      "restored",
+      alongWithIds.map((contactPersonId) => ({ contactPersonId })),
+    );
+    await restoreAlongWithCompany(cascade);
     return findCompany(trx, id);
   });
 }

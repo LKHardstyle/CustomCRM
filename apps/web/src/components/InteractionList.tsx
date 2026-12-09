@@ -1,56 +1,43 @@
-import type { Interaction } from "@customcrm/shared";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import type { Interaction, InteractionPage } from "@customcrm/shared";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ReactElement } from "react";
-import { api } from "../api.ts";
+import { api, isApiProblem } from "../api.ts";
+import { toFailure } from "../forms.ts";
 import { interactionHeading, summaryParts } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
-import { useSignedInUser } from "../signedInUser.ts";
+import { useCanArchive, useSignedInUser } from "../signedInUser.ts";
+import { ArchiveDialog } from "./ArchiveDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryList } from "./HistoryList.tsx";
 import { InteractionDialog, type ContactPersonName } from "./InteractionDialog.tsx";
+import { noteBody } from "./NoteField.tsx";
 
 /**
  * The Interactions of a Company, of a Contact person at whichever Company each took place, or
- * that a User took part in, newest first. On a Company's or Contact person's page there is a
- * button to log one: from a Contact person's page, the new Interaction is with their Company and
- * they are ticked. Each Interaction shows its History on request, and offers to edit it to the
- * Users who took part.
+ * that a User took part in, newest first; or the Unanswered ones a User took part in, oldest
+ * first. On a Company's or Contact person's page there is a button to log one: from a Contact
+ * person's page, the new Interaction is with their Company and they are ticked. Each Interaction
+ * shows its History on request, and offers to edit it, or mark it answered, to the Users who took
+ * part, and to archive it to an Admin.
  */
-export function InteractionList(
-  props:
-    | { of: "company"; company: { id: string; name: string | undefined } }
-    | {
-        of: "contact-person";
-        company: { id: string; name: string | undefined };
-        contactPerson: ContactPersonName;
-      }
-    | { of: "user"; userId: string },
-): ReactElement {
+export function InteractionList(props: ListOf): ReactElement {
   const [logging, setLogging] = useState(false);
+  const source = sourceOf(props);
+  const { empty, more } = WORDING[props.of];
   const interactions = useInfiniteQuery({
-    queryKey:
-      props.of === "company"
-        ? ["interactions", "company", props.company.id]
-        : props.of === "contact-person"
-          ? ["interactions", "contact-person", props.contactPerson.id]
-          : ["interactions", "user", props.userId],
-    queryFn: ({ pageParam, signal }) => {
-      const params = { limit: PAGE_SIZE, offset: pageParam };
-      if (props.of === "company") return api.companyInteractions(props.company.id, params, signal);
-      if (props.of === "contact-person") {
-        return api.contactPersonInteractions(props.contactPerson.id, params, signal);
-      }
-      return api.userInteractions(props.userId, params, signal);
-    },
+    queryKey: ["interactions", ...source.key],
+    queryFn: ({ pageParam, signal }) =>
+      source.load({ limit: PAGE_SIZE, offset: pageParam }, signal),
     initialPageParam: 0,
     getNextPageParam: nextOffset,
   });
+  const ofCompany = props.of === "company" || props.of === "contact-person";
 
   return (
     <section>
       <header className="page-header">
         <h2>Interactions</h2>
-        {props.of === "user" ? null : (
+        {ofCompany ? (
           <button
             type="button"
             onClick={() => {
@@ -59,9 +46,9 @@ export function InteractionList(
           >
             Log Interaction
           </button>
-        )}
+        ) : null}
       </header>
-      {logging && props.of !== "user" ? (
+      {logging && ofCompany ? (
         <InteractionDialog
           company={props.company}
           contactPersons={props.of === "contact-person" ? [props.contactPerson] : []}
@@ -75,7 +62,7 @@ export function InteractionList(
       {interactions.data === undefined ? null : (
         <>
           {interactions.data.pages[0]?.total === 0 ? (
-            <p className="muted">No Interactions yet.</p>
+            <p className="muted">{empty}</p>
           ) : (
             <ol className="interactions">
               {interactions.data.pages
@@ -94,7 +81,7 @@ export function InteractionList(
                 void interactions.fetchNextPage();
               }}
             >
-              Show older Interactions
+              {more}
             </button>
           ) : null}
         </>
@@ -103,22 +90,129 @@ export function InteractionList(
   );
 }
 
+/** Which Interactions a list shows. */
+type ListOf =
+  | { of: "company"; company: { id: string; name: string | undefined } }
+  | {
+      of: "contact-person";
+      company: { id: string; name: string | undefined };
+      contactPerson: ContactPersonName;
+    }
+  | { of: "user"; userId: string }
+  | { of: "unanswered"; userId: string };
+
+/** What each kind of list says when it is empty, and on the button that loads more. */
+const WORDING: Record<ListOf["of"], { empty: string; more: string }> = {
+  company: { empty: "No Interactions yet.", more: "Show older Interactions" },
+  "contact-person": { empty: "No Interactions yet.", more: "Show older Interactions" },
+  user: { empty: "No Interactions yet.", more: "Show older Interactions" },
+  unanswered: { empty: "Nothing is Unanswered.", more: "Show more" },
+};
+
+/** Where a list's pages come from, and the cache key they are kept under (after "interactions"). */
+function sourceOf(list: ListOf): {
+  key: readonly string[];
+  load: (page: { limit: number; offset: number }, signal: AbortSignal) => Promise<InteractionPage>;
+} {
+  switch (list.of) {
+    case "company":
+      return {
+        key: ["company", list.company.id],
+        load: (page, signal) => api.companyInteractions(list.company.id, page, signal),
+      };
+    case "contact-person":
+      return {
+        key: ["contact-person", list.contactPerson.id],
+        load: (page, signal) => api.contactPersonInteractions(list.contactPerson.id, page, signal),
+      };
+    case "user":
+      return {
+        key: ["user", list.userId],
+        load: (page, signal) => api.userInteractions(list.userId, page, signal),
+      };
+    case "unanswered":
+      return {
+        key: ["unanswered", list.userId],
+        load: (page, signal) =>
+          api.unansweredInteractions({ ...page, userId: list.userId }, signal),
+      };
+  }
+}
+
 function InteractionItem({ interaction }: { interaction: Interaction }): ReactElement {
   const me = useSignedInUser();
+  const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
+  const [archiving, setArchiving] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const historyId = useId();
   const heading = interactionHeading(interaction);
-  // The API lets only those who took part edit it.
+  // The API lets only those who took part edit it, or mark it answered.
   const tookPart = interaction.users.some((user) => user.id === me.id);
+  const markAnswered = useMutation({
+    mutationFn: (markedAnswered: boolean) =>
+      api.updateInteraction(interaction.id, { markedAnswered, version: interaction.version }),
+    // Marking one answered can change whether it is listed, and adds to its History.
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["interactions"] }),
+        queryClient.invalidateQueries({ queryKey: ["history", "interaction"] }),
+      ]),
+  });
+  const canArchive = useCanArchive();
+  const archive = useMutation({
+    mutationFn: (note: string) =>
+      api.archiveInteraction(interaction.id, { version: interaction.version, ...noteBody(note) }),
+    // It leaves every list, and can make others Unanswered again.
+    onSuccess: async () => {
+      setArchiving(false);
+      await Promise.all(
+        ["interactions", "archived"].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
+    },
+    onError: async (err) => {
+      // Someone else changed or archived it meanwhile: show the lists as they are now.
+      if (isApiProblem(err, "stale-version") || isApiProblem(err, "not-found")) {
+        await queryClient.invalidateQueries({ queryKey: ["interactions"] });
+      }
+    },
+  });
   return (
     <li className="card">
       <h3>
         {heading.lead} · <time dateTime={interaction.happenedAt}>{heading.moment}</time>
         {heading.tail}
       </h3>
+      {interaction.unanswered ? <span className="badge">Unanswered</span> : null}
+      {interaction.markedAnswered ? <span className="muted">Marked answered</span> : null}
       {interaction.summary === null ? null : <Summary summary={interaction.summary} />}
       <div className="actions">
+        {tookPart && interaction.unanswered ? (
+          <button
+            type="button"
+            className="secondary"
+            disabled={markAnswered.isPending}
+            onClick={() => {
+              markAnswered.mutate(true);
+            }}
+          >
+            Mark answered
+          </button>
+        ) : null}
+        {tookPart && interaction.markedAnswered ? (
+          <button
+            type="button"
+            className="secondary"
+            disabled={markAnswered.isPending}
+            onClick={() => {
+              markAnswered.mutate(false);
+            }}
+          >
+            Undo
+          </button>
+        ) : null}
         {tookPart ? (
           <button
             type="button"
@@ -141,11 +235,41 @@ function InteractionItem({ interaction }: { interaction: Interaction }): ReactEl
         >
           History
         </button>
+        {canArchive ? (
+          <button
+            type="button"
+            className="danger"
+            onClick={() => {
+              archive.reset();
+              setArchiving(true);
+            }}
+          >
+            Archive
+          </button>
+        ) : null}
       </div>
+      <ErrorMessage
+        message={markAnswered.isError ? toFailure(markAnswered.error).message : undefined}
+      />
       {showHistory ? (
         <div id={historyId}>
           <HistoryList interactionId={interaction.id} />
         </div>
+      ) : null}
+      {archiving ? (
+        <ArchiveDialog
+          title="Archive this Interaction?"
+          archive={archive}
+          onClose={() => {
+            setArchiving(false);
+          }}
+        >
+          <p>
+            {heading.lead} · {heading.moment}
+            {heading.tail}
+          </p>
+          <p>It disappears from every list. An Admin can restore it from the Archived view.</p>
+        </ArchiveDialog>
       ) : null}
       {editing ? (
         <InteractionDialog

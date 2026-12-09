@@ -34,6 +34,8 @@ export const problemNameSchema = z.enum([
   "duplicate",
   /** A restore would bring back a record whose name or email address an active record uses. */
   "restore-clash",
+  /** A restore of an Interaction whose Company is archived: the Company has to be restored first. */
+  "company-archived",
   "rate-limited",
   "internal-error",
   /** Sign-in can't start right now. */
@@ -57,6 +59,7 @@ export const PROBLEM_STATUS = {
   "stale-version": 409,
   duplicate: 409,
   "restore-clash": 409,
+  "company-archived": 409,
   "rate-limited": 429,
   "internal-error": 500,
   "sign-in-unavailable": 503,
@@ -117,6 +120,7 @@ const problemSchemas = {
       name: z.string(),
     }),
   }),
+  "company-archived": fixed("company-archived"),
   "rate-limited": fixed("rate-limited"),
   "internal-error": fixed("internal-error"),
   "sign-in-unavailable": fixed("sign-in-unavailable"),
@@ -133,6 +137,7 @@ export const problemSchema = z.discriminatedUnion("type", [
   problemSchemas["stale-version"],
   problemSchemas.duplicate,
   problemSchemas["restore-clash"],
+  problemSchemas["company-archived"],
   problemSchemas["rate-limited"],
   problemSchemas["internal-error"],
   problemSchemas["sign-in-unavailable"],

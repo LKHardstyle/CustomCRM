@@ -1,6 +1,10 @@
-import type { ArchivedCompany, ArchivedContactPerson } from "@customcrm/shared";
+import type {
+  ArchivedCompany,
+  ArchivedContactPerson,
+  ArchivedInteraction,
+} from "@customcrm/shared";
 import { isProblem } from "@customcrm/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId, useState, type ReactElement, type ReactNode } from "react";
 import { api, ApiError, isApiProblem } from "../api.ts";
@@ -11,16 +15,20 @@ import { HistoryList } from "../components/HistoryList.tsx";
 import { NoteField, noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
 import { failureMessage } from "../forms.ts";
+import { interactionHeading } from "../interactions.ts";
+import { nextOffset, PAGE_SIZE } from "../paging.ts";
 import { useCanArchive } from "../signedInUser.ts";
 import { useDebounced } from "../useDebounced.ts";
 
-/** Records loaded at a time; the API allows up to 100. */
-const PAGE_SIZE = 50;
-
 const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
-/** What was just restored, with a link to it. */
-type Restored = { name: string } & ({ companyId: string } | { contactPersonId: string });
+/** What was just restored, with a link to it (for an Interaction, to its Company). */
+type Restored = { name: string } & (
+  | { companyId: string }
+  | { contactPersonId: string }
+  /** For an Interaction, its Company, where it is listed again. */
+  | { interactionCompany: { id: string; name: string } }
+);
 
 /** The Admins' Archived view: archived records, their History, and restoring them. */
 export function ArchivedPage(): ReactElement {
@@ -49,6 +57,10 @@ export function ArchivedPage(): ReactElement {
             <Link to="/companies/$companyId" params={{ companyId: restored.companyId }}>
               Open it
             </Link>
+          ) : "interactionCompany" in restored ? (
+            <Link to="/companies/$companyId" params={{ companyId: restored.interactionCompany.id }}>
+              Open {restored.interactionCompany.name}
+            </Link>
           ) : (
             <Link
               to="/contact-persons/$contactPersonId"
@@ -68,6 +80,10 @@ export function ArchivedPage(): ReactElement {
           {
             label: "Contact persons",
             content: () => <ArchivedContactPersons onRestored={setRestored} />,
+          },
+          {
+            label: "Interactions",
+            content: () => <ArchivedInteractions onRestored={setRestored} />,
           },
         ]}
       />
@@ -221,6 +237,79 @@ function ContactPersonSummary({
   );
 }
 
+function ArchivedInteractions({
+  onRestored,
+}: {
+  onRestored: (restored: Restored) => void;
+}): ReactElement {
+  // Not searchable, so every one is reachable page by page, most recently archived first.
+  const interactions = useInfiniteQuery({
+    queryKey: ["archived", "interactions"],
+    queryFn: ({ pageParam, signal }) =>
+      api.listArchivedInteractions({ limit: PAGE_SIZE, offset: pageParam }, signal),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
+  });
+
+  return (
+    <>
+      <ErrorMessage
+        message={interactions.isError ? "Could not load archived Interactions." : undefined}
+      />
+      <ul className="archived">
+        {interactions.data?.pages
+          .flatMap((page) => page.items)
+          .map((interaction) => (
+            <ArchivedItem
+              key={interaction.id}
+              name={headingText(interaction)}
+              summary={<InteractionSummary interaction={interaction} />}
+              history={() => <HistoryList interactionId={interaction.id} />}
+              dialog={(close) => (
+                <RestoreInteractionDialog
+                  interaction={interaction}
+                  onClose={close}
+                  onRestored={onRestored}
+                />
+              )}
+            />
+          ))}
+      </ul>
+      {interactions.data?.pages[0]?.total === 0 ? <p>No archived Interactions found.</p> : null}
+      {interactions.hasNextPage ? (
+        <button
+          type="button"
+          className="secondary"
+          disabled={interactions.isFetchingNextPage}
+          onClick={() => {
+            void interactions.fetchNextPage();
+          }}
+        >
+          Show more
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/** An Interaction's heading as one line of text, as it is shown everywhere. */
+function headingText(interaction: ArchivedInteraction): string {
+  const heading = interactionHeading(interaction);
+  return `${heading.lead} · ${heading.moment}${heading.tail}`;
+}
+
+function InteractionSummary({ interaction }: { interaction: ArchivedInteraction }): ReactElement {
+  const { company } = interaction;
+  const archived = moment.format(new Date(interaction.archivedAt));
+  return (
+    <div className="muted">
+      {interaction.archivedAlongWithCompany
+        ? `archived along with ${company.name} ${archived}`
+        : `archived ${archived}${company.archived ? ` · ${company.name} is archived too` : ""}`}
+    </div>
+  );
+}
+
 /** Says when a list is empty, or shows only the most recent records. */
 function ListNotice({
   page,
@@ -311,9 +400,15 @@ function useRestore<T>(
     onSuccess: async () => {
       onRestored();
       await Promise.all(
-        ["archived", "companies", "company", "contact-persons", "contact-person", "history"].map(
-          (key) => queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
+        [
+          "archived",
+          "companies",
+          "company",
+          "contact-persons",
+          "contact-person",
+          "history",
+          "interactions",
+        ].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
       );
     },
     onError: async (err) => {
@@ -468,6 +563,65 @@ function RestoreContactPersonDialog({
       ) : (
         actions(`Restore into ${chosen.name}`)
       )}
+    </Dialog>
+  );
+}
+
+function RestoreInteractionDialog({
+  interaction,
+  onClose,
+  onRestored,
+}: {
+  interaction: ArchivedInteraction;
+  onClose: () => void;
+  onRestored: (restored: Restored) => void;
+}): ReactElement {
+  const { company } = interaction;
+  const [note, setNote] = useState("");
+  const restore = useRestore(
+    () =>
+      api.restoreInteraction(interaction.id, { version: interaction.version, ...noteBody(note) }),
+    () => {
+      onClose();
+      onRestored({
+        name: "The Interaction",
+        interactionCompany: { id: company.id, name: company.name },
+      });
+    },
+  );
+
+  // The API refuses to restore it on its own while its Company is archived.
+  if (company.archived) {
+    return (
+      <Dialog title="Restore this Interaction">
+        <p>{headingText(interaction)}</p>
+        <p>
+          {company.name} is archived. Restore {company.name} first: the Interactions archived along
+          with it come back with it.
+        </p>
+        <div className="actions">
+          <button type="button" className="secondary" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog title="Restore this Interaction?">
+      <p>{headingText(interaction)}</p>
+      <p>It comes back at {company.name}, in every list.</p>
+      <NoteField value={note} onChange={setNote} />
+      <RestoreFailure error={restore.error} />
+      <div className="actions">
+        <button type="button" disabled={restore.isPending} onClick={restore.mutate}>
+          Restore
+        </button>
+        <button type="button" className="secondary" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
     </Dialog>
   );
 }

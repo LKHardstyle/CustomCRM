@@ -1,20 +1,39 @@
 import type {
+  ArchivedInteraction,
+  ArchivedInteractionPage,
   HistoryChange,
   HistoryPage,
   HistoryQueryData,
   Interaction,
+  InteractionArchiveData,
   InteractionCreateData,
   InteractionPage,
   InteractionQueryData,
   InteractionUpdateData,
+  UnansweredQueryData,
   UserChoiceList,
 } from "@customcrm/shared";
-import { sql, type Transaction } from "kysely";
-import type { Database, Db } from "../db/database.ts";
-import { changedFields, readHistory, recordChange } from "../history/history.ts";
 import {
+  sql,
+  type ExpressionBuilder,
+  type ExpressionWrapper,
+  type SqlBool,
+  type Transaction,
+  type UpdateObject,
+} from "kysely";
+import type { Database, Db } from "../db/database.ts";
+import {
+  changedFields,
+  readHistory,
+  recordCascade,
+  recordChange,
+  type CompanyCascade,
+} from "../history/history.ts";
+import {
+  companyArchived,
   invalidRequest,
   notAParticipant,
+  notArchived,
   notFound,
   staleVersion,
   type FieldErrors,
@@ -90,9 +109,12 @@ export async function logInteraction(
   });
 }
 
-/** One Interaction: 404 if there is no such Interaction of an active Company. */
-export async function getInteraction(db: Db, id: string): Promise<Interaction> {
-  const interaction = await findInteraction(db, id);
+/**
+ * One Interaction: 404 if there is no such active Interaction, or if it is archived and the reader
+ * may not see archived records.
+ */
+export async function getInteraction(db: Db, id: string, visible: Visible): Promise<Interaction> {
+  const interaction = await findInteraction(db, id, visible);
   if (interaction === undefined) throw notFound("The Interaction");
   return interaction;
 }
@@ -143,7 +165,22 @@ export async function updateInteraction(
       contactPersonIds: new Set(before.contactPersons.map((cp) => cp.id)),
       userIds: new Set(before.users.map((user) => user.id)),
     };
-    await checkInput(trx, company, fields, now, named);
+    const markErrors: FieldError[] =
+      fields.markedAnswered === true &&
+      !canBeUnanswered({
+        kind: fields.kind ?? before.kind,
+        direction: fields.direction ?? before.direction,
+        outcome: fields.outcome ?? before.outcome,
+      })
+        ? [
+            {
+              path: "/markedAnswered",
+              message:
+                "Only an outgoing email, or an outgoing call that reached nobody, can be Unanswered.",
+            },
+          ]
+        : [];
+    await checkInput(trx, company, fields, now, named, markErrors);
     if (!changesAnything(before, fields, named)) return before;
 
     await trx
@@ -154,6 +191,7 @@ export async function updateInteraction(
         ...(fields.outcome === undefined ? {} : { outcome: fields.outcome }),
         ...(fields.happenedAt === undefined ? {} : { happened_at: new Date(fields.happenedAt) }),
         ...(fields.summary === undefined ? {} : { summary: fields.summary }),
+        ...(fields.markedAnswered === undefined ? {} : { marked_answered: fields.markedAnswered }),
         version: sql`version + 1`,
         updated_at: sql`now()`,
       })
@@ -212,22 +250,232 @@ function interactionChanges(before: Interaction | null, after: Interaction): His
     (interaction?.users ?? []).map((user) => ({ id: user.id, name: user.displayName }));
   return [
     ...changedFields(INTERACTION_FIELDS, before, after),
+    // Every Interaction is logged unmarked, so only an edit lists whether it is marked answered.
+    ...(before !== null && before.markedAnswered !== after.markedAnswered
+      ? [
+          {
+            field: "markedAnswered",
+            old: String(before.markedAnswered),
+            new: String(after.markedAnswered),
+          },
+        ]
+      : []),
     ...people("contactPersons", contactPersons(before), contactPersons(after)),
     ...people("users", users(before), users(after)),
   ];
 }
 
 /**
- * An Interaction's History, newest first: 404 if there is no such Interaction of an active
- * Company. Every User reads it.
+ * An Interaction's History, newest first: 404 if there is no such Interaction. Every User reads an
+ * active one's; an archived one's only someone who may see archived records.
  */
 export async function interactionHistory(
   db: Db,
   id: string,
   query: HistoryQueryData,
+  visible: Visible,
 ): Promise<HistoryPage> {
-  if ((await findInteraction(db, id)) === undefined) throw notFound("The Interaction");
+  if ((await findInteraction(db, id, visible)) === undefined) {
+    throw notFound("The Interaction");
+  }
   return readHistory(db, { interactionId: id }, query);
+}
+
+/**
+ * Archives an active Interaction on its own: 404 if there is no such active Interaction, 409 if it
+ * is no longer at the version the client loaded. Its Company is locked first, as an edit locks
+ * it, so the Company can't be archived at the same moment.
+ */
+export async function archiveInteraction(
+  db: Db,
+  id: string,
+  { version, note }: InteractionArchiveData,
+  userId: string,
+): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    const company = await lockCompanyOf(trx, id);
+    const interaction = await trx
+      .selectFrom("interactions")
+      .select("version")
+      .where("id", "=", id)
+      .where("archived_at", "is", null)
+      .forUpdate()
+      .executeTakeFirst();
+    // No such Interaction, an archived one, or one of an archived Company (archived along with it).
+    if (company?.archived_at !== null || interaction === undefined) {
+      throw notFound("The Interaction");
+    }
+    if (interaction.version !== version) throw staleVersion();
+
+    await trx
+      .updateTable("interactions")
+      .set(archived("on its own"))
+      .where("id", "=", id)
+      .execute();
+    await recordChange(trx, {
+      record: { interactionId: id },
+      kind: "archived",
+      userId,
+      changes: [],
+      note,
+    });
+  });
+}
+
+/**
+ * Restores an archived Interaction: 404 if there is no such archived Interaction, 409
+ * (`company-archived`) while its Company is archived, whatever the version, and 409 if it is no
+ * longer at the version the client loaded. Restoring the Company restores those archived along
+ * with it.
+ */
+export async function restoreInteraction(
+  db: Db,
+  id: string,
+  { version, note }: InteractionArchiveData,
+  userId: string,
+): Promise<Interaction> {
+  return db.transaction().execute(async (trx) => {
+    const company = await lockCompanyOf(trx, id);
+    const interaction = await trx
+      .selectFrom("interactions")
+      .select("version")
+      .where("id", "=", id)
+      .where("archived_at", "is not", null)
+      .forUpdate()
+      .executeTakeFirst();
+    if (company === undefined || interaction === undefined) {
+      throw notArchived("The archived Interaction");
+    }
+    // Reloading wouldn't help while its Company is archived, so that is said first.
+    if (company.archived_at !== null) throw companyArchived(company.name);
+    if (interaction.version !== version) throw staleVersion();
+
+    await trx.updateTable("interactions").set(RESTORED).where("id", "=", id).execute();
+    await recordChange(trx, {
+      record: { interactionId: id },
+      kind: "restored",
+      userId,
+      changes: [],
+      note,
+    });
+    const restored = await findInteraction(trx, id);
+    if (restored === undefined) throw new Error("The restored Interaction could not be read back");
+    return restored;
+  });
+}
+
+/**
+ * Locks the Company of an Interaction, active or archived, so that it can't be archived or
+ * restored until the Interaction's change is made; undefined if there is no such Interaction.
+ * Interactions are locked after their Company, as logging, editing and archiving do.
+ */
+function lockCompanyOf(trx: Transaction<Database>, interactionId: string) {
+  return trx
+    .selectFrom("companies")
+    .select(["id", "name", "archived_at"])
+    .where("id", "=", (eb) =>
+      eb.selectFrom("interactions").select("company_id").where("id", "=", interactionId),
+    )
+    .forShare()
+    .executeTakeFirst();
+}
+
+/** What archiving sets on an Interaction: archived on its own, or along with its Company. */
+function archived(
+  how: "on its own" | "along with its Company",
+): UpdateObject<Database, "interactions"> {
+  return {
+    archived_at: sql`now()`,
+    archived_along_with_company: how === "along with its Company",
+    version: sql`version + 1`,
+    updated_at: sql`now()`,
+  };
+}
+
+/** What restoring sets on an Interaction. */
+const RESTORED: UpdateObject<Database, "interactions"> = {
+  archived_at: null,
+  archived_along_with_company: null,
+  version: sql`version + 1`,
+  updated_at: sql`now()`,
+};
+
+/**
+ * Archives the active Interactions of a Company being archived, each with an entry in its own
+ * History that points to the Company's. The caller has locked the Company.
+ */
+export async function archiveAlongWithCompany(cascade: CompanyCascade): Promise<void> {
+  const archivedIds = await cascade.trx
+    .updateTable("interactions")
+    .set(archived("along with its Company"))
+    .where("company_id", "=", cascade.companyId)
+    .where("archived_at", "is", null)
+    .returning("id")
+    .execute();
+  await recordCascade(
+    cascade,
+    "archived",
+    archivedIds.map(({ id }) => ({ interactionId: id })),
+  );
+}
+
+/**
+ * Restores the Interactions archived along with a Company being restored, each with an entry in
+ * its own History that points to the Company's. Those archived on their own stay archived. The
+ * caller has locked the Company.
+ */
+export async function restoreAlongWithCompany(cascade: CompanyCascade): Promise<void> {
+  const restoredIds = await cascade.trx
+    .updateTable("interactions")
+    .set(RESTORED)
+    .where("company_id", "=", cascade.companyId)
+    .where("archived_along_with_company", "=", true)
+    .returning("id")
+    .execute();
+  await recordCascade(
+    cascade,
+    "restored",
+    restoredIds.map(({ id }) => ({ interactionId: id })),
+  );
+}
+
+/**
+ * The archived Interactions, most recently archived first, with whether each was archived along
+ * with its Company and whether that Company is archived. For the Admins' Archived view.
+ */
+export async function listArchivedInteractions(
+  db: Db,
+  query: InteractionQueryData,
+): Promise<ArchivedInteractionPage> {
+  const rows = interactionRows(db, "archived");
+  const [page, count] = await Promise.all([
+    rows
+      .orderBy("i.archived_at", "desc")
+      .orderBy("i.id")
+      .limit(query.limit)
+      .offset(query.offset)
+      .execute(),
+    rows
+      .clearSelect()
+      .select(sql<number>`count(*)::int`.as("total"))
+      .executeTakeFirstOrThrow(),
+  ]);
+  const interactions = await withParticipants(db, page);
+  return {
+    items: page.map((row, index): ArchivedInteraction => {
+      const interaction = interactions[index];
+      if (interaction === undefined || row.archived_at === null) {
+        throw new Error("Expected an archived Interaction");
+      }
+      return {
+        ...interaction,
+        company: { ...interaction.company, archived: row.company_archived_at !== null },
+        archivedAt: row.archived_at.toISOString(),
+        archivedAlongWithCompany: row.archived_along_with_company === true,
+      };
+    }),
+    total: count.total,
+  };
 }
 
 /** Whether an edit changes anything of the Interaction. */
@@ -245,6 +493,7 @@ function changesAnything(
     differs(fields.direction, before.direction) ||
     differs(fields.outcome, before.outcome) ||
     differs(fields.summary, before.summary) ||
+    differs(fields.markedAnswered, before.markedAnswered) ||
     (fields.happenedAt !== undefined &&
       new Date(fields.happenedAt).getTime() !== new Date(before.happenedAt).getTime()) ||
     !sameIds(fields.contactPersonIds, named.contactPersonIds) ||
@@ -290,7 +539,8 @@ const NOBODY_NAMED: Named = { contactPersonIds: new Set(), userIds: new Set() };
  * Checks what is given of an Interaction being logged or edited, and answers 400 naming every
  * problem: Contact persons who are not active or don't work for the Company, Users who are not
  * active, and a moment in the future (by `now`, the server's clock). People in `named` are
- * already on the Interaction and may stay. Locks the people it checks.
+ * already on the Interaction and may stay. `otherErrors`, found by the caller, are named along
+ * with them. Locks the people it checks.
  */
 async function checkInput(
   trx: Transaction<Database>,
@@ -302,8 +552,10 @@ async function checkInput(
   },
   now: Date,
   named: Named,
+  otherErrors: readonly FieldError[] = [],
 ): Promise<void> {
   const errors = [
+    ...otherErrors,
     ...(input.contactPersonIds === undefined
       ? []
       : await contactPersonErrors(trx, company, input.contactPersonIds, named.contactPersonIds)),
@@ -447,6 +699,30 @@ export async function userInteractions(
 }
 
 /**
+ * The Unanswered Interactions, at any active Company, oldest first, so the longest waiting comes
+ * first: everyone's, or with `userId` those that User took part in (404 if there is no such User).
+ */
+export async function unansweredInteractions(
+  db: Db,
+  query: UnansweredQueryData,
+): Promise<InteractionPage> {
+  const { userId } = query;
+  let rows = interactionRows(db).where(isUnanswered);
+  if (userId !== undefined) {
+    const user = await db
+      .selectFrom("users")
+      .select("id")
+      .where("id", "=", userId)
+      .executeTakeFirst();
+    if (user === undefined) throw notFound("The User");
+    rows = rows.where("i.id", "in", (eb) =>
+      eb.selectFrom("interaction_users").select("interaction_id").where("user_id", "=", userId),
+    );
+  }
+  return readPage(db, rows, query, "oldest");
+}
+
+/**
  * Users by name, to choose from: the active ones, who can take part in an Interaction, or with
  * `includeDeactivated` everyone, such as to read a Deactivated User's Interactions.
  */
@@ -472,13 +748,18 @@ export async function listUsers(
 
 // ---------- Reading ----------
 
-/** Interactions of active Companies, with their Company's name. */
-function interactionRows(db: Db | Transaction<Database>) {
-  return db
+/**
+ * Which Interactions a read sees: the active ones, the archived ones, or any. Only those who may
+ * see archived records read archived ones.
+ */
+export type Visible = "active" | "archived" | "any";
+
+/** Interactions, with their Company's name and whether each is Unanswered. */
+function interactionRows(db: Db | Transaction<Database>, visible: Visible = "active") {
+  const rows = db
     .selectFrom("interactions as i")
     .innerJoin("companies as c", "c.id", "i.company_id")
-    .where("c.archived_at", "is", null)
-    .select([
+    .select((eb) => [
       "i.id",
       "i.company_id",
       "c.name as company_name",
@@ -487,20 +768,89 @@ function interactionRows(db: Db | Transaction<Database>) {
       "i.outcome",
       "i.happened_at",
       "i.summary",
+      "i.marked_answered",
       "i.created_at",
       "i.updated_at",
       "i.version",
+      "i.archived_at",
+      "i.archived_along_with_company",
+      "c.archived_at as company_archived_at",
+      // Postgres answers a boolean, never the 0 or 1 that SqlBool allows for other databases.
+      isUnanswered(eb).$castTo<boolean>().as("unanswered"),
     ]);
+  // Archiving a Company archives its Interactions, so an active one's Company is active too.
+  if (visible === "active") return rows.where("i.archived_at", "is", null);
+  if (visible === "archived") return rows.where("i.archived_at", "is not", null);
+  return rows;
 }
 
-/** One Interaction of an active Company, naming everyone in it; undefined if there is none. */
+/**
+ * Whether an Interaction with these facts can be Unanswered, and so be marked answered: an outgoing
+ * Email, or an outgoing Call that reached nobody. `isUnanswered` says the same in SQL; a test in
+ * `unanswered.test.ts` ties the two together.
+ */
+function canBeUnanswered(facts: Pick<Interaction, "kind" | "direction" | "outcome">): boolean {
+  return (
+    facts.direction === "outgoing" &&
+    (facts.kind === "email" || (facts.kind === "call" && facts.outcome === "not-reached"))
+  );
+}
+
+/** A query with the Interactions table as `i`. */
+type WithInteraction = Database & { i: Database["interactions"] };
+
+/**
+ * Whether the Interaction `i` is Unanswered (see GLOSSARY.md), worked out from the current facts
+ * on every read; the only place that says so. It is an active, outgoing Email, or an outgoing Call
+ * that reached nobody, not marked answered by hand, and no later incoming, reached, active
+ * Interaction of any kind, at any Company, involves any of the Contact persons it was aimed at.
+ * An archived Interaction is never Unanswered, and answers none.
+ */
+function isUnanswered(
+  eb: ExpressionBuilder<WithInteraction, "i">,
+): ExpressionWrapper<WithInteraction, "i", SqlBool> {
+  return eb.and([
+    eb("i.archived_at", "is", null),
+    eb("i.direction", "=", "outgoing"),
+    eb.or([
+      eb("i.kind", "=", "email"),
+      eb.and([eb("i.kind", "=", "call"), eb("i.outcome", "=", "not-reached")]),
+    ]),
+    eb("i.marked_answered", "=", false),
+    eb.not(
+      eb.exists(
+        eb
+          .selectFrom("interactions as answer")
+          .innerJoin(
+            "interaction_contact_persons as answer_cp",
+            "answer_cp.interaction_id",
+            "answer.id",
+          )
+          .innerJoin(
+            "interaction_contact_persons as aimed_at",
+            "aimed_at.contact_person_id",
+            "answer_cp.contact_person_id",
+          )
+          .select(eb.lit(1).as("one"))
+          .whereRef("aimed_at.interaction_id", "=", "i.id")
+          .where("answer.archived_at", "is", null)
+          .where("answer.direction", "=", "incoming")
+          .where("answer.outcome", "=", "reached")
+          .whereRef("answer.happened_at", ">", "i.happened_at"),
+      ),
+    ),
+  ]);
+}
+
+/** One Interaction, naming everyone in it; undefined if there is none it may see. */
 async function findInteraction(
   db: Db | Transaction<Database>,
   id: string,
+  visible: Visible = "active",
 ): Promise<Interaction | undefined> {
   const [interaction] = await withParticipants(
     db,
-    await interactionRows(db).where("i.id", "=", id).execute(),
+    await interactionRows(db, visible).where("i.id", "=", id).execute(),
   );
   return interaction;
 }
@@ -508,16 +858,18 @@ async function findInteraction(
 type InteractionRows = ReturnType<typeof interactionRows>;
 type InteractionRow = Awaited<ReturnType<InteractionRows["execute"]>>[number];
 
-/** One page of these Interactions, newest first by the moment each happened. */
+/** One page of these Interactions, newest (or oldest) first by the moment each happened. */
 async function readPage(
   db: Db,
   rows: InteractionRows,
   query: InteractionQueryData,
+  first: "newest" | "oldest" = "newest",
 ): Promise<InteractionPage> {
+  const direction = first === "newest" ? "desc" : "asc";
   const [items, count] = await Promise.all([
     rows
-      .orderBy("i.happened_at", "desc")
-      .orderBy("i.created_at", "desc")
+      .orderBy("i.happened_at", direction)
+      .orderBy("i.created_at", direction)
       .orderBy("i.id")
       .limit(query.limit)
       .offset(query.offset)
@@ -580,6 +932,8 @@ async function withParticipants(
     outcome: row.outcome,
     happenedAt: row.happened_at.toISOString(),
     summary: row.summary,
+    unanswered: row.unanswered,
+    markedAnswered: row.marked_answered,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     version: row.version,

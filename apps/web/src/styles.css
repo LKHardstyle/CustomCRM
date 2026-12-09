@@ -153,6 +153,15 @@ td {
   color: var(--muted);
   font-size: 0.9em;
 }
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8em;
+  font-weight: 600;
+  background: #f59e0b33;
+  border: 1px solid #f59e0b88;
+}
 .picker ul {
   list-style: none;
   padding: 0;

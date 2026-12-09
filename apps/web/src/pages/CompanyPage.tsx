@@ -1,18 +1,18 @@
 import type { Company, ContactPerson } from "@customcrm/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState, type ReactElement, type ReactNode } from "react";
+import { useState, type ReactElement } from "react";
 import { api, isApiProblem } from "../api.ts";
+import { ArchiveDialog } from "../components/ArchiveDialog.tsx";
 import { CompanyForm } from "../components/CompanyForm.tsx";
 import { CompanyPicker } from "../components/CompanyPicker.tsx";
 import { ContactPersonForm } from "../components/ContactPersonForm.tsx";
-import { Dialog } from "../components/Dialog.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
 import { HistoryList } from "../components/HistoryList.tsx";
 import { InteractionList } from "../components/InteractionList.tsx";
-import { NoteField, noteBody } from "../components/NoteField.tsx";
+import { noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
-import { failureMessage, toFailure } from "../forms.ts";
+import { toFailure } from "../forms.ts";
 import { useCanArchive } from "../signedInUser.ts";
 
 export function CompanyPage({ companyId }: { companyId: string }): ReactElement {
@@ -112,7 +112,10 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
             setArchiving(false);
           }}
         >
-          <p>{archivedAlongWithSentence(company.contactPersonCount)}</p>
+          <p>
+            {archivedAlongWithSentence(company.contactPersonCount)} Its Interactions are archived
+            along with it too.
+          </p>
         </ArchiveDialog>
       ) : null}
 
@@ -388,41 +391,4 @@ function archivedAlongWithSentence(count: number): string {
   return count === 1
     ? "1 Contact person is archived along with it."
     : `${String(count)} Contact persons are archived along with it.`;
-}
-
-/** Asks before archiving, with room for an optional note; keeps it open to show a failure. */
-function ArchiveDialog({
-  title,
-  archive,
-  onClose,
-  children,
-}: {
-  title: string;
-  archive: { mutate: (note: string) => void; isPending: boolean; error: unknown };
-  onClose: () => void;
-  children: ReactNode;
-}): ReactElement {
-  const [note, setNote] = useState("");
-  return (
-    <Dialog title={title}>
-      {children}
-      <NoteField value={note} onChange={setNote} />
-      <ErrorMessage message={failureMessage(archive.error)} />
-      <div className="actions">
-        <button
-          type="button"
-          className="danger"
-          disabled={archive.isPending}
-          onClick={() => {
-            archive.mutate(note);
-          }}
-        >
-          Archive
-        </button>
-        <button type="button" className="secondary" onClick={onClose}>
-          Cancel
-        </button>
-      </div>
-    </Dialog>
-  );
 }

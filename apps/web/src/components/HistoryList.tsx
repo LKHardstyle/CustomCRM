@@ -30,6 +30,7 @@ const FIELD_LABELS: Record<string, string> = {
   summary: "Summary",
   contactPersons: "Contact person",
   users: "User",
+  markedAnswered: "Marked answered",
 };
 
 const KIND_LABELS: Record<HistoryKind, string> = {

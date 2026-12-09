@@ -4,6 +4,7 @@ import {
   IDLE_EXPIRES_IN_HEADER,
   archivedCompanyPageSchema,
   archivedContactPersonPageSchema,
+  archivedInteractionPageSchema,
   companyPageSchema,
   companySchema,
   contactPersonPageSchema,
@@ -20,6 +21,7 @@ import {
   type Archive,
   type ArchivedCompanyPage,
   type ArchivedContactPersonPage,
+  type ArchivedInteractionPage,
   type Company,
   type CompanyCreate,
   type CompanyPage,
@@ -35,6 +37,7 @@ import {
   type HistoryPage,
   type HistoryQuery,
   type Interaction,
+  type InteractionArchive,
   type InteractionCreate,
   type InteractionPage,
   type InteractionQuery,
@@ -43,6 +46,7 @@ import {
   type Problem,
   type ProblemName,
   type SessionStatus,
+  type UnansweredQuery,
   type UserChoiceList,
   type UserChoiceQuery,
 } from "@customcrm/shared";
@@ -154,7 +158,7 @@ async function request<T extends z.ZodType>(
 }
 
 /** The query string of these parameters; those left out, and an empty search, are not sent. */
-function query(params: ListQuery | HistoryQuery | UserChoiceQuery): string {
+function query(params: ListQuery | HistoryQuery | UserChoiceQuery | UnansweredQuery): string {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(params)) {
     if (
@@ -273,6 +277,12 @@ export const api = {
       `/users/${encodeURIComponent(userId)}/interactions${query(params)}`,
       { signal },
     ),
+  /** The Unanswered Interactions, oldest first: everyone's, or those `userId` took part in. */
+  unansweredInteractions: (
+    params: UnansweredQuery,
+    signal?: AbortSignal,
+  ): Promise<InteractionPage> =>
+    request(interactionPageSchema, `/interactions/unanswered${query(params)}`, { signal }),
   updateInteraction: (id: string, body: InteractionUpdate): Promise<Interaction> =>
     request(interactionSchema, `/interactions/${encodeURIComponent(id)}`, {
       method: "PATCH",
@@ -301,6 +311,22 @@ export const api = {
   ): Promise<ArchivedContactPersonPage> =>
     request(archivedContactPersonPageSchema, `/archived/contact-persons${query(params)}`, {
       signal,
+    }),
+  listArchivedInteractions: (
+    params: InteractionQuery,
+    signal?: AbortSignal,
+  ): Promise<ArchivedInteractionPage> =>
+    request(archivedInteractionPageSchema, `/archived/interactions${query(params)}`, { signal }),
+  archiveInteraction: (id: string, body: InteractionArchive): Promise<null> =>
+    request(noContent, `/interactions/${encodeURIComponent(id)}/archive`, {
+      method: "POST",
+      body,
+    }),
+  /** Refused (`company-archived`) while its Company is archived. */
+  restoreInteraction: (id: string, body: InteractionArchive): Promise<Interaction> =>
+    request(interactionSchema, `/interactions/${encodeURIComponent(id)}/restore`, {
+      method: "POST",
+      body,
     }),
   restoreCompany: (id: string, body: CompanyRestore): Promise<Company> =>
     request(companySchema, `/companies/${encodeURIComponent(id)}/restore`, {
