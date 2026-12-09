@@ -155,7 +155,10 @@ export type InteractionQueryData = z.output<typeof interactionQuerySchema>;
 export const unansweredQuerySchema = interactionQuerySchema.extend({
   userId: idSchema.optional(),
 });
-/** What a client sends (as query-string parameters). */
+/**
+ * What a client sends (as query-string parameters). Written out, as `ListQuery` is: the schema's
+ * input type would accept anything as `limit` and `offset`, which it coerces.
+ */
 export interface UnansweredQuery extends InteractionQuery {
   userId?: string;
 }

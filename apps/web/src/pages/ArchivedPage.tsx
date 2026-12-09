@@ -26,7 +26,8 @@ const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle
 type Restored = { name: string } & (
   | { companyId: string }
   | { contactPersonId: string }
-  | { interactionAt: { id: string; name: string } }
+  /** For an Interaction, its Company, where it is listed again. */
+  | { interactionCompany: { id: string; name: string } }
 );
 
 /** The Admins' Archived view: archived records, their History, and restoring them. */
@@ -56,9 +57,9 @@ export function ArchivedPage(): ReactElement {
             <Link to="/companies/$companyId" params={{ companyId: restored.companyId }}>
               Open it
             </Link>
-          ) : "interactionAt" in restored ? (
-            <Link to="/companies/$companyId" params={{ companyId: restored.interactionAt.id }}>
-              Open {restored.interactionAt.name}
+          ) : "interactionCompany" in restored ? (
+            <Link to="/companies/$companyId" params={{ companyId: restored.interactionCompany.id }}>
+              Open {restored.interactionCompany.name}
             </Link>
           ) : (
             <Link
@@ -584,7 +585,7 @@ function RestoreInteractionDialog({
       onClose();
       onRestored({
         name: "The Interaction",
-        interactionAt: { id: company.id, name: company.name },
+        interactionCompany: { id: company.id, name: company.name },
       });
     },
   );
