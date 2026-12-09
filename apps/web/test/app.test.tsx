@@ -1714,6 +1714,37 @@ describe("Archived view", () => {
       expect(calls.find((c) => c.method === "POST")?.body).toEqual({ version: 2, note: "Right." });
     });
 
+    it("loads more archived Interactions on request, so every one can be restored", async () => {
+      const all = Array.from({ length: 3 }, (_, i) => ({
+        ...ARCHIVED_CALL,
+        id: crypto.randomUUID(),
+        summary: `Call ${String(i)}`,
+      }));
+      mockArchived({
+        "GET /api/archived/interactions": (url) => {
+          const offset = Number(url.searchParams.get("offset") ?? "0");
+          // Pages of two, as if the page size were two.
+          return Response.json({ items: all.slice(offset, offset + 2), total: all.length });
+        },
+      });
+      renderAt("/archived");
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("tab", { name: "Interactions" }));
+      const panel = await screen.findByRole("tabpanel", { name: "Interactions" });
+      expect(await within(panel).findAllByRole("listitem")).toHaveLength(2);
+
+      await user.click(within(panel).getByRole("button", { name: "Show more" }));
+      await vi.waitFor(() => {
+        expect(within(panel).getAllByRole("listitem")).toHaveLength(3);
+      });
+      expect(
+        calls
+          .filter((c) => c.path === "/api/archived/interactions")
+          .map((c) => new URLSearchParams(c.search).get("offset")),
+      ).toEqual(["0", "2"]);
+      expect(within(panel).queryByRole("button", { name: "Show more" })).toBeNull();
+    });
+
     it("sends an Admin to restore the Company first while it is archived", async () => {
       mockArchived({
         "GET /api/archived/interactions": () =>
