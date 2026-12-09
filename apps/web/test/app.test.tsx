@@ -1,6 +1,8 @@
 import {
   PROBLEM_STATUS,
   problemType,
+  type ArchivedCompany,
+  type ArchivedContactPerson,
   type Company,
   type ContactPerson,
   type HistoryEntry,
@@ -59,7 +61,11 @@ type Handler = (url: URL, init: RequestInit) => Response;
 /** An RFC 9457 problem answer, typed as the API types it. */
 function problem(
   name: ProblemName,
-  extra: { detail?: string; errors?: { path: string; message: string }[] } = {},
+  extra: {
+    detail?: string;
+    errors?: { path: string; message: string }[];
+    clash?: { record: "company" | "contact-person"; id: string; name: string };
+  } = {},
 ): Response {
   const status = PROBLEM_STATUS[name];
   return Response.json(
@@ -68,7 +74,7 @@ function problem(
   );
 }
 
-let calls: { method: string; path: string; body: unknown; headers: Headers }[];
+let calls: { method: string; path: string; search: string; body: unknown; headers: Headers }[];
 let leave: ReturnType<typeof vi.fn<(url: string) => void>>;
 
 /** Stubs the API. Unless a test says otherwise, Ada is signed in as an Admin. */
@@ -85,6 +91,7 @@ function mockApi(handlers: Record<string, Handler>): void {
       calls.push({
         method,
         path: url.pathname,
+        search: url.search,
         body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
         headers: new Headers(init.headers),
       });
@@ -411,6 +418,38 @@ describe("History", () => {
     expect(within(history).queryByRole("button", { name: "Show older changes" })).toBeNull();
   });
 
+  it("shows a restore into another Company as one entry, and restores along with a Company", async () => {
+    mockApi({
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}`]: () => Response.json(CONTACT_PERSON),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}/history`]: () =>
+        Response.json(
+          page(
+            [
+              entry({
+                kind: "restored",
+                changes: [{ field: "companyId", old: GLOBEX, new: COMPANY.id }],
+              }),
+              entry({
+                kind: "restored",
+                alongWithCompany: { companyId: GLOBEX, entryId: ARCHIVE_ENTRY },
+              }),
+            ],
+            { [GLOBEX]: "Globex", [COMPANY.id]: "Acme GmbH" },
+          ),
+        ),
+    });
+    renderAt(`/contact-persons/${CONTACT_PERSON.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "History" }));
+    const history = await screen.findByRole("tabpanel", { name: "History" });
+    const items = within(history).getAllByRole("listitem");
+    expect(items.map((item) => item.querySelector("h3")?.textContent)).toEqual([
+      "Restored, into Acme GmbH (was Globex) by Ada Lovelace",
+      "Restored along with Globex by Ada Lovelace",
+    ]);
+  });
+
   it("links each Contact person on a Company page to their own page", async () => {
     mockApi({
       [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
@@ -421,6 +460,205 @@ describe("History", () => {
     expect((await screen.findByRole("link", { name: "Ada Lovelace" })).getAttribute("href")).toBe(
       `/contact-persons/${CONTACT_PERSON.id}`,
     );
+  });
+});
+
+describe("Archived view", () => {
+  const ARCHIVED_COMPANY: ArchivedCompany = {
+    id: COMPANY.id,
+    name: "Acme GmbH",
+    city: "Berlin",
+    archivedAt: "2026-12-08T09:00:00.000Z",
+    contactPersonsAlongWith: 2,
+    version: 2,
+  };
+  const INITECH = { id: "77777777-7777-4777-8777-777777777777", name: "Initech" };
+  const ARCHIVED_ADA: ArchivedContactPerson = {
+    id: CONTACT_PERSON.id,
+    firstName: "Ada",
+    lastName: "Lovelace",
+    email: "ada@example.com",
+    jobTitle: "Engineer",
+    archivedAt: "2026-12-08T09:00:00.000Z",
+    archivedAlongWithCompany: false,
+    company: { id: COMPANY.id, name: "Acme GmbH", archived: false },
+    version: 2,
+  };
+
+  function mockArchived(handlers: Record<string, Handler> = {}): void {
+    mockApi({
+      "GET /api/archived/companies": () => Response.json({ items: [ARCHIVED_COMPANY], total: 1 }),
+      "GET /api/archived/contact-persons": () => Response.json({ items: [ARCHIVED_ADA], total: 1 }),
+      ...handlers,
+    });
+  }
+
+  it("is linked for an Admin, and lists archived Companies, searchable", async () => {
+    mockArchived();
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Archived" }));
+
+    const row = await screen.findByRole("listitem", { name: "Acme GmbH" });
+    expect(row.textContent).toContain("Berlin");
+    expect(row.textContent).toContain("2 Contact persons archived along with it");
+
+    await user.type(screen.getByRole("searchbox", { name: "Search archived companies" }), "acme");
+    await vi.waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.path === "/api/archived/companies" &&
+            new URLSearchParams(c.search).get("search") === "acme",
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it("shows an archived record's History, so an Admin sees who archived it", async () => {
+    mockArchived({
+      [`GET /api/companies/${COMPANY.id}/history`]: () =>
+        Response.json({
+          startsAt: "2026-12-01T12:00:00.000Z",
+          items: [
+            {
+              id: crypto.randomUUID(),
+              kind: "archived",
+              at: "2026-12-08T09:00:00.000Z",
+              author: { id: ADA.id, displayName: "Grace Hopper", deactivated: false },
+              changes: [],
+              alongWithCompany: null,
+              contactPersons: [],
+            },
+          ],
+          total: 1,
+          companyNames: {},
+        }),
+    });
+    renderAt("/archived");
+    const user = userEvent.setup();
+    const row = await screen.findByRole("listitem", { name: "Acme GmbH" });
+    await user.click(within(row).getByRole("button", { name: "History" }));
+    expect(await within(row).findByText("Archived by Grace Hopper")).toBeDefined();
+  });
+
+  it("restores a Company and those archived along with it, sending the loaded version", async () => {
+    mockArchived({
+      [`POST /api/companies/${COMPANY.id}/restore`]: () =>
+        Response.json({ ...COMPANY, version: 3 }),
+    });
+    renderAt("/archived");
+    const user = userEvent.setup();
+    const row = await screen.findByRole("listitem", { name: "Acme GmbH" });
+    await user.click(within(row).getByRole("button", { name: "Restore" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Restore Acme GmbH?" });
+    expect(dialog.textContent).toContain("2 Contact persons archived along with it");
+    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+
+    expect(await screen.findByRole("status")).toHaveProperty(
+      "textContent",
+      "Acme GmbH was restored. Open it",
+    );
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ version: 2 });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says which active record a restore clashes with, and links to it", async () => {
+    const detail =
+      'An active company is already called "ACME GmbH". Rename or archive it, then restore this one.';
+    mockArchived({
+      [`POST /api/companies/${COMPANY.id}/restore`]: () =>
+        problem("restore-clash", {
+          detail,
+          clash: { record: "company", id: INITECH.id, name: "ACME GmbH" },
+        }),
+    });
+    renderAt("/archived");
+    const user = userEvent.setup();
+    const row = await screen.findByRole("listitem", { name: "Acme GmbH" });
+    await user.click(within(row).getByRole("button", { name: "Restore" }));
+    const dialog = screen.getByRole("dialog", { name: "Restore Acme GmbH?" });
+    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+
+    expect((await within(dialog).findByRole("alert")).textContent).toContain(detail);
+    expect(within(dialog).getByRole("link", { name: "Open ACME GmbH" }).getAttribute("href")).toBe(
+      `/companies/${INITECH.id}`,
+    );
+  });
+
+  it("restores a Contact person into their own active Company", async () => {
+    mockArchived({
+      [`POST /api/contact-persons/${CONTACT_PERSON.id}/restore`]: () =>
+        Response.json({ ...CONTACT_PERSON, version: 3 }),
+    });
+    renderAt("/archived");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Contact persons" }));
+    const row = await screen.findByRole("listitem", { name: "Ada Lovelace" });
+    expect(row.textContent).toContain("Acme GmbH");
+    await user.click(within(row).getByRole("button", { name: "Restore" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Restore Ada Lovelace into Acme GmbH?" });
+    expect(within(dialog).queryByRole("searchbox")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+    expect((await screen.findByRole("status")).textContent).toContain("Ada Lovelace was restored");
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({ version: 2 });
+  });
+
+  it("asks for an active Company when theirs is archived", async () => {
+    mockArchived({
+      "GET /api/archived/contact-persons": () =>
+        Response.json({
+          items: [
+            {
+              ...ARCHIVED_ADA,
+              archivedAlongWithCompany: true,
+              company: { ...ARCHIVED_ADA.company, archived: true },
+            },
+          ],
+          total: 1,
+        }),
+      "GET /api/companies": () => Response.json({ items: [{ ...COMPANY, ...INITECH }], total: 1 }),
+      [`POST /api/contact-persons/${CONTACT_PERSON.id}/restore`]: () =>
+        Response.json({ ...CONTACT_PERSON, companyId: INITECH.id, version: 3 }),
+    });
+    renderAt("/archived");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Contact persons" }));
+    const row = await screen.findByRole("listitem", { name: "Ada Lovelace" });
+    expect(row.textContent).toContain("archived along with Acme GmbH");
+    await user.click(within(row).getByRole("button", { name: "Restore" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Restore Ada Lovelace" });
+    expect(dialog.textContent).toContain("Acme GmbH is archived");
+    // Nothing to restore into yet.
+    expect(within(dialog).queryByRole("button", { name: /^Restore/ })).toBeNull();
+    await user.type(within(dialog).getByRole("searchbox", { name: "Restore into company" }), "ini");
+    await user.click(await within(dialog).findByRole("button", { name: "Initech" }));
+    await user.click(within(dialog).getByRole("button", { name: "Restore into Initech" }));
+
+    expect((await screen.findByRole("status")).textContent).toContain("Ada Lovelace was restored");
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+      version: 2,
+      companyId: INITECH.id,
+    });
+  });
+
+  it("shows a Member neither the Archived view nor Restore buttons", async () => {
+    mockArchived({
+      "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
+      "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }),
+    });
+    renderAt("/");
+    await screen.findByRole("link", { name: "Acme GmbH" });
+    expect(screen.queryByRole("link", { name: "Archived" })).toBeNull();
+
+    cleanup();
+    renderAt("/archived");
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Only an Admin/);
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+    expect(calls.some((c) => c.path.startsWith("/api/archived"))).toBe(false);
   });
 });
 

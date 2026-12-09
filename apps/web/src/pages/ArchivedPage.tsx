@@ -1,0 +1,478 @@
+import type { ArchivedCompany, ArchivedContactPerson } from "@customcrm/shared";
+import { isProblem } from "@customcrm/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { useId, useState, type ReactElement, type ReactNode } from "react";
+import { api, ApiError, isApiProblem } from "../api.ts";
+import { CompanyPicker } from "../components/CompanyPicker.tsx";
+import { ErrorMessage } from "../components/ErrorMessage.tsx";
+import { HistoryList } from "../components/HistoryList.tsx";
+import { Tabs } from "../components/Tabs.tsx";
+import { toFailure } from "../forms.ts";
+import { useCanArchive } from "../signedInUser.ts";
+import { useDebounced } from "../useDebounced.ts";
+
+/** Records loaded at a time; the API allows up to 100. */
+const PAGE_SIZE = 50;
+
+const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
+
+/** What was just restored, with a link to it. */
+type Restored = { name: string } & ({ companyId: string } | { contactPersonId: string });
+
+/** The Admins' Archived view: archived records, their History, and restoring them. */
+export function ArchivedPage(): ReactElement {
+  const canRestore = useCanArchive();
+  const [restored, setRestored] = useState<Restored | undefined>();
+
+  if (!canRestore) {
+    return (
+      <section>
+        <h1>Archived</h1>
+        <ErrorMessage message="Only an Admin can see archived records and restore them." />
+        <Link to="/">Back to companies</Link>
+      </section>
+    );
+  }
+
+  return (
+    <section>
+      <header className="page-header">
+        <h1>Archived</h1>
+      </header>
+      {restored === undefined ? null : (
+        <p role="status">
+          {restored.name} was restored.{" "}
+          {"companyId" in restored ? (
+            <Link to="/companies/$companyId" params={{ companyId: restored.companyId }}>
+              Open it
+            </Link>
+          ) : (
+            <Link
+              to="/contact-persons/$contactPersonId"
+              params={{ contactPersonId: restored.contactPersonId }}
+            >
+              Open it
+            </Link>
+          )}
+        </p>
+      )}
+      <Tabs
+        tabs={[
+          {
+            label: "Companies",
+            content: () => <ArchivedCompanies onRestored={setRestored} />,
+          },
+          {
+            label: "Contact persons",
+            content: () => <ArchivedContactPersons onRestored={setRestored} />,
+          },
+        ]}
+      />
+    </section>
+  );
+}
+
+function SearchBox({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}): ReactElement {
+  return (
+    <label className="search">
+      <span className="visually-hidden">{label}</span>
+      <input
+        type="search"
+        placeholder="Search"
+        value={value}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+      />
+    </label>
+  );
+}
+
+function ArchivedCompanies({
+  onRestored,
+}: {
+  onRestored: (restored: Restored) => void;
+}): ReactElement {
+  const [search, setSearch] = useState("");
+  const debounced = useDebounced(search);
+  const companies = useQuery({
+    queryKey: ["archived", "companies", { search: debounced }],
+    queryFn: ({ signal }) =>
+      api.listArchivedCompanies({ search: debounced, limit: PAGE_SIZE }, signal),
+    placeholderData: (previous) => previous,
+  });
+
+  return (
+    <>
+      <SearchBox label="Search archived companies" value={search} onChange={setSearch} />
+      <ErrorMessage
+        message={companies.isError ? "Could not load archived companies." : undefined}
+      />
+      <ul className="archived">
+        {companies.data?.items.map((company) => (
+          <ArchivedItem
+            key={company.id}
+            name={company.name}
+            summary={<CompanySummary company={company} />}
+            history={() => <HistoryList companyId={company.id} />}
+            dialog={(close) => (
+              <RestoreCompanyDialog company={company} onClose={close} onRestored={onRestored} />
+            )}
+          />
+        ))}
+      </ul>
+      <ListNotice page={companies.data} empty="No archived companies found." />
+    </>
+  );
+}
+
+function CompanySummary({ company }: { company: ArchivedCompany }): ReactElement {
+  return (
+    <div className="muted">
+      {[
+        company.city,
+        `archived ${moment.format(new Date(company.archivedAt))}`,
+        alongWith(company.contactPersonsAlongWith),
+      ]
+        .filter((part) => part !== null && part !== "")
+        .join(" · ")}
+    </div>
+  );
+}
+
+function alongWith(count: number): string {
+  if (count === 0) return "";
+  return count === 1
+    ? "1 Contact person archived along with it"
+    : `${String(count)} Contact persons archived along with it`;
+}
+
+function ArchivedContactPersons({
+  onRestored,
+}: {
+  onRestored: (restored: Restored) => void;
+}): ReactElement {
+  const [search, setSearch] = useState("");
+  const debounced = useDebounced(search);
+  const contactPersons = useQuery({
+    queryKey: ["archived", "contact-persons", { search: debounced }],
+    queryFn: ({ signal }) =>
+      api.listArchivedContactPersons({ search: debounced, limit: PAGE_SIZE }, signal),
+    placeholderData: (previous) => previous,
+  });
+
+  return (
+    <>
+      <SearchBox label="Search archived Contact persons" value={search} onChange={setSearch} />
+      <ErrorMessage
+        message={contactPersons.isError ? "Could not load archived Contact persons." : undefined}
+      />
+      <ul className="archived">
+        {contactPersons.data?.items.map((contactPerson) => (
+          <ArchivedItem
+            key={contactPerson.id}
+            name={`${contactPerson.firstName} ${contactPerson.lastName}`}
+            summary={<ContactPersonSummary contactPerson={contactPerson} />}
+            history={() => <HistoryList contactPersonId={contactPerson.id} />}
+            dialog={(close) => (
+              <RestoreContactPersonDialog
+                contactPerson={contactPerson}
+                onClose={close}
+                onRestored={onRestored}
+              />
+            )}
+          />
+        ))}
+      </ul>
+      <ListNotice page={contactPersons.data} empty="No archived Contact persons found." />
+    </>
+  );
+}
+
+function ContactPersonSummary({
+  contactPerson,
+}: {
+  contactPerson: ArchivedContactPerson;
+}): ReactElement {
+  const { company } = contactPerson;
+  const archived = moment.format(new Date(contactPerson.archivedAt));
+  return (
+    <div className="muted">
+      {[contactPerson.jobTitle, contactPerson.email]
+        .filter((part) => part !== null)
+        .concat(
+          contactPerson.archivedAlongWithCompany
+            ? `archived along with ${company.name} ${archived}`
+            : `at ${company.name}${company.archived ? " (archived)" : ""}, archived ${archived}`,
+        )
+        .join(" · ")}
+    </div>
+  );
+}
+
+/** Says when a list is empty, or shows only the most recent records. */
+function ListNotice({
+  page,
+  empty,
+}: {
+  page: { items: unknown[]; total: number } | undefined;
+  empty: string;
+}): ReactElement | null {
+  if (page === undefined) return null;
+  if (page.total === 0) return <p>{empty}</p>;
+  if (page.total > page.items.length) {
+    return (
+      <p>
+        Showing the {page.items.length} most recently archived of {page.total}. Search to find
+        others.
+      </p>
+    );
+  }
+  return null;
+}
+
+/** One archived record: its name, a summary, its History on request, and a Restore button. */
+function ArchivedItem({
+  name,
+  summary,
+  history,
+  dialog,
+}: {
+  name: string;
+  summary: ReactNode;
+  history: () => ReactNode;
+  dialog: (close: () => void) => ReactNode;
+}): ReactElement {
+  const nameId = useId();
+  const [showHistory, setShowHistory] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+
+  return (
+    <li className="card" aria-labelledby={nameId}>
+      <div className="contact-person">
+        <div>
+          <strong id={nameId}>{name}</strong>
+          {summary}
+        </div>
+        <div className="actions">
+          <button
+            type="button"
+            className="secondary"
+            aria-expanded={showHistory}
+            onClick={() => {
+              setShowHistory(!showHistory);
+            }}
+          >
+            History
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRestoring(true);
+            }}
+          >
+            Restore
+          </button>
+        </div>
+      </div>
+      {showHistory ? history() : null}
+      {restoring
+        ? dialog(() => {
+            setRestoring(false);
+          })
+        : null}
+    </li>
+  );
+}
+
+/** Restores a record: invalidates everything that may show it, and reports a failure. */
+function useRestore<T>(
+  restore: () => Promise<T>,
+  onRestored: () => void,
+): {
+  mutate: () => void;
+  isPending: boolean;
+  error: unknown;
+} {
+  const queryClient = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: restore,
+    onSuccess: async () => {
+      onRestored();
+      await Promise.all(
+        ["archived", "companies", "company", "contact-persons", "contact-person", "history"].map(
+          (key) => queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
+    },
+    onError: async (err) => {
+      // Someone else changed it, or restored it, meanwhile: show the list as it is now.
+      if (isApiProblem(err, "stale-version") || isApiProblem(err, "not-found")) {
+        await queryClient.invalidateQueries({ queryKey: ["archived"] });
+      }
+    },
+  });
+  return {
+    mutate: () => {
+      mutation.mutate();
+    },
+    isPending: mutation.isPending,
+    error: mutation.error,
+  };
+}
+
+/** Why a restore failed. A clash names the active record, with a link to sort it out. */
+function RestoreFailure({ error }: { error: unknown }): ReactElement | null {
+  if (error === null || error === undefined) return null;
+  const problem = error instanceof ApiError ? error.problem : undefined;
+  if (isProblem(problem, "restore-clash")) {
+    const { clash } = problem;
+    return (
+      <div role="alert" className="error">
+        <p>{problem.detail}</p>
+        {clash.record === "company" ? (
+          <Link to="/companies/$companyId" params={{ companyId: clash.id }}>
+            Open {clash.name}
+          </Link>
+        ) : (
+          <Link to="/contact-persons/$contactPersonId" params={{ contactPersonId: clash.id }}>
+            Open {clash.name}
+          </Link>
+        )}
+      </div>
+    );
+  }
+  const failure = toFailure(error);
+  return <ErrorMessage message={failure.message ?? Object.values(failure.fields)[0]} />;
+}
+
+function Dialog({ title, children }: { title: string; children: ReactNode }): ReactElement {
+  const titleId = useId();
+  return (
+    <div className="overlay">
+      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="card dialog">
+        <h2 id={titleId}>{title}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function RestoreCompanyDialog({
+  company,
+  onClose,
+  onRestored,
+}: {
+  company: ArchivedCompany;
+  onClose: () => void;
+  onRestored: (restored: Restored) => void;
+}): ReactElement {
+  const restore = useRestore(
+    () => api.restoreCompany(company.id, { version: company.version }),
+    () => {
+      onClose();
+      onRestored({ name: company.name, companyId: company.id });
+    },
+  );
+  const along = alongWith(company.contactPersonsAlongWith);
+
+  return (
+    <Dialog title={`Restore ${company.name}?`}>
+      <p>
+        {along === ""
+          ? "No Contact persons were archived along with it."
+          : `The ${along} come back too.`}{" "}
+        Contact persons archived on their own stay archived.
+      </p>
+      <RestoreFailure error={restore.error} />
+      <div className="actions">
+        <button type="button" disabled={restore.isPending} onClick={restore.mutate}>
+          Restore
+        </button>
+        <button type="button" className="secondary" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+function RestoreContactPersonDialog({
+  contactPerson,
+  onClose,
+  onRestored,
+}: {
+  contactPerson: ArchivedContactPerson;
+  onClose: () => void;
+  onRestored: (restored: Restored) => void;
+}): ReactElement {
+  const name = `${contactPerson.firstName} ${contactPerson.lastName}`;
+  const { company } = contactPerson;
+  // Their own Company if it's active; otherwise the Admin chooses an active one.
+  const [chosen, setChosen] = useState<{ id: string; name: string } | undefined>();
+  const restore = useRestore(
+    () =>
+      api.restoreContactPerson(contactPerson.id, {
+        version: contactPerson.version,
+        ...(chosen === undefined ? {} : { companyId: chosen.id }),
+      }),
+    () => {
+      onClose();
+      onRestored({ name, contactPersonId: contactPerson.id });
+    },
+  );
+
+  const actions = (label: string): ReactElement => (
+    <div className="actions">
+      <button type="button" disabled={restore.isPending} onClick={restore.mutate}>
+        {label}
+      </button>
+      <button type="button" className="secondary" onClick={onClose}>
+        Cancel
+      </button>
+    </div>
+  );
+
+  if (!company.archived) {
+    return (
+      <Dialog title={`Restore ${name} into ${company.name}?`}>
+        <p>They come back at {company.name}, where they worked before.</p>
+        <RestoreFailure error={restore.error} />
+        {actions("Restore")}
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog title={`Restore ${name}`}>
+      <p>
+        {company.name} is archived. Choose an active company to restore {name} into.
+      </p>
+      <CompanyPicker
+        label="Restore into company"
+        onPick={(id, companyName) => {
+          setChosen({ id, name: companyName });
+        }}
+      />
+      <RestoreFailure error={restore.error} />
+      {chosen === undefined ? (
+        <div className="actions">
+          <button type="button" className="secondary" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        actions(`Restore into ${chosen.name}`)
+      )}
+    </Dialog>
+  );
+}

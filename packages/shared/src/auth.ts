@@ -18,7 +18,10 @@ export function roleIncludes(role: Role, required: Role): boolean {
   return ROLE_INCLUDES[role].includes(required);
 }
 
-/** Archiving can't easily be undone, so it needs the Admin Role. */
+/**
+ * Archiving can't easily be undone, so it needs the Admin Role. So do the Archived view and
+ * restoring archived records.
+ */
 export const ARCHIVE_ROLE: Role = "admin";
 
 /** The signed-in User, as the API shows them. */

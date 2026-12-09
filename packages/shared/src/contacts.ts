@@ -167,3 +167,50 @@ export const contactPersonPageSchema = pageSchema(contactPersonSchema);
 export type ContactPersonPage = z.infer<typeof contactPersonPageSchema>;
 
 export const idParamsSchema = z.strictObject({ id: idSchema });
+
+// ---------- Archived records and restoring them ----------
+
+/** An archived Company, as the Admins' Archived view lists it. */
+export const archivedCompanySchema = z.object({
+  id: idSchema,
+  name: z.string(),
+  city: z.string().nullable(),
+  archivedAt: z.iso.datetime({ offset: true }),
+  /** The Contact persons archived along with it, who are restored along with it. */
+  contactPersonsAlongWith: z.number().int().min(0),
+  version: versionSchema,
+});
+export type ArchivedCompany = z.infer<typeof archivedCompanySchema>;
+export const archivedCompanyPageSchema = pageSchema(archivedCompanySchema);
+export type ArchivedCompanyPage = z.infer<typeof archivedCompanyPageSchema>;
+
+/** An archived Contact person, as the Admins' Archived view lists them. */
+export const archivedContactPersonSchema = z.object({
+  id: idSchema,
+  firstName: z.string(),
+  lastName: z.string(),
+  email: z.string().nullable(),
+  jobTitle: z.string().nullable(),
+  archivedAt: z.iso.datetime({ offset: true }),
+  /** Archived along with their Company (true) or on their own (false). */
+  archivedAlongWithCompany: z.boolean(),
+  /** Their Company. If it is archived too, restoring them needs another, active Company. */
+  company: z.object({ id: idSchema, name: z.string(), archived: z.boolean() }),
+  version: versionSchema,
+});
+export type ArchivedContactPerson = z.infer<typeof archivedContactPersonSchema>;
+export const archivedContactPersonPageSchema = pageSchema(archivedContactPersonSchema);
+export type ArchivedContactPersonPage = z.infer<typeof archivedContactPersonPageSchema>;
+
+/** Restores an archived Company, with the Contact persons archived along with it. */
+export const companyRestoreSchema = z.strictObject({ version: versionSchema });
+export type CompanyRestore = z.infer<typeof companyRestoreSchema>;
+
+/**
+ * Restores an archived Contact person. `companyId` is the active Company to restore them into:
+ * required when their own Company is archived, refused when it is active (they go back there).
+ */
+export const contactPersonRestoreSchema = companyRestoreSchema.extend({
+  companyId: idSchema.optional(),
+});
+export type ContactPersonRestore = z.infer<typeof contactPersonRestoreSchema>;

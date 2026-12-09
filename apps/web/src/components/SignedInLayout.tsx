@@ -1,4 +1,4 @@
-import { roleLabels } from "@customcrm/shared";
+import { ARCHIVE_ROLE, roleIncludes, roleLabels } from "@customcrm/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useId, type ReactElement } from "react";
@@ -80,6 +80,7 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
         <Link to="/" className="brand">
           CustomCRM
         </Link>
+        {roleIncludes(user.role, ARCHIVE_ROLE) ? <Link to="/archived">Archived</Link> : null}
         <span className="who">
           <span>{user.displayName}</span>
           <span className="role">{roleLabels[user.role]}</span>

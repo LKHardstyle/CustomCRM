@@ -5,10 +5,20 @@
 - A **company** has any number of **Contact persons**.
 - A Contact person works for **exactly one** company. A job change moves the Contact person to the new company (`PATCH /api/contact-persons/:id` with `companyId`).
 - Nothing is deleted. Companies and Contact persons are **archived** and disappear from the app, but the data stays in the database. Archiving a company archives all its active Contact persons in the same transaction. Each archived Contact person records whether they were archived on their own or along with their company; for those archived before History, migration 0004 inferred it from the matching `archived_at`. For now, GDPR deletion requests are handled by archiving.
-- Only an **Admin** may archive, because archiving can't easily be undone. A **Member** gets `403 Forbidden`, and the web app doesn't show them archive buttons. Everything else here is open to both Roles.
+- Only an **Admin** may archive, because archiving can't easily be undone. A **Member** gets `403 Forbidden`, and the web app doesn't show them archive buttons. Restoring and the Archived view are Admin-only too (see below). Everything else here is open to both Roles.
 - Active company names are unique (case-insensitive). An archived company's name can be reused.
 - Active email addresses are unique across all Contact persons.
 - Contact persons can only be added to, or moved to, an active company. The company row is locked during this, so it cannot be archived at the same moment.
+
+## Restoring
+
+Archived records can be **restored**: brought back into use. Only an Admin may restore; a Member gets `403 Forbidden`, and the web app shows them neither the Archived view nor Restore buttons.
+
+- The **Archived view** lists archived companies and archived Contact persons, most recently archived first and searchable. An Admin can read each one's History there, to see who archived it, before restoring it.
+- Restoring a **company** also restores the Contact persons archived along with it, in one transaction: all of them or none. Contact persons archived on their own stay archived.
+- A **Contact person** is always restored into an active company. If their own company is active, they go back there and choosing another is refused (`400`); restore them, then move them. If their company is archived, the Admin must choose an active company (`400` without one, `404` if the chosen one isn't active).
+- A restore that would clash with an active record (a company with the same name, or a Contact person with the same email address, including one coming back along with a company) is refused with `409 Conflict` (`restore-clash`). The problem names the active record it clashes with, and nothing is restored: sort out the clash first.
+- Restores send the `version` the client loaded, like every update; a stale one gets `409`.
 
 ## Concurrent edits
 
@@ -18,8 +28,8 @@ Every record has a `version`. Updates and archives must send the version the cli
 
 Every company and Contact person has a **History**: each change, who made it (a Deactivated User keeps their name, marked as no longer having access), when, and the old and new value of each changed field. Reads, searches and sign-ins are not recorded, and technical fields (`version`, timestamps) are never listed.
 
-- Recorded: creation, edits, a Contact person's move to another company (one entry, with anything else changed in the same request) and archiving. An edit that changes nothing records nothing.
-- A company's History holds only its own changes. Its archive entry lists the Contact persons archived along with it; each of them gets an entry in their own History that points to the company's.
+- Recorded: creation, edits, a Contact person's move to another company (one entry, with anything else changed in the same request), archiving and restoring. An edit that changes nothing records nothing. Restoring a Contact person into a different company is one restore entry that lists the company as changed ("Restored, into Initech (was Globex)"), not a restore plus a move.
+- A company's History holds only its own changes. Its archive and restore entries list the Contact persons archived or restored along with it; each of them gets an entry in their own History that points to the company's.
 - Each entry is written in the same transaction as its change: a change fails if its entry can't be written, and a failed change leaves no entry.
 - Nobody can change or remove an entry, Admins included: a database trigger refuses `UPDATE` and `DELETE` (ADR 0005).
 - History started empty when migration 0004 ran; the API reports that moment as `startsAt` and the web app says "History starts on <date>". No entries were invented for earlier changes.
@@ -29,20 +39,24 @@ Every company and Contact person has a **History**: each change, who made it (a 
 
 Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/contacts/routes.ts`.
 
-| Method | Path                                 | Role   | Purpose                                               |
-| ------ | ------------------------------------ | ------ | ----------------------------------------------------- |
-| GET    | `/api/companies`                     | Member | List active companies (`search`, `limit`, `offset`)   |
-| POST   | `/api/companies`                     | Member | Create a company                                      |
-| GET    | `/api/companies/:id`                 | Member | Read a company (with `contactPersonCount`)            |
-| PATCH  | `/api/companies/:id`                 | Member | Update a company (`version` required)                 |
-| POST   | `/api/companies/:id/archive`         | Admin  | Archive a company and its Contact persons             |
-| GET    | `/api/companies/:id/history`         | Member | A company's History (`limit`, `offset`), newest first |
-| GET    | `/api/companies/:id/contact-persons` | Member | List a company's Contact persons                      |
-| POST   | `/api/companies/:id/contact-persons` | Member | Add a Contact person                                  |
-| GET    | `/api/contact-persons/:id`           | Member | Read a Contact person                                 |
-| PATCH  | `/api/contact-persons/:id`           | Member | Update or move a Contact person (`version` required)  |
-| POST   | `/api/contact-persons/:id/archive`   | Admin  | Archive a Contact person                              |
-| GET    | `/api/contact-persons/:id/history`   | Member | A Contact person's History (`limit`, `offset`)        |
+| Method | Path                                 | Role   | Purpose                                                                        |
+| ------ | ------------------------------------ | ------ | ------------------------------------------------------------------------------ |
+| GET    | `/api/companies`                     | Member | List active companies (`search`, `limit`, `offset`)                            |
+| POST   | `/api/companies`                     | Member | Create a company                                                               |
+| GET    | `/api/companies/:id`                 | Member | Read a company (with `contactPersonCount`)                                     |
+| PATCH  | `/api/companies/:id`                 | Member | Update a company (`version` required)                                          |
+| POST   | `/api/companies/:id/archive`         | Admin  | Archive a company and its Contact persons                                      |
+| GET    | `/api/companies/:id/history`         | Member | A company's History (`limit`, `offset`), newest first                          |
+| GET    | `/api/companies/:id/contact-persons` | Member | List a company's Contact persons                                               |
+| POST   | `/api/companies/:id/contact-persons` | Member | Add a Contact person                                                           |
+| GET    | `/api/contact-persons/:id`           | Member | Read a Contact person                                                          |
+| PATCH  | `/api/contact-persons/:id`           | Member | Update or move a Contact person (`version` required)                           |
+| POST   | `/api/contact-persons/:id/archive`   | Admin  | Archive a Contact person                                                       |
+| GET    | `/api/contact-persons/:id/history`   | Member | A Contact person's History (`limit`, `offset`)                                 |
+| POST   | `/api/companies/:id/restore`         | Admin  | Restore a company and its Contact persons archived along with it (`version`)   |
+| POST   | `/api/contact-persons/:id/restore`   | Admin  | Restore a Contact person (`version`, `companyId` if their company is archived) |
+| GET    | `/api/archived/companies`            | Admin  | List archived companies (`search`, `limit`, `offset`)                          |
+| GET    | `/api/archived/contact-persons`      | Admin  | List archived Contact persons (`search`, `limit`, `offset`)                    |
 
 Errors are RFC 9457 problem responses; validation errors list the offending fields. Any route may answer `503 Service Unavailable` while Entra can't be reached for the recheck (see below); the session is kept, so trying again later works.
 
@@ -56,5 +70,5 @@ Sign-in through Entra ID has landed (ADR 0002), so the API no longer has to stay
 
 ## Not yet
 
-- Restoring archived records, the Admins' Archived view, and notes on archiving and restoring (#35).
-- True erasure for GDPR (#34).
+- Notes on archiving and restoring (#38).
+- True erasure for GDPR, including History entries (#34).
