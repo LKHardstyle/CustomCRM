@@ -114,6 +114,15 @@ export const restoreClash = (
     clash,
   });
 
+/** An Interaction can't be restored on its own while its Company is archived. */
+export const companyArchived = (companyName: string): HttpProblem =>
+  new HttpProblem({
+    type: problemType("company-archived"),
+    title: "Conflict",
+    status: 409,
+    detail: `${companyName} is archived. Restore ${companyName} first, then this Interaction.`,
+  });
+
 export const rateLimited = (): HttpProblem =>
   new HttpProblem({
     type: problemType("rate-limited"),

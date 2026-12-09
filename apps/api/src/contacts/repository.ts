@@ -25,6 +25,7 @@ import {
   restoreClash,
   staleVersion,
 } from "../http/errors.ts";
+import { archiveAlongWithCompany, restoreAlongWithCompany } from "../interactions/repository.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
@@ -338,8 +339,8 @@ export async function updateCompany(
 }
 
 /**
- * Archives the company and every active Contact person working there, atomically. Each of them
- * gets an entry in their own History that points to the Company's.
+ * Archives the company, every active Contact person working there and its active Interactions,
+ * atomically. Each of them gets an entry in their own History that points to the Company's.
  */
 export async function archiveCompany(
   db: Db,
@@ -383,6 +384,7 @@ export async function archiveCompany(
         cascadedFrom: entryId,
       });
     }
+    await archiveAlongWithCompany(trx, id, entryId, userId);
   });
 }
 
@@ -465,8 +467,9 @@ function findActiveCompanyNamed(trx: Transaction<Database>, name: string) {
 }
 
 /**
- * Restores an archived company and the Contact persons archived along with it, atomically: all of
- * them or, if any clashes with an active record, none. Those archived on their own stay archived.
+ * Restores an archived company and the Contact persons and Interactions archived along with it,
+ * atomically: all of them or, if any clashes with an active record, none. Those archived on their
+ * own stay archived.
  */
 export async function restoreCompany(
   db: Db,
@@ -540,6 +543,7 @@ export async function restoreCompany(
         cascadedFrom: entryId,
       });
     }
+    await restoreAlongWithCompany(trx, id, entryId, userId);
     return findCompany(trx, id);
   });
 }

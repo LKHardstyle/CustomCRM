@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { idSchema, versionSchema } from "./contacts.ts";
+import { archiveSchema, idSchema, versionSchema } from "./contacts.ts";
 import { historyQuerySchema, type HistoryQuery } from "./history.ts";
 
 /**
@@ -117,6 +117,33 @@ export const interactionPageSchema = z.object({
   total: z.number().int().min(0),
 });
 export type InteractionPage = z.infer<typeof interactionPageSchema>;
+
+/**
+ * An archived Interaction, as the Admins' Archived view lists it: archived on its own, or along
+ * with its Company. While its Company is archived it can't be restored on its own: restoring the
+ * Company restores those archived along with it.
+ */
+export const archivedInteractionSchema = interactionSchema.extend({
+  company: z.object({ id: idSchema, name: z.string(), archived: z.boolean() }),
+  archivedAt: z.iso.datetime({ offset: true }),
+  /** Archived along with its Company (true) or on its own (false). */
+  archivedAlongWithCompany: z.boolean(),
+});
+export type ArchivedInteraction = z.infer<typeof archivedInteractionSchema>;
+
+export const archivedInteractionPageSchema = z.object({
+  /** Most recently archived first. */
+  items: z.array(archivedInteractionSchema),
+  total: z.number().int().min(0),
+});
+export type ArchivedInteractionPage = z.infer<typeof archivedInteractionPageSchema>;
+
+/** Archives an Interaction on its own, or restores it: `version` and an Admin's optional note. */
+export const interactionArchiveSchema = archiveSchema;
+/** What a client sends. */
+export type InteractionArchive = z.input<typeof interactionArchiveSchema>;
+/** What the server works with after validation and normalisation. */
+export type InteractionArchiveData = z.output<typeof interactionArchiveSchema>;
 
 /** A page of Interactions, paged as History is. */
 export const interactionQuerySchema = historyQuerySchema;
