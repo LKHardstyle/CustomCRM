@@ -5,6 +5,15 @@ import { z } from "zod";
  * problem has a type, so the client tells problems apart by type, never by status or title.
  */
 
+/*
+ * To add a kind of problem:
+ * 1. Here: its name in `problemNameSchema`, its status in `PROBLEM_STATUS`, its schema in
+ *    `problemSchemas`, and that schema in `problemSchema`'s list (a test fails if it's missing).
+ * 2. apps/api/src/http/errors.ts: a function that builds it.
+ * 3. Every route that answers with it lists it in its `problems` (apps/api/src/http/problem.ts);
+ *    one that doesn't fails the request in tests.
+ */
+
 /** Every kind of problem the API answers with. Code uses these short names. */
 export const problemNameSchema = z.enum([
   /** The request itself is malformed or invalid (validation, bad JSON, too large, …). */
