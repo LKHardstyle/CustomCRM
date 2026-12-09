@@ -1,13 +1,24 @@
 import type {
-  ActiveUserList,
+  HistoryChange,
+  HistoryPage,
+  HistoryQueryData,
   Interaction,
   InteractionCreateData,
   InteractionPage,
   InteractionQueryData,
+  InteractionUpdateData,
+  UserChoiceList,
 } from "@customcrm/shared";
 import { sql, type Transaction } from "kysely";
 import type { Database, Db } from "../db/database.ts";
-import { invalidRequest, notFound, type FieldErrors } from "../http/errors.ts";
+import { changedFields, readHistory, recordChange } from "../history/history.ts";
+import {
+  invalidRequest,
+  notAParticipant,
+  notFound,
+  staleVersion,
+  type FieldErrors,
+} from "../http/errors.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
@@ -38,17 +49,7 @@ export async function logInteraction(
       .executeTakeFirst();
     if (company === undefined) throw notFound("The company");
 
-    const errors = [
-      ...(await contactPersonErrors(trx, company, input.contactPersonIds)),
-      ...(await userErrors(trx, input.userIds)),
-    ];
-    if (new Date(input.happenedAt).getTime() > now.getTime()) {
-      errors.push({
-        path: "/happenedAt",
-        message: "An Interaction can't be in the future. Log it once it has happened.",
-      });
-    }
-    if (errors.length > 0) throw invalidRequest(400, errors);
+    await checkInput(trx, company, input, now, NOBODY_NAMED);
 
     const { id } = await trx
       .insertInto("interactions")
@@ -77,20 +78,251 @@ export async function logInteraction(
       .values(input.userIds.map((userId) => ({ interaction_id: id, user_id: userId })))
       .execute();
 
-    const [interaction] = await withParticipants(
-      trx,
-      await interactionRows(trx).where("i.id", "=", id).execute(),
-    );
+    const interaction = await findInteraction(trx, id);
     if (interaction === undefined) throw new Error("The logged Interaction could not be read back");
+    await recordChange(trx, {
+      record: { interactionId: id },
+      kind: "created",
+      userId: loggedBy,
+      changes: interactionChanges(null, interaction),
+    });
     return interaction;
   });
 }
 
-/** Locks the Contact persons and names each one who is not active or doesn't work there. */
+/** One Interaction: 404 if there is no such Interaction of an active Company. */
+export async function getInteraction(db: Db, id: string): Promise<Interaction> {
+  const interaction = await findInteraction(db, id);
+  if (interaction === undefined) throw notFound("The Interaction");
+  return interaction;
+}
+
+/**
+ * Edits an Interaction of an active Company, everything but its Company: 404 if there is no such
+ * Interaction, 403 if `userId` didn't take part in it, 409 if it is no longer at the version the
+ * client loaded, and 400 as logging answers, except that people already named on it may stay.
+ * An edit that changes nothing writes nothing.
+ *
+ * The Company, the Interaction and the people it checks are locked until the edit is made.
+ */
+export async function updateInteraction(
+  db: Db,
+  id: string,
+  input: InteractionUpdateData,
+  userId: string,
+  now: Date,
+): Promise<Interaction> {
+  const { version, ...fields } = input;
+  return db.transaction().execute(async (trx) => {
+    const company = await trx
+      .selectFrom("interactions as i")
+      .innerJoin("companies as c", "c.id", "i.company_id")
+      .select(["c.id", "c.name"])
+      .where("i.id", "=", id)
+      .where("c.archived_at", "is", null)
+      .forShare()
+      .executeTakeFirst();
+    if (company === undefined) throw notFound("The Interaction");
+    const locked = await trx
+      .selectFrom("interactions")
+      .select("version")
+      .where("id", "=", id)
+      .forUpdate()
+      .executeTakeFirstOrThrow();
+    const before = await findInteraction(trx, id);
+    if (before === undefined) throw notFound("The Interaction");
+
+    if (!before.users.some((user) => user.id === userId)) throw notAParticipant();
+    if (locked.version !== version) throw staleVersion();
+
+    const named: Named = {
+      contactPersonIds: new Set(before.contactPersons.map((cp) => cp.id)),
+      userIds: new Set(before.users.map((user) => user.id)),
+    };
+    await checkInput(trx, company, fields, now, named);
+    if (!changes(before, fields, named)) return before;
+
+    await trx
+      .updateTable("interactions")
+      .set({
+        ...(fields.kind === undefined ? {} : { kind: fields.kind }),
+        ...(fields.direction === undefined ? {} : { direction: fields.direction }),
+        ...(fields.outcome === undefined ? {} : { outcome: fields.outcome }),
+        ...(fields.happenedAt === undefined ? {} : { happened_at: new Date(fields.happenedAt) }),
+        ...(fields.summary === undefined ? {} : { summary: fields.summary }),
+        version: sql`version + 1`,
+        updated_at: sql`now()`,
+      })
+      .where("id", "=", id)
+      .execute();
+    if (fields.contactPersonIds !== undefined) {
+      await replaceParticipants(trx, "interaction_contact_persons", id, fields.contactPersonIds);
+    }
+    if (fields.userIds !== undefined) {
+      await replaceParticipants(trx, "interaction_users", id, fields.userIds);
+    }
+
+    const after = await findInteraction(trx, id);
+    if (after === undefined) throw new Error("The edited Interaction could not be read back");
+    await recordChange(trx, {
+      record: { interactionId: id },
+      kind: "edited",
+      userId,
+      changes: interactionChanges(before, after),
+    });
+    return after;
+  });
+}
+
+/** The fields of an Interaction that History lists by value, named as the API names them. */
+const INTERACTION_FIELDS = ["kind", "direction", "outcome", "happenedAt", "summary"] as const;
+
+/**
+ * What changed between two versions of an Interaction, for its History; `before` is null for one
+ * being logged. The Contact persons and Users who were removed or added are listed one by one,
+ * by name as it was at the time: a removed one as the old value, an added one as the new.
+ */
+function interactionChanges(before: Interaction | null, after: Interaction): HistoryChange[] {
+  const people = (
+    field: "contactPersons" | "users",
+    was: readonly { id: string; name: string }[],
+    is: readonly { id: string; name: string }[],
+  ): HistoryChange[] => {
+    const wasIds = new Set(was.map((person) => person.id));
+    const isIds = new Set(is.map((person) => person.id));
+    return [
+      ...was
+        .filter((person) => !isIds.has(person.id))
+        .map((person) => ({ field, old: person.name, new: null })),
+      ...is
+        .filter((person) => !wasIds.has(person.id))
+        .map((person) => ({ field, old: null, new: person.name })),
+    ];
+  };
+  const contactPersons = (interaction: Interaction | null) =>
+    (interaction?.contactPersons ?? []).map((cp) => ({
+      id: cp.id,
+      name: `${cp.firstName} ${cp.lastName}`,
+    }));
+  const users = (interaction: Interaction | null) =>
+    (interaction?.users ?? []).map((user) => ({ id: user.id, name: user.displayName }));
+  return [
+    ...changedFields(INTERACTION_FIELDS, before, after),
+    ...people("contactPersons", contactPersons(before), contactPersons(after)),
+    ...people("users", users(before), users(after)),
+  ];
+}
+
+/**
+ * An Interaction's History, newest first: 404 if there is no such Interaction of an active
+ * Company. Every User reads it.
+ */
+export async function interactionHistory(
+  db: Db,
+  id: string,
+  query: HistoryQueryData,
+): Promise<HistoryPage> {
+  if ((await findInteraction(db, id)) === undefined) throw notFound("The Interaction");
+  return readHistory(db, { interactionId: id }, query);
+}
+
+/** Whether an edit changes anything of the Interaction. */
+function changes(
+  before: Interaction,
+  fields: Omit<InteractionUpdateData, "version">,
+  named: Named,
+): boolean {
+  const differs = <T>(value: T | undefined, current: T): boolean =>
+    value !== undefined && value !== current;
+  const sameIds = (ids: readonly string[] | undefined, current: ReadonlySet<string>): boolean =>
+    ids === undefined || (ids.length === current.size && ids.every((id) => current.has(id)));
+  return (
+    differs(fields.kind, before.kind) ||
+    differs(fields.direction, before.direction) ||
+    differs(fields.outcome, before.outcome) ||
+    differs(fields.summary, before.summary) ||
+    (fields.happenedAt !== undefined &&
+      new Date(fields.happenedAt).getTime() !== new Date(before.happenedAt).getTime()) ||
+    !sameIds(fields.contactPersonIds, named.contactPersonIds) ||
+    !sameIds(fields.userIds, named.userIds)
+  );
+}
+
+/** Names exactly these people on the Interaction, keeping those who stay. */
+async function replaceParticipants(
+  trx: Transaction<Database>,
+  table: "interaction_contact_persons" | "interaction_users",
+  interactionId: string,
+  ids: readonly string[],
+): Promise<void> {
+  const column = table === "interaction_users" ? "user_id" : "contact_person_id";
+  await trx
+    .deleteFrom(table)
+    .where("interaction_id", "=", interactionId)
+    .where(column, "not in", ids)
+    .execute();
+  await trx
+    .insertInto(table)
+    .values(
+      ids.map((id) =>
+        table === "interaction_users"
+          ? { interaction_id: interactionId, user_id: id }
+          : { interaction_id: interactionId, contact_person_id: id },
+      ),
+    )
+    .onConflict((oc) => oc.doNothing())
+    .execute();
+}
+
+/** The people already named on an Interaction, who may stay on it whatever became of them. */
+interface Named {
+  contactPersonIds: ReadonlySet<string>;
+  userIds: ReadonlySet<string>;
+}
+
+const NOBODY_NAMED: Named = { contactPersonIds: new Set(), userIds: new Set() };
+
+/**
+ * Checks what is given of an Interaction being logged or edited, and answers 400 naming every
+ * problem: Contact persons who are not active or don't work for the Company, Users who are not
+ * active, and a moment in the future (by `now`, the server's clock). People in `named` are
+ * already on the Interaction and may stay. Locks the people it checks.
+ */
+async function checkInput(
+  trx: Transaction<Database>,
+  company: { id: string; name: string },
+  input: {
+    contactPersonIds?: readonly string[] | undefined;
+    userIds?: readonly string[] | undefined;
+    happenedAt?: string | undefined;
+  },
+  now: Date,
+  named: Named,
+): Promise<void> {
+  const errors = [
+    ...(input.contactPersonIds === undefined
+      ? []
+      : await contactPersonErrors(trx, company, input.contactPersonIds, named.contactPersonIds)),
+    ...(input.userIds === undefined ? [] : await userErrors(trx, input.userIds, named.userIds)),
+  ];
+  if (input.happenedAt !== undefined && new Date(input.happenedAt).getTime() > now.getTime()) {
+    errors.push({
+      path: "/happenedAt",
+      message: "An Interaction can't be in the future. Log it once it has happened.",
+    });
+  }
+  if (errors.length > 0) throw invalidRequest(400, errors);
+}
+
+/**
+ * Locks the Contact persons and names each one who is not active or doesn't work there, unless
+ * they are among `named`.
+ */
 async function contactPersonErrors(
   trx: Transaction<Database>,
   company: { id: string; name: string },
   ids: readonly string[],
+  named: ReadonlySet<string>,
 ): Promise<FieldError[]> {
   const rows = await trx
     .selectFrom("contact_persons")
@@ -103,6 +335,7 @@ async function contactPersonErrors(
     const path = `/contactPersonIds/${String(index)}`;
     const row = byId.get(id);
     if (row === undefined) return [{ path, message: "There is no such Contact person." }];
+    if (named.has(id)) return [];
     const name = `${row.first_name} ${row.last_name}`;
     if (row.archived_at !== null) return [{ path, message: `${name} has been archived.` }];
     if (row.company_id !== company.id) {
@@ -112,10 +345,11 @@ async function contactPersonErrors(
   });
 }
 
-/** Locks the Users and names each one who is not active. */
+/** Locks the Users and names each one who is not active, unless they are among `named`. */
 async function userErrors(
   trx: Transaction<Database>,
   ids: readonly string[],
+  named: ReadonlySet<string>,
 ): Promise<FieldError[]> {
   const rows = await trx
     .selectFrom("users")
@@ -128,7 +362,7 @@ async function userErrors(
     const path = `/userIds/${String(index)}`;
     const row = byId.get(id);
     if (row === undefined) return [{ path, message: "There is no such User." }];
-    if (row.deactivated_at !== null) {
+    if (row.deactivated_at !== null && !named.has(id)) {
       return [{ path, message: `${row.display_name} no longer has access.` }];
     }
     return [];
@@ -184,16 +418,52 @@ export async function contactPersonInteractions(
   );
 }
 
-/** Every active User, by name, to pick the Users who took part in an Interaction. */
-export async function listActiveUsers(db: Db): Promise<ActiveUserList> {
-  const rows = await db
+/**
+ * The Interactions a User took part in, at any active Company, newest first: 404 if there is no
+ * such User. A Deactivated User's are listed too.
+ */
+export async function userInteractions(
+  db: Db,
+  userId: string,
+  query: InteractionQueryData,
+): Promise<InteractionPage> {
+  const user = await db
     .selectFrom("users")
-    .select(["id", "display_name"])
-    .where("deactivated_at", "is", null)
+    .select("id")
+    .where("id", "=", userId)
+    .executeTakeFirst();
+  if (user === undefined) throw notFound("The User");
+  return readPage(
+    db,
+    interactionRows(db).where("i.id", "in", (eb) =>
+      eb.selectFrom("interaction_users").select("interaction_id").where("user_id", "=", userId),
+    ),
+    query,
+  );
+}
+
+/**
+ * Users by name, to choose from: the active ones, who can take part in an Interaction, or with
+ * `includeDeactivated` everyone, such as to read a Deactivated User's Interactions.
+ */
+export async function listUsers(
+  db: Db,
+  { includeDeactivated }: { includeDeactivated: boolean },
+): Promise<UserChoiceList> {
+  let query = db
+    .selectFrom("users")
+    .select(["id", "display_name", "deactivated_at"])
     .orderBy(sql`lower(display_name)`)
-    .orderBy("id")
-    .execute();
-  return { items: rows.map((row) => ({ id: row.id, displayName: row.display_name })) };
+    .orderBy("id");
+  if (!includeDeactivated) query = query.where("deactivated_at", "is", null);
+  const rows = await query.execute();
+  return {
+    items: rows.map((row) => ({
+      id: row.id,
+      displayName: row.display_name,
+      deactivated: row.deactivated_at !== null,
+    })),
+  };
 }
 
 // ---------- Reading ----------
@@ -217,6 +487,18 @@ function interactionRows(db: Db | Transaction<Database>) {
       "i.updated_at",
       "i.version",
     ]);
+}
+
+/** One Interaction of an active Company, naming everyone in it; undefined if there is none. */
+async function findInteraction(
+  db: Db | Transaction<Database>,
+  id: string,
+): Promise<Interaction | undefined> {
+  const [interaction] = await withParticipants(
+    db,
+    await interactionRows(db).where("i.id", "=", id).execute(),
+  );
+  return interaction;
 }
 
 type InteractionRows = ReturnType<typeof interactionRows>;

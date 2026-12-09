@@ -3,7 +3,9 @@ import {
   interactionDirectionSchema,
   interactionKindSchema,
   interactionOutcomeSchema,
+  type Interaction,
   type InteractionCreate,
+  type InteractionUpdate,
 } from "@customcrm/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ReactElement, type ReactNode } from "react";
@@ -43,8 +45,8 @@ interface Values {
   when: string;
   /** The ticked Contact persons, by id, with their names, in the order ticked. */
   contactPersons: ReadonlyMap<string, string>;
-  /** The ticked Users, in the order ticked. */
-  userIds: ReadonlySet<string>;
+  /** The ticked Users, by id, with their names, in the order ticked. */
+  users: ReadonlyMap<string, string>;
   summary: string;
 }
 
@@ -57,7 +59,7 @@ function check(values: Values, now: Date): FieldErrors {
   if (values.contactPersons.size === 0) {
     errors["contactPersonIds"] = "Choose at least one Contact person.";
   }
-  if (values.userIds.size === 0) errors["userIds"] = "Choose at least one User.";
+  if (values.users.size === 0) errors["userIds"] = "Choose at least one User.";
   const at = new Date(values.when);
   if (values.when === "" || Number.isNaN(at.getTime())) {
     errors["happenedAt"] = "Enter when it happened.";
@@ -67,41 +69,79 @@ function check(values: Values, now: Date): FieldErrors {
   return errors;
 }
 
+/** How the dialog names a User who took part, marked if they have lost access since. */
+const userName = (user: { displayName: string; deactivated: boolean }): string =>
+  user.deactivated ? `${user.displayName} (no longer has access)` : user.displayName;
+
+/** The values of an Interaction as the form holds them. */
+function valuesOf(interaction: Interaction): Values {
+  return {
+    kind: interaction.kind,
+    direction: interaction.direction,
+    outcome: interaction.outcome,
+    when: localMinute(new Date(interaction.happenedAt)),
+    contactPersons: new Map(
+      interaction.contactPersons.map((cp) => [
+        cp.id,
+        `${fullName(cp)}${cp.archived ? " (archived)" : ""}`,
+      ]),
+    ),
+    users: new Map(interaction.users.map((user) => [user.id, userName(user)])),
+    summary: interaction.summary ?? "",
+  };
+}
+
 /**
- * Logs an Interaction with a Company. The signed-in User is ticked as taking part, and so are
- * `contactPersons` (the Contact person whose page it was opened from).
+ * Logs an Interaction with a Company, or edits one (`editing`). When logging, the signed-in User
+ * is ticked as taking part, and so are `contactPersons` (the Contact person whose page it was
+ * opened from). When editing, everything is filled in as it is, people archived or Deactivated
+ * since included: they may stay. The Company never changes.
  */
-export function LogInteractionDialog({
+export function InteractionDialog({
   company,
-  contactPersons,
   onClose,
+  ...mode
 }: {
   company: { id: string; name: string | undefined };
-  contactPersons: readonly ContactPersonName[];
   onClose: () => void;
-}): ReactElement {
+} & ({ contactPersons: readonly ContactPersonName[] } | { editing: Interaction })): ReactElement {
   const queryClient = useQueryClient();
   const me = useSignedInUser();
-  const [values, setValues] = useState<Values>(() => ({
-    kind: "call",
-    direction: "outgoing",
-    outcome: "reached",
-    when: localMinute(new Date()),
-    contactPersons: new Map(contactPersons.map((cp) => [cp.id, fullName(cp)])),
-    userIds: new Set([me.id]),
-    summary: "",
-  }));
+  const editing = "editing" in mode ? mode.editing : undefined;
+  const [values, setValues] = useState<Values>(() =>
+    editing === undefined
+      ? {
+          kind: "call",
+          direction: "outgoing",
+          outcome: "reached",
+          when: localMinute(new Date()),
+          contactPersons: new Map(
+            "contactPersons" in mode ? mode.contactPersons.map((cp) => [cp.id, fullName(cp)]) : [],
+          ),
+          users: new Map([[me.id, me.displayName]]),
+          summary: "",
+        }
+      : valuesOf(editing),
+  );
+  // What the When field held when the dialog opened: if untouched, the moment is kept exactly.
+  const [initialWhen] = useState(values.when);
   const [errors, setErrors] = useState<FieldErrors>({});
 
   const users = useQuery({
     queryKey: ["users"],
-    queryFn: ({ signal }) => api.listUsers(signal),
+    queryFn: ({ signal }) => api.listUsers({}, signal),
   });
 
-  const log = useMutation({
-    mutationFn: (body: InteractionCreate) => api.logInteraction(company.id, body),
+  const save = useMutation({
+    mutationFn: (change: { log: InteractionCreate } | { edit: InteractionUpdate; id: string }) =>
+      "log" in change
+        ? api.logInteraction(company.id, change.log)
+        : api.updateInteraction(change.id, change.edit),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["interactions"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["interactions"] }),
+        queryClient.invalidateQueries({ queryKey: ["history", "interaction"] }),
+      ]);
       onClose();
     },
     onError: (error) => {
@@ -114,23 +154,42 @@ export function LogInteractionDialog({
     setErrors(found);
     if (Object.keys(found).length > 0) return;
     const summary = values.summary.trim();
-    log.mutate({
+    const facts = {
       contactPersonIds: [...values.contactPersons.keys()],
-      userIds: [...values.userIds],
+      userIds: [...values.users.keys()],
       kind: values.kind,
       direction: values.direction,
       outcome: values.outcome,
-      happenedAt: new Date(values.when).toISOString(),
-      ...(summary === "" ? {} : { summary }),
-    });
+    };
+    if (editing === undefined) {
+      save.mutate({
+        log: {
+          ...facts,
+          happenedAt: new Date(values.when).toISOString(),
+          ...(summary === "" ? {} : { summary }),
+        },
+      });
+    } else {
+      save.mutate({
+        id: editing.id,
+        edit: {
+          version: editing.version,
+          ...facts,
+          happenedAt:
+            values.when === initialWhen ? editing.happenedAt : new Date(values.when).toISOString(),
+          // Blank clears it.
+          summary,
+        },
+      });
+    }
   }
 
-  const toggleUser = (id: string): void => {
+  const toggleUser = (id: string, name: string): void => {
     setValues((v) => {
-      const ids = new Set(v.userIds);
-      if (ids.has(id)) ids.delete(id);
-      else ids.add(id);
-      return { ...v, userIds: ids };
+      const ticked = new Map(v.users);
+      if (ticked.has(id)) ticked.delete(id);
+      else ticked.set(id, name);
+      return { ...v, users: ticked };
     });
   };
   const toggleContactPerson = (id: string, name: string): void => {
@@ -141,13 +200,15 @@ export function LogInteractionDialog({
       return { ...v, contactPersons: ticked };
     });
   };
-  const failure = log.isError ? toFailure(log.error) : undefined;
+  const failure = save.isError ? toFailure(save.error) : undefined;
+  const title = editing === undefined ? "Log Interaction" : "Edit Interaction";
+  const listedUserIds = new Set(users.data?.items.map((user) => user.id));
 
   return (
-    <Dialog title="Log Interaction">
+    <Dialog title={title}>
       <form
         noValidate
-        aria-label="Log Interaction"
+        aria-label={title}
         onSubmit={(event) => {
           event.preventDefault();
           submit();
@@ -200,13 +261,28 @@ export function LogInteractionDialog({
         />
         <Checkboxes legend="Users who took part *" error={errors["userIds"]}>
           {users.isError ? <ErrorMessage message="Could not load Users." /> : null}
+          {/* Ticked, but not offered: such as a User who has lost access since. */}
+          {users.isPending
+            ? null
+            : [...values.users]
+                .filter(([id]) => !listedUserIds.has(id))
+                .map(([id, name]) => (
+                  <Checkbox
+                    key={id}
+                    label={name}
+                    checked
+                    onChange={() => {
+                      toggleUser(id, name);
+                    }}
+                  />
+                ))}
           {users.data?.items.map((user) => (
             <Checkbox
               key={user.id}
               label={user.displayName}
-              checked={values.userIds.has(user.id)}
+              checked={values.users.has(user.id)}
               onChange={() => {
-                toggleUser(user.id);
+                toggleUser(user.id, user.displayName);
               }}
             />
           ))}
@@ -223,8 +299,8 @@ export function LogInteractionDialog({
         />
         <ErrorMessage message={failure?.message} />
         <div className="actions">
-          <button type="submit" disabled={log.isPending}>
-            Log Interaction
+          <button type="submit" disabled={save.isPending}>
+            {editing === undefined ? "Log Interaction" : "Save"}
           </button>
           <button type="button" className="secondary" onClick={onClose}>
             Cancel

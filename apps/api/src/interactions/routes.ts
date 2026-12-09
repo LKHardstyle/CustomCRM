@@ -1,10 +1,14 @@
 import {
-  activeUserListSchema,
+  historyPageSchema,
+  historyQuerySchema,
   idParamsSchema,
   interactionCreateSchema,
   interactionPageSchema,
   interactionQuerySchema,
   interactionSchema,
+  interactionUpdateSchema,
+  userChoiceListSchema,
+  userChoiceQuerySchema,
   type ProblemName,
 } from "@customcrm/shared";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
@@ -73,11 +77,71 @@ export function interactionsRoutes(db: Db, clock: () => Date): FastifyPluginCall
       (request) => repo.contactPersonInteractions(db, request.params.id, request.query),
     );
 
-    // The Users who can take part in an Interaction.
+    app.get(
+      "/interactions/:id",
+      {
+        config: member("not-found"),
+        schema: { params: idParamsSchema, response: { 200: interactionSchema } },
+      },
+      (request) => repo.getInteraction(db, request.params.id),
+    );
+
+    // Any User may call it; only those who took part may edit (403 otherwise).
+    app.patch(
+      "/interactions/:id",
+      {
+        config: member("not-found", "not-a-participant", "stale-version"),
+        schema: {
+          params: idParamsSchema,
+          body: interactionUpdateSchema,
+          response: { 200: interactionSchema },
+        },
+      },
+      (request) =>
+        repo.updateInteraction(
+          db,
+          request.params.id,
+          request.body,
+          signedInSession(request).user.id,
+          clock(),
+        ),
+    );
+
+    app.get(
+      "/interactions/:id/history",
+      {
+        config: member("not-found"),
+        schema: {
+          params: idParamsSchema,
+          querystring: historyQuerySchema,
+          response: { 200: historyPageSchema },
+        },
+      },
+      (request) => repo.interactionHistory(db, request.params.id, request.query),
+    );
+
+    // The Users to choose from: who took part in an Interaction, or whose Interactions to list.
     app.get(
       "/users",
-      { config: member(), schema: { response: { 200: activeUserListSchema } } },
-      () => repo.listActiveUsers(db),
+      {
+        config: member(),
+        schema: { querystring: userChoiceQuerySchema, response: { 200: userChoiceListSchema } },
+      },
+      (request) => repo.listUsers(db, request.query),
+    );
+
+    // Any User reads anyone's, a Deactivated User's included.
+    app.get(
+      "/users/:id/interactions",
+      {
+        config: member("not-found"),
+        schema: {
+          params: idParamsSchema,
+          querystring: interactionQuerySchema,
+          response: { 200: interactionPageSchema },
+        },
+      },
+      (request) => repo.userInteractions(db, request.params.id, request.query),
     );
 
     done();

@@ -80,6 +80,7 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
         <Link to="/" className="brand">
           CustomCRM
         </Link>
+        <Link to="/interactions">My Interactions</Link>
         {roleIncludes(user.role, ARCHIVE_ROLE) ? <Link to="/archived">Archived</Link> : null}
         <span className="who">
           <span>{user.displayName}</span>

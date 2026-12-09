@@ -24,6 +24,8 @@ export const problemNameSchema = z.enum([
   "role-required",
   /** A data-changing request without the CSRF header. */
   "csrf-header-missing",
+  /** Only a User who took part in an Interaction may change it. */
+  "not-a-participant",
   /** No such record (or route). */
   "not-found",
   /** Someone else changed the record since it was loaded. */
@@ -50,6 +52,7 @@ export const PROBLEM_STATUS = {
   "no-session": 401,
   "role-required": 403,
   "csrf-header-missing": 403,
+  "not-a-participant": 403,
   "not-found": 404,
   "stale-version": 409,
   duplicate: 409,
@@ -102,6 +105,7 @@ const problemSchemas = {
   "no-session": fixed("no-session"),
   "role-required": fixed("role-required"),
   "csrf-header-missing": fixed("csrf-header-missing"),
+  "not-a-participant": fixed("not-a-participant"),
   "not-found": fixed("not-found"),
   "stale-version": fixed("stale-version"),
   duplicate: fixed("duplicate").extend({ errors: fieldErrorsSchema }),
@@ -124,6 +128,7 @@ export const problemSchema = z.discriminatedUnion("type", [
   problemSchemas["no-session"],
   problemSchemas["role-required"],
   problemSchemas["csrf-header-missing"],
+  problemSchemas["not-a-participant"],
   problemSchemas["not-found"],
   problemSchemas["stale-version"],
   problemSchemas.duplicate,

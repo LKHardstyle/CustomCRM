@@ -652,7 +652,12 @@ describe("Interactions", () => {
           total: 2,
         }),
       "GET /api/users": () =>
-        Response.json({ items: [{ id: ADA.id, displayName: ADA.displayName }, BEN] }),
+        Response.json({
+          items: [
+            { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+            { ...BEN, deactivated: false },
+          ],
+        }),
       [`GET /api/companies/${COMPANY.id}/interactions`]: () =>
         Response.json(page(logged ? [interaction({})] : [])),
       [`GET /api/contact-persons/${CONTACT_PERSON.id}/interactions`]: () =>
@@ -875,6 +880,266 @@ describe("Interactions", () => {
 
     expect(await within(dialog).findByText(message)).toBeDefined();
     expect(screen.getByRole("dialog", { name: "Log Interaction" })).toBe(dialog);
+  });
+
+  describe("editing", () => {
+    /** Logged by Ada with Ben, who has since lost access, and Tom, since archived. */
+    const ours = interaction({
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      contactPersons: [
+        { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+        { ...TOM, archived: true },
+      ],
+      users: [
+        { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+        { ...BEN, deactivated: true },
+      ],
+      happenedAt: "2026-12-02T09:00:30.000Z",
+      summary: "Talked.",
+      version: 3,
+    });
+    const theirs = interaction({
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      users: [{ ...BEN, deactivated: false }],
+      happenedAt: "2026-12-01T09:00:00.000Z",
+    });
+
+    function mockEditing(answer: () => Response = () => Response.json(ours)) {
+      mockLogging(undefined, {
+        [`GET /api/companies/${COMPANY.id}/interactions`]: () =>
+          Response.json(page([ours, theirs])),
+        // Tom has been archived, so he isn't listed to choose from.
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [CONTACT_PERSON], total: 1 }),
+        // Ben has lost access, so he isn't offered.
+        "GET /api/users": () =>
+          Response.json({
+            items: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+          }),
+        [`PATCH /api/interactions/${ours.id}`]: answer,
+      });
+    }
+
+    async function items(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement[]> {
+      await user.click(await screen.findByRole("tab", { name: "Interactions" }));
+      const panel = await screen.findByRole("tabpanel", { name: "Interactions" });
+      return within(panel).findAllByRole("listitem");
+    }
+
+    it("offers Edit only on the Interactions the signed-in User took part in", async () => {
+      mockEditing();
+      renderAt(`/companies/${COMPANY.id}`);
+      const [mine, others] = await items(userEvent.setup());
+      expect(within(mine as HTMLElement).getByRole("button", { name: "Edit" })).toBeDefined();
+      expect(within(others as HTMLElement).queryByRole("button", { name: "Edit" })).toBeNull();
+    });
+
+    it("edits one, filled in as it is, keeping those archived or without access since", async () => {
+      mockEditing();
+      renderAt(`/companies/${COMPANY.id}`);
+      const user = userEvent.setup();
+      const [mine] = await items(user);
+      await user.click(within(mine as HTMLElement).getByRole("button", { name: "Edit" }));
+      const dialog = screen.getByRole("dialog", { name: "Edit Interaction" });
+
+      const contactPersons = group(dialog, "Contact persons *");
+      const users = group(dialog, "Users who took part *");
+      expect(
+        await within(contactPersons).findByRole("checkbox", { name: "Tom Meier (archived)" }),
+      ).toHaveProperty("checked", true);
+      expect(
+        within(users).getByRole("checkbox", { name: "Ben Bauer (no longer has access)" }),
+      ).toHaveProperty("checked", true);
+      expect(within(dialog).getByLabelText("Kind")).toHaveProperty("value", "call");
+      expect(within(dialog).getByLabelText("When *")).toHaveProperty("value", "2026-12-02T10:00");
+      const summary = within(dialog).getByRole("textbox", { name: "Summary (optional)" });
+      expect(summary).toHaveProperty("value", "Talked.");
+
+      await user.selectOptions(within(dialog).getByLabelText("Outcome"), "Not reached");
+      await user.clear(summary);
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({
+        version: 3,
+        contactPersonIds: [CONTACT_PERSON.id, TOM.id],
+        userIds: [ADA.id, BEN.id],
+        kind: "call",
+        direction: "outgoing",
+        outcome: "not-reached",
+        // Untouched, so sent as it was, to the second.
+        happenedAt: "2026-12-02T09:00:30.000Z",
+        // Cleared.
+        summary: "",
+      });
+    });
+
+    it("sends a changed moment, and reports a concurrent edit, keeping the dialog open", async () => {
+      const stale = "Someone else changed this record since you loaded it. Reload and try again.";
+      mockEditing(() => problem("stale-version", { detail: stale }));
+      renderAt(`/companies/${COMPANY.id}`);
+      const user = userEvent.setup();
+      const [mine] = await items(user);
+      await user.click(within(mine as HTMLElement).getByRole("button", { name: "Edit" }));
+      const dialog = screen.getByRole("dialog", { name: "Edit Interaction" });
+      fireEvent.change(within(dialog).getByLabelText("When *"), {
+        target: { value: "2026-12-01T09:30" },
+      });
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      expect(await within(dialog).findByText(stale)).toBeDefined();
+      expect(calls.find((c) => c.method === "PATCH")?.body).toMatchObject({
+        happenedAt: "2026-12-01T08:30:00.000Z",
+      });
+      expect(screen.getByRole("dialog", { name: "Edit Interaction" })).toBe(dialog);
+    });
+
+    it("shows an Interaction's History: who changed what, in the words of the form", async () => {
+      mockApi({
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [CONTACT_PERSON], total: 1 }),
+        [`GET /api/companies/${COMPANY.id}/interactions`]: () => Response.json(page([theirs])),
+        [`GET /api/interactions/${theirs.id}/history`]: () =>
+          Response.json({
+            startsAt: "2026-12-01T12:00:00.000Z",
+            items: [
+              {
+                id: crypto.randomUUID(),
+                kind: "edited",
+                at: "2026-12-07T12:00:00.000Z",
+                author: { ...BEN, deactivated: false },
+                changes: [
+                  { field: "kind", old: "call", new: "meeting" },
+                  { field: "outcome", old: "reached", new: "not-reached" },
+                  {
+                    field: "happenedAt",
+                    old: "2026-12-01T09:00:00.000Z",
+                    new: "2026-12-01T08:00:00.000Z",
+                  },
+                  { field: "summary", old: "Talked.", new: null },
+                  { field: "contactPersons", old: "Tom Meier", new: null },
+                  { field: "users", old: null, new: "Ada Lovelace" },
+                ],
+                alongWithCompany: null,
+                note: null,
+                contactPersons: [],
+              },
+            ],
+            total: 1,
+            companyNames: {},
+          }),
+      });
+      renderAt(`/companies/${COMPANY.id}`);
+      const user = userEvent.setup();
+      const [item] = await items(user);
+      const toggle = within(item as HTMLElement).getByRole("button", { name: "History" });
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      await user.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+      const entry = await within(item as HTMLElement).findByRole("table");
+      expect(within(item as HTMLElement).getByText("Edited by Ben Bauer")).toBeDefined();
+      expect(
+        within(entry)
+          .getAllByRole("row")
+          .map((row) => row.textContent),
+      ).toEqual([
+        "FieldBeforeAfter",
+        "KindCallMeeting",
+        "OutcomeReachedNot reached",
+        "When1 Dec 2026, 10:001 Dec 2026, 09:00",
+        "SummaryTalked.–",
+        "Contact personTom Meier–",
+        "User–Ada Lovelace",
+      ]);
+    });
+  });
+});
+
+describe("My Interactions", () => {
+  const BEN = { id: "77777777-7777-4777-8777-777777777777", displayName: "Ben Bauer" };
+
+  const interaction = (overrides: Partial<Interaction>): Interaction => ({
+    id: crypto.randomUUID(),
+    company: { id: COMPANY.id, name: COMPANY.name },
+    contactPersons: [
+      { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+    ],
+    users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+    kind: "call",
+    direction: "outgoing",
+    outcome: "reached",
+    happenedAt: "2026-12-02T09:00:00.000Z",
+    summary: null,
+    createdAt: "2026-12-02T09:05:00.000Z",
+    updatedAt: "2026-12-02T09:05:00.000Z",
+    version: 1,
+    ...overrides,
+  });
+
+  beforeEach(() => {
+    mockApi({
+      "GET /api/users": (url) =>
+        url.searchParams.get("includeDeactivated") === "true"
+          ? Response.json({
+              items: [
+                { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+                { ...BEN, deactivated: true },
+              ],
+            })
+          : problem("not-found"),
+      [`GET /api/users/${ADA.id}/interactions`]: () =>
+        Response.json({ items: [interaction({ kind: "email" })], total: 1 }),
+      [`GET /api/users/${BEN.id}/interactions`]: () =>
+        Response.json({
+          items: [interaction({ kind: "meeting", users: [{ ...BEN, deactivated: true }] })],
+          total: 1,
+        }),
+    });
+  });
+
+  it("is in the navigation, and lists the signed-in User's by default", async () => {
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/users": () =>
+        Response.json({
+          items: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+        }),
+      [`GET /api/users/${ADA.id}/interactions`]: () =>
+        Response.json({ items: [interaction({ kind: "email" })], total: 1 }),
+    });
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "My Interactions" }));
+
+    expect(await screen.findByRole("heading", { name: "My Interactions" })).toBeDefined();
+    const [item] = await screen.findAllByRole("listitem");
+    expect(item?.querySelector("h3")?.textContent).toBe(
+      "Email · Ada Lovelace → Ada Lovelace (Acme GmbH) · 2 Dec 2026, 10:00",
+    );
+    // Without a company to log it with, logging is on the Company and Contact person pages.
+    expect(screen.queryByRole("button", { name: "Log Interaction" })).toBeNull();
+  });
+
+  it("switches to any User's, Deactivated Users marked", async () => {
+    renderAt("/interactions");
+    const user = userEvent.setup();
+    const picker = await screen.findByLabelText("User");
+    await within(picker).findByRole("option", { name: "Ben Bauer (no longer has access)" });
+    expect(picker).toHaveProperty("value", ADA.id);
+
+    await user.selectOptions(picker, "Ben Bauer (no longer has access)");
+
+    expect(await screen.findByRole("heading", { name: "Ben Bauer's Interactions" })).toBeDefined();
+    await vi.waitFor(() => {
+      expect(screen.getAllByRole("listitem")[0]?.querySelector("h3")?.textContent).toMatch(
+        /^Meeting · Ben Bauer \(no longer has access\)/,
+      );
+    });
+    expect(calls.some((c) => c.path === `/api/users/${BEN.id}/interactions`)).toBe(true);
   });
 });
 

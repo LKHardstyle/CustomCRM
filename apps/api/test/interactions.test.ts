@@ -453,8 +453,8 @@ describe.runIf(url)("Interactions API", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({
       items: [
-        { id: ada.id, displayName: "Ada Lovelace" },
-        { id: ben.id, displayName: "Ben Bauer" },
+        { id: ada.id, displayName: "Ada Lovelace", deactivated: false },
+        { id: ben.id, displayName: "Ben Bauer", deactivated: false },
       ],
     });
   });

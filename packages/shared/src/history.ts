@@ -2,8 +2,9 @@ import { z } from "zod";
 import { idSchema } from "./contacts.ts";
 
 /**
- * History: every change made to a Company or Contact person, who made it, when, and what changed
- * (see GLOSSARY.md). Nobody can change or remove an entry once it is written (ADR 0005).
+ * History: every change made to a Company, Contact person or Interaction, who made it, when, and
+ * what changed (see GLOSSARY.md). Nobody can change or remove an entry once it is written
+ * (ADR 0005).
  */
 
 /**
@@ -15,7 +16,9 @@ export type HistoryKind = z.infer<typeof historyKindSchema>;
 
 /**
  * One changed field, named as the API names it (`city`, `companyId`, …), with its value before
- * and after. Technical fields (`version`, timestamps) are never listed.
+ * and after. Technical fields (`version`, timestamps) are never listed. On an Interaction, each
+ * Contact person or User added or removed is a change of its own (`contactPersons`, `users`),
+ * naming them: a removed one as `old`, an added one as `new`.
  */
 export const historyChangeSchema = z.object({
   field: z.string(),

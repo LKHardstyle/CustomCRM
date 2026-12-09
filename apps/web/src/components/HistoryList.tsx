@@ -1,7 +1,19 @@
-import type { HistoryEntry, HistoryKind } from "@customcrm/shared";
+import {
+  interactionDirectionSchema,
+  interactionKindSchema,
+  interactionOutcomeSchema,
+  type HistoryEntry,
+  type HistoryKind,
+} from "@customcrm/shared";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { api } from "../api.ts";
+import {
+  DIRECTION_LABELS,
+  formatMoment,
+  KIND_LABELS as INTERACTION_KIND_LABELS,
+  OUTCOME_LABELS,
+} from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 
@@ -21,7 +33,37 @@ const FIELD_LABELS: Record<string, string> = {
   email: "Email",
   phone: "Phone",
   jobTitle: "Job title",
+  // An Interaction's; each Contact person or User added or removed is a change of its own.
+  kind: "Kind",
+  direction: "Direction",
+  outcome: "Outcome",
+  happenedAt: "When",
+  summary: "Summary",
+  contactPersons: "Contact person",
+  users: "User",
 };
+
+/** A stored value of an Interaction's field, in the words of the form that sets it. */
+function interactionValue(field: string, text: string): string | undefined {
+  switch (field) {
+    case "kind": {
+      const kind = interactionKindSchema.safeParse(text);
+      return kind.success ? INTERACTION_KIND_LABELS[kind.data] : undefined;
+    }
+    case "direction": {
+      const direction = interactionDirectionSchema.safeParse(text);
+      return direction.success ? DIRECTION_LABELS[direction.data] : undefined;
+    }
+    case "outcome": {
+      const outcome = interactionOutcomeSchema.safeParse(text);
+      return outcome.success ? OUTCOME_LABELS[outcome.data] : undefined;
+    }
+    case "happenedAt":
+      return formatMoment(text);
+    default:
+      return undefined;
+  }
+}
 
 const KIND_LABELS: Record<HistoryKind, string> = {
   created: "Created",
@@ -34,20 +76,27 @@ const KIND_LABELS: Record<HistoryKind, string> = {
 const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long" });
 const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
-/** The History of a Company or a Contact person, newest first, with older changes on request. */
+/**
+ * The History of a Company, a Contact person or an Interaction, newest first, with older changes
+ * on request.
+ */
 export function HistoryList(
-  props: { companyId: string } | { contactPersonId: string },
+  props: { companyId: string } | { contactPersonId: string } | { interactionId: string },
 ): ReactElement {
   const history = useInfiniteQuery({
     queryKey:
       "companyId" in props
         ? ["history", "company", props.companyId]
-        : ["history", "contact-person", props.contactPersonId],
+        : "contactPersonId" in props
+          ? ["history", "contact-person", props.contactPersonId]
+          : ["history", "interaction", props.interactionId],
     queryFn: ({ pageParam, signal }) => {
       const params = { limit: PAGE_SIZE, offset: pageParam };
-      return "companyId" in props
-        ? api.companyHistory(props.companyId, params, signal)
-        : api.contactPersonHistory(props.contactPersonId, params, signal);
+      if ("companyId" in props) return api.companyHistory(props.companyId, params, signal);
+      if ("contactPersonId" in props) {
+        return api.contactPersonHistory(props.contactPersonId, params, signal);
+      }
+      return api.interactionHistory(props.interactionId, params, signal);
     },
     initialPageParam: 0,
     getNextPageParam: nextOffset,
@@ -97,8 +146,11 @@ function HistoryItem({
 }): ReactElement {
   const companyName = (id: string | null): string =>
     id === null ? "–" : (companyNames[id] ?? "an unknown Company");
-  const value = (field: string, text: string | null): string =>
-    field === "companyId" ? companyName(text) : (text ?? "–");
+  const value = (field: string, text: string | null): string => {
+    if (field === "companyId") return companyName(text);
+    if (text === null) return "–";
+    return interactionValue(field, text) ?? text;
+  };
 
   // A restore into another Company is one entry: "Restored, into Initech (was Globex)".
   const move =
@@ -137,8 +189,9 @@ function HistoryItem({
             </tr>
           </thead>
           <tbody>
-            {entry.changes.map((change) => (
-              <tr key={change.field}>
+            {entry.changes.map((change, index) => (
+              // A field can change more than once in an entry: each person added or removed.
+              <tr key={index}>
                 <th scope="row">{FIELD_LABELS[change.field] ?? change.field}</th>
                 <td>{value(change.field, change.old)}</td>
                 <td>{value(change.field, change.new)}</td>
