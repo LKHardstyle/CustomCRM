@@ -13,11 +13,16 @@ import {
   userChoiceListSchema,
   userChoiceQuerySchema,
 } from "@customcrm/shared";
+import type { FastifyRequest } from "fastify";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { archiver, canSeeArchived, member, userId } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
 import * as repo from "./repository.ts";
+
+/** Those who may see archived records read any Interaction; others only active ones. */
+const visibleTo = (request: FastifyRequest): repo.Visible =>
+  canSeeArchived(request) ? "any" : "active";
 
 /**
  * @param clock The server's clock: an Interaction can't have happened after its `now`.
@@ -91,7 +96,7 @@ export function interactionsRoutes(db: Db, clock: () => Date): FastifyPluginCall
         config: member("not-found"),
         schema: { params: idParamsSchema, response: { 200: interactionSchema } },
       },
-      (request) => repo.getInteraction(db, request.params.id, canSeeArchived(request)),
+      (request) => repo.getInteraction(db, request.params.id, visibleTo(request)),
     );
 
     // Any User may call it; only those who took part may edit (403 otherwise).
@@ -120,7 +125,7 @@ export function interactionsRoutes(db: Db, clock: () => Date): FastifyPluginCall
         },
       },
       (request) =>
-        repo.interactionHistory(db, request.params.id, request.query, canSeeArchived(request)),
+        repo.interactionHistory(db, request.params.id, request.query, visibleTo(request)),
     );
 
     app.post(

@@ -113,12 +113,8 @@ export async function logInteraction(
  * One Interaction: 404 if there is no such active Interaction, or if it is archived and the reader
  * may not see archived records.
  */
-export async function getInteraction(
-  db: Db,
-  id: string,
-  includeArchived: boolean,
-): Promise<Interaction> {
-  const interaction = await findInteraction(db, id, includeArchived ? "any" : "active");
+export async function getInteraction(db: Db, id: string, visible: Visible): Promise<Interaction> {
+  const interaction = await findInteraction(db, id, visible);
   if (interaction === undefined) throw notFound("The Interaction");
   return interaction;
 }
@@ -277,9 +273,9 @@ export async function interactionHistory(
   db: Db,
   id: string,
   query: HistoryQueryData,
-  includeArchived: boolean,
+  visible: Visible,
 ): Promise<HistoryPage> {
-  if ((await findInteraction(db, id, includeArchived ? "any" : "active")) === undefined) {
+  if ((await findInteraction(db, id, visible)) === undefined) {
     throw notFound("The Interaction");
   }
   return readHistory(db, { interactionId: id }, query);
@@ -753,13 +749,13 @@ export async function listUsers(
 // ---------- Reading ----------
 
 /**
- * Interactions, with their Company's name and whether each is Unanswered: the active ones unless
- * asked for the archived ones, or for any.
+ * Which Interactions a read sees: the active ones, the archived ones, or any. Only those who may
+ * see archived records read archived ones.
  */
-function interactionRows(
-  db: Db | Transaction<Database>,
-  which: "active" | "archived" | "any" = "active",
-) {
+export type Visible = "active" | "archived" | "any";
+
+/** Interactions, with their Company's name and whether each is Unanswered. */
+function interactionRows(db: Db | Transaction<Database>, visible: Visible = "active") {
   const rows = db
     .selectFrom("interactions as i")
     .innerJoin("companies as c", "c.id", "i.company_id")
@@ -783,8 +779,8 @@ function interactionRows(
       isUnanswered(eb).$castTo<boolean>().as("unanswered"),
     ]);
   // Archiving a Company archives its Interactions, so an active one's Company is active too.
-  if (which === "active") return rows.where("i.archived_at", "is", null);
-  if (which === "archived") return rows.where("i.archived_at", "is not", null);
+  if (visible === "active") return rows.where("i.archived_at", "is", null);
+  if (visible === "archived") return rows.where("i.archived_at", "is not", null);
   return rows;
 }
 
@@ -846,18 +842,15 @@ function isUnanswered(
   ]);
 }
 
-/**
- * One Interaction, naming everyone in it: an active one unless asked for any; undefined if there
- * is none.
- */
+/** One Interaction, naming everyone in it; undefined if there is none it may see. */
 async function findInteraction(
   db: Db | Transaction<Database>,
   id: string,
-  which: "active" | "any" = "active",
+  visible: Visible = "active",
 ): Promise<Interaction | undefined> {
   const [interaction] = await withParticipants(
     db,
-    await interactionRows(db, which).where("i.id", "=", id).execute(),
+    await interactionRows(db, visible).where("i.id", "=", id).execute(),
   );
   return interaction;
 }
