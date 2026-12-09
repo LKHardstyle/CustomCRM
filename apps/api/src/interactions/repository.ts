@@ -164,7 +164,7 @@ export async function updateInteraction(
     };
     const markErrors: FieldError[] =
       fields.markedAnswered === true &&
-      !waitsForAnswer({
+      !canBeUnanswered({
         kind: fields.kind ?? before.kind,
         direction: fields.direction ?? before.direction,
         outcome: fields.outcome ?? before.outcome,
@@ -173,7 +173,7 @@ export async function updateInteraction(
             {
               path: "/markedAnswered",
               message:
-                "Only an outgoing email, or an outgoing call that reached nobody, waits for an answer.",
+                "Only an outgoing email, or an outgoing call that reached nobody, can be Unanswered.",
             },
           ]
         : [];
@@ -805,11 +805,11 @@ function interactionRows(
 }
 
 /**
- * Whether an Interaction with these facts waits for an answer: an outgoing Email, or an outgoing
- * Call that reached nobody. Only such a one can be Unanswered, or marked answered. `isUnanswered`
- * says the same in SQL.
+ * Whether an Interaction with these facts can be Unanswered, and so be marked answered: an outgoing
+ * Email, or an outgoing Call that reached nobody. `isUnanswered` says the same in SQL; a test in
+ * `unanswered.test.ts` ties the two together.
  */
-function waitsForAnswer(facts: Pick<Interaction, "kind" | "direction" | "outcome">): boolean {
+function canBeUnanswered(facts: Pick<Interaction, "kind" | "direction" | "outcome">): boolean {
   return (
     facts.direction === "outgoing" &&
     (facts.kind === "email" || (facts.kind === "call" && facts.outcome === "not-reached"))
@@ -824,7 +824,7 @@ type WithInteraction = Database & { i: Database["interactions"] };
  * on every read; the only place that says so. It is an active, outgoing Email, or an outgoing Call
  * that reached nobody, not marked answered by hand, and no later incoming, reached, active
  * Interaction of any kind, at any Company, involves any of the Contact persons it was aimed at.
- * An archived Interaction neither waits for an answer nor answers one.
+ * An archived Interaction is never Unanswered, and answers none.
  */
 function isUnanswered(
   eb: ExpressionBuilder<WithInteraction, "i">,

@@ -1,5 +1,8 @@
 import {
   historyPageSchema,
+  interactionDirectionSchema,
+  interactionKindSchema,
+  interactionOutcomeSchema,
   interactionSchema,
   isProblem,
   problemSchema,
@@ -250,11 +253,20 @@ describe.runIf(url)("Unanswered Interactions", () => {
       expect((await read(email.id)).unanswered).toBe(true);
     });
 
-    it("only what waits for an answer can be marked answered (400)", async () => {
+    it("only what can be Unanswered can be marked answered (400)", async () => {
       const globex = await createCompany();
       const maria = await createContactPerson(globex.id);
       const meeting = await logged(globex.id, logBody(maria, { kind: "meeting" }));
-      expect(invalidPaths(await mark(meeting, true))).toEqual(["/markedAnswered"]);
+      const refused = await mark(meeting, true);
+      expect(invalidPaths(refused)).toEqual(["/markedAnswered"]);
+      const problem = problemSchema.parse(refused.json());
+      expect(isProblem(problem, "invalid-request") ? problem.errors : []).toEqual([
+        {
+          path: "/markedAnswered",
+          message:
+            "Only an outgoing email, or an outgoing call that reached nobody, can be Unanswered.",
+        },
+      ]);
 
       // Made a meeting in the same edit: checked against what it becomes.
       const email = await logged(globex.id, logBody(maria, { kind: "email" }));
@@ -264,6 +276,33 @@ describe.runIf(url)("Unanswered Interactions", () => {
         version: email.version,
       });
       expect(invalidPaths(res)).toEqual(["/markedAnswered"]);
+    });
+
+    // The rule is written twice, once in SQL (`unanswered`) and once in TypeScript (the 400): every
+    // kind, direction and outcome is either both Unanswered when nobody replied and markable, or
+    // neither.
+    it("can be marked answered exactly when, with no reply, it is Unanswered", async () => {
+      const globex = await createCompany();
+      const maria = await createContactPerson(globex.id);
+      const facts = interactionKindSchema.options.flatMap((kind) =>
+        interactionDirectionSchema.options.flatMap((direction) =>
+          interactionOutcomeSchema.options.map((outcome) => ({ kind, direction, outcome })),
+        ),
+      );
+      // All logged at the same moment, so none answers another.
+      const seen: string[] = [];
+      for (const fact of facts) {
+        const interaction = await logged(globex.id, logBody(maria, fact));
+        const marked = await mark(interaction, true);
+        expect([fact, marked.statusCode === 200]).toEqual([fact, interaction.unanswered]);
+        if (interaction.unanswered) seen.push(`${fact.direction} ${fact.kind} ${fact.outcome}`);
+      }
+      // GLOSSARY.md: an outgoing email, or an outgoing call that did not reach anyone.
+      expect(seen.sort()).toEqual([
+        "outgoing call not-reached",
+        "outgoing email not-reached",
+        "outgoing email reached",
+      ]);
     });
 
     it("undoing is allowed whatever the Interaction has become", async () => {

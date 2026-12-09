@@ -51,9 +51,9 @@ The web app shows it under each Interaction, like the History tab of a Company.
 
 ## Unanswered
 
-An Interaction is **Unanswered** while the team waits for a reply to it. It is worked out from the Interactions on every read, never entered, so it always follows the current facts: editing an Interaction (its moment, direction, outcome or Contact persons) can make others Unanswered again, or answered.
+An Interaction is **Unanswered** from the moment it happens until it is answered. It is worked out from the Interactions on every read, never entered, so it always follows the current facts: editing an Interaction (its moment, direction, outcome or Contact persons) can make others Unanswered again, or answered.
 
-- Only an outgoing Email, or an outgoing Call that reached nobody, waits for an answer. Meetings, Other contact, reached outgoing Calls and every incoming Interaction are never Unanswered.
+- Only an outgoing Email, or an outgoing Call that reached nobody, can be Unanswered. Meetings, Other contact, reached outgoing Calls and every incoming Interaction are never Unanswered.
 - It is Unanswered from the moment it happened, with no time threshold, until either:
   - a **later** (by its moment) incoming, reached Interaction of any kind involves any of the Contact persons it was aimed at, at whichever Company it was logged. One from another Contact person of the same Company doesn't answer it, nor does an outgoing one, one that reached nobody, or one from before it; or
   - a User who took part **marks it answered** by hand, for a reply that wasn't logged.
