@@ -4,12 +4,15 @@ import { api } from "../api.ts";
 import { useDebounced } from "../useDebounced.ts";
 
 interface Props {
-  excludeId: string;
+  /** What the chosen company is for, such as "Move to company". */
+  label: string;
+  /** A company not to offer, such as the one a Contact person already works for. */
+  excludeId?: string;
   onPick: (companyId: string, name: string) => void;
 }
 
-/** Search-as-you-type company chooser; scales to any number of companies. */
-export function CompanyPicker({ excludeId, onPick }: Props): ReactElement {
+/** Search-as-you-type chooser of active companies; scales to any number of companies. */
+export function CompanyPicker({ label, excludeId, onPick }: Props): ReactElement {
   const [search, setSearch] = useState("");
   const debounced = useDebounced(search);
   const results = useQuery({
@@ -21,7 +24,7 @@ export function CompanyPicker({ excludeId, onPick }: Props): ReactElement {
   return (
     <div className="picker">
       <label>
-        Move to company
+        {label}
         <input
           type="search"
           placeholder="Type a company name"

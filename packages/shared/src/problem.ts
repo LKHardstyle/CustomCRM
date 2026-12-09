@@ -21,6 +21,8 @@ export const problemNameSchema = z.enum([
   "stale-version",
   /** A name or email address that must be unique is already in use. */
   "duplicate",
+  /** A restore would bring back a record whose name or email address an active record uses. */
+  "restore-clash",
   "rate-limited",
   "internal-error",
   /** Sign-in can't start right now. */
@@ -42,6 +44,7 @@ export const PROBLEM_STATUS = {
   "not-found": 404,
   "stale-version": 409,
   duplicate: 409,
+  "restore-clash": 409,
   "rate-limited": 429,
   "internal-error": 500,
   "sign-in-unavailable": 503,
@@ -93,6 +96,14 @@ const problemSchemas = {
   "not-found": fixed("not-found"),
   "stale-version": fixed("stale-version"),
   duplicate: fixed("duplicate").extend({ errors: fieldErrorsSchema }),
+  "restore-clash": fixed("restore-clash").extend({
+    /** The active record it clashes with, which has to be sorted out first. */
+    clash: z.object({
+      record: z.enum(["company", "contact-person"]),
+      id: z.uuid(),
+      name: z.string(),
+    }),
+  }),
   "rate-limited": fixed("rate-limited"),
   "internal-error": fixed("internal-error"),
   "sign-in-unavailable": fixed("sign-in-unavailable"),
@@ -107,6 +118,7 @@ export const problemSchema = z.discriminatedUnion("type", [
   problemSchemas["not-found"],
   problemSchemas["stale-version"],
   problemSchemas.duplicate,
+  problemSchemas["restore-clash"],
   problemSchemas["rate-limited"],
   problemSchemas["internal-error"],
   problemSchemas["sign-in-unavailable"],

@@ -344,6 +344,7 @@ function ContactPersonRow({ contactPerson }: { contactPerson: ContactPerson }): 
       )}
       {mode === "move" ? (
         <CompanyPicker
+          label="Move to company"
           excludeId={contactPerson.companyId}
           onPick={(companyId, companyName) => {
             if (window.confirm(`Move ${name} to ${companyName}?`)) {

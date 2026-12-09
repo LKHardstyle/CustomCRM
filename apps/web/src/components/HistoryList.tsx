@@ -27,6 +27,7 @@ const KIND_LABELS: Record<HistoryKind, string> = {
   edited: "Edited",
   moved: "Moved",
   archived: "Archived",
+  restored: "Restored",
 };
 
 /** Entries loaded at a time; the API allows up to 100. */
@@ -104,6 +105,13 @@ function HistoryItem({
   const value = (field: string, text: string | null): string =>
     field === "companyId" ? companyName(text) : (text ?? "–");
 
+  // A restore into another Company is one entry: "Restored, into Initech (was Globex)".
+  const move =
+    entry.kind === "restored"
+      ? entry.changes.find((change) => change.field === "companyId")
+      : undefined;
+  const into =
+    move === undefined ? "" : `, into ${companyName(move.new)} (was ${companyName(move.old)})`;
   const along =
     entry.alongWithCompany === null
       ? ""
@@ -116,6 +124,7 @@ function HistoryItem({
     <li className="card">
       <h3>
         {KIND_LABELS[entry.kind]}
+        {into}
         {along} by {author}
       </h3>
       <p className="muted">

@@ -1,12 +1,16 @@
 import {
   ARCHIVE_ROLE,
   archiveSchema,
+  archivedCompanyPageSchema,
+  archivedContactPersonPageSchema,
   companyCreateSchema,
+  companyRestoreSchema,
   companyPageSchema,
   companySchema,
   companyUpdateSchema,
   contactPersonCreateSchema,
   contactPersonPageSchema,
+  contactPersonRestoreSchema,
   contactPersonSchema,
   contactPersonUpdateSchema,
   historyPageSchema,
@@ -25,7 +29,8 @@ import * as repo from "./repository.ts";
 
 /**
  * Route config: who may call a route, and the problems it answers with besides the guard's.
- * Members work with Companies and Contact persons; archiving needs a higher Role.
+ * Members work with Companies and Contact persons; archiving, the Archived view and restoring
+ * need a higher Role.
  */
 const member = (...problems: ProblemName[]) => ({ access: "member" as const, problems });
 const archiver = (...problems: ProblemName[]) => ({ access: ARCHIVE_ROLE, problems });
@@ -96,6 +101,20 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
         await repo.archiveCompany(db, request.params.id, request.body.version, userId(request));
         return reply.code(204).send(null);
       },
+    );
+
+    app.post(
+      "/companies/:id/restore",
+      {
+        config: archiver("not-found", "stale-version", "restore-clash", "duplicate"),
+        schema: {
+          params: idParamsSchema,
+          body: companyRestoreSchema,
+          response: { 200: companySchema },
+        },
+      },
+      (request) =>
+        repo.restoreCompany(db, request.params.id, request.body.version, userId(request)),
     );
 
     app.get(
@@ -188,6 +207,19 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
       },
     );
 
+    app.post(
+      "/contact-persons/:id/restore",
+      {
+        config: archiver("not-found", "stale-version", "restore-clash", "duplicate"),
+        schema: {
+          params: idParamsSchema,
+          body: contactPersonRestoreSchema,
+          response: { 200: contactPersonSchema },
+        },
+      },
+      (request) => repo.restoreContactPerson(db, request.params.id, request.body, userId(request)),
+    );
+
     app.get(
       "/contact-persons/:id/history",
       {
@@ -200,6 +232,29 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
       },
       (request) =>
         repo.contactPersonHistory(db, request.params.id, request.query, canSeeArchived(request)),
+    );
+
+    // ----- Archived records (the Admins' Archived view) -----
+
+    app.get(
+      "/archived/companies",
+      {
+        config: archiver(),
+        schema: { querystring: listQuerySchema, response: { 200: archivedCompanyPageSchema } },
+      },
+      (request) => repo.listArchivedCompanies(db, request.query),
+    );
+
+    app.get(
+      "/archived/contact-persons",
+      {
+        config: archiver(),
+        schema: {
+          querystring: listQuerySchema,
+          response: { 200: archivedContactPersonPageSchema },
+        },
+      },
+      (request) => repo.listArchivedContactPersons(db, request.query),
     );
 
     done();

@@ -6,8 +6,11 @@ import { idSchema } from "./contacts.ts";
  * (see GLOSSARY.md). Nobody can change or remove an entry once it is written (ADR 0005).
  */
 
-/** The kinds of change History records. A move is a Contact person changing Company. */
-export const historyKindSchema = z.enum(["created", "edited", "moved", "archived"]);
+/**
+ * The kinds of change History records. A move is a Contact person changing Company. Restoring a
+ * Contact person into another Company is one restore, which lists the Company as changed.
+ */
+export const historyKindSchema = z.enum(["created", "edited", "moved", "archived", "restored"]);
 export type HistoryKind = z.infer<typeof historyKindSchema>;
 
 /**
@@ -36,11 +39,11 @@ export const historyEntrySchema = z.object({
   author: historyAuthorSchema,
   changes: z.array(historyChangeSchema),
   /**
-   * On a Contact person's entry: the Company whose archive this was part of, with that
-   * Company's entry. Null when the change was made to the Contact person on their own.
+   * On a Contact person's entry: the Company whose archive or restore this was part of, with
+   * that Company's entry. Null when the change was made to the Contact person on their own.
    */
   alongWithCompany: z.object({ companyId: idSchema, entryId: idSchema }).nullable(),
-  /** On a Company's archive entry: the Contact persons archived along with it. */
+  /** On a Company's archive or restore entry: the Contact persons archived or restored along with it. */
   contactPersons: z.array(z.object({ id: idSchema, firstName: z.string(), lastName: z.string() })),
 });
 export type HistoryEntry = z.infer<typeof historyEntrySchema>;

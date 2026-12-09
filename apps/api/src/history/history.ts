@@ -107,8 +107,10 @@ export async function readHistory(
   const startedAt = started.rows[0]?.applied_at;
   if (startedAt === undefined) throw new Error(`${HISTORY_MIGRATION} has not been applied`);
 
-  // Contact persons archived along with a Company, listed on the Company's archive entries.
-  const archiveIds = rows.filter((row) => row.kind === "archived").map((row) => row.id);
+  // Contact persons archived or restored along with a Company, listed on the Company's entries.
+  const archiveIds = rows
+    .filter((row) => row.kind === "archived" || row.kind === "restored")
+    .map((row) => row.id);
   const alongWith =
     "companyId" in record && archiveIds.length > 0
       ? await db

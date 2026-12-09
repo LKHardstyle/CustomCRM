@@ -10,7 +10,10 @@ export function useSignedInUser(): User {
   return user;
 }
 
-/** Whether the signed-in User may archive (the same rule the API enforces). */
+/**
+ * Whether the signed-in User may archive, see archived records and restore them (the same rule
+ * the API enforces).
+ */
 export function useCanArchive(): boolean {
   return roleIncludes(useSignedInUser().role, ARCHIVE_ROLE);
 }

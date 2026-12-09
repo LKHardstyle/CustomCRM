@@ -65,6 +65,15 @@ export const notFound = (what: string): HttpProblem =>
     detail: `${what} does not exist or has been archived.`,
   });
 
+/** For a restore: there is no such archived record (it may never have existed, or be active). */
+export const notArchived = (what: string): HttpProblem =>
+  new HttpProblem({
+    type: problemType("not-found"),
+    title: "Not Found",
+    status: 404,
+    detail: `${what} does not exist or is not archived.`,
+  });
+
 export const staleVersion = (): HttpProblem =>
   new HttpProblem({
     type: problemType("stale-version"),
@@ -81,6 +90,19 @@ export const duplicate = (path: string, message: string): HttpProblem =>
     status: 409,
     detail: message,
     errors: [{ path, message }],
+  });
+
+/** A restore would clash with this active record; `detail` says how, naming it. */
+export const restoreClash = (
+  clash: ProblemOf<"restore-clash">["clash"],
+  detail: string,
+): HttpProblem =>
+  new HttpProblem({
+    type: problemType("restore-clash"),
+    title: "Conflict",
+    status: 409,
+    detail,
+    clash,
   });
 
 export const rateLimited = (): HttpProblem =>

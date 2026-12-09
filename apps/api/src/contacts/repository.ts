@@ -1,9 +1,12 @@
 import type {
+  ArchivedCompany,
+  ArchivedContactPerson,
   Company,
   CompanyCreateData,
   CompanyUpdateData,
   ContactPerson,
   ContactPersonCreateData,
+  ContactPersonRestore,
   ContactPersonUpdateData,
   HistoryPage,
   HistoryQueryData,
@@ -12,7 +15,14 @@ import type {
 import { sql, type Selectable, type Transaction } from "kysely";
 import type { CompaniesTable, Database, Db, ContactPersonsTable } from "../db/database.ts";
 import { changedFields, readHistory, recordChange } from "../history/history.ts";
-import { duplicate, notFound, staleVersion } from "../http/errors.ts";
+import {
+  duplicate,
+  invalidRequest,
+  notArchived,
+  notFound,
+  restoreClash,
+  staleVersion,
+} from "../http/errors.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
@@ -373,6 +383,163 @@ export async function archiveCompany(
   });
 }
 
+/**
+ * Locks an archived company row for a restore and returns it: 404 if there is no such archived
+ * company, 409 if it is no longer at the version the client loaded.
+ */
+async function lockArchivedCompany(
+  trx: Transaction<Database>,
+  id: string,
+  version: number,
+): Promise<Selectable<CompaniesTable>> {
+  const row = await trx
+    .selectFrom("companies")
+    .selectAll()
+    .where("id", "=", id)
+    .where("archived_at", "is not", null)
+    .forUpdate()
+    .executeTakeFirst();
+  if (row === undefined) throw notArchived("The archived company");
+  if (row.version !== version) throw staleVersion();
+  return row;
+}
+
+/** An active Contact person whose email address one of these archived Contact persons has. */
+interface EmailClash {
+  restoring: { firstName: string; lastName: string; email: string };
+  active: { id: string; name: string; companyName: string };
+}
+
+/** The first archived Contact person among `ids` whose email address an active one uses. */
+async function findEmailClash(
+  trx: Transaction<Database>,
+  ids: readonly string[],
+): Promise<EmailClash | undefined> {
+  if (ids.length === 0) return undefined;
+  const row = await trx
+    .selectFrom("contact_persons as r")
+    .innerJoin("contact_persons as a", (join) =>
+      join
+        .onRef("a.email", "=", "r.email")
+        .onRef("a.id", "<>", "r.id")
+        .on("a.archived_at", "is", null),
+    )
+    .innerJoin("companies as c", "c.id", "a.company_id")
+    .select([
+      "r.first_name",
+      "r.last_name",
+      "r.email",
+      "a.id",
+      "a.first_name as active_first_name",
+      "a.last_name as active_last_name",
+      "c.name as company_name",
+    ])
+    .where("r.id", "in", ids)
+    .orderBy(sql`lower(r.last_name)`)
+    .orderBy(sql`lower(r.first_name)`)
+    .orderBy("r.id")
+    .limit(1)
+    .executeTakeFirst();
+  if (row === undefined || row.email === null) return undefined;
+  return {
+    restoring: { firstName: row.first_name, lastName: row.last_name, email: row.email },
+    active: {
+      id: row.id,
+      name: `${row.active_first_name} ${row.active_last_name}`,
+      companyName: row.company_name,
+    },
+  };
+}
+
+/** An active company with this name (compared as the unique index compares it), if any. */
+function findActiveCompanyNamed(trx: Transaction<Database>, name: string) {
+  return trx
+    .selectFrom("companies")
+    .select(["id", "name"])
+    .where(sql<string>`lower(name)`, "=", name.toLowerCase())
+    .where("archived_at", "is", null)
+    .executeTakeFirst();
+}
+
+/**
+ * Restores an archived company and the Contact persons archived along with it, atomically: all of
+ * them or, if any clashes with an active record, none. Those archived on their own stay archived.
+ */
+export async function restoreCompany(
+  db: Db,
+  id: string,
+  version: number,
+  userId: string,
+): Promise<Company> {
+  return db.transaction().execute(async (trx) => {
+    const company = await lockArchivedCompany(trx, id, version);
+    const namesake = await findActiveCompanyNamed(trx, company.name);
+    if (namesake !== undefined) {
+      throw restoreClash(
+        { record: "company", id: namesake.id, name: namesake.name },
+        `An active company is already called "${namesake.name}". Rename or archive it, then restore this one.`,
+      );
+    }
+
+    const alongWithIds = (
+      await trx
+        .selectFrom("contact_persons")
+        .select("id")
+        .where("company_id", "=", id)
+        .where("archived_along_with_company", "=", true)
+        .forUpdate()
+        .execute()
+    ).map((row) => row.id);
+    const clash = await findEmailClash(trx, alongWithIds);
+    if (clash !== undefined) {
+      const { restoring, active } = clash;
+      throw restoreClash(
+        { record: "contact-person", id: active.id, name: active.name },
+        `${restoring.firstName} ${restoring.lastName}, archived along with this company, has the ` +
+          `email address ${restoring.email}, which ${active.name} at ${active.companyName} ` +
+          `already uses. Change or archive theirs, then restore this company.`,
+      );
+    }
+
+    await trx
+      .updateTable("companies")
+      .set({ archived_at: null, version: sql`version + 1`, updated_at: sql`now()` })
+      .where("id", "=", id)
+      .execute()
+      .catch(mapUniqueViolation);
+    if (alongWithIds.length > 0) {
+      await trx
+        .updateTable("contact_persons")
+        .set({
+          archived_at: null,
+          archived_along_with_company: null,
+          version: sql`version + 1`,
+          updated_at: sql`now()`,
+        })
+        .where("id", "in", alongWithIds)
+        .execute()
+        .catch(mapUniqueViolation);
+    }
+
+    const entryId = await recordChange(trx, {
+      record: { companyId: id },
+      kind: "restored",
+      userId,
+      changes: [],
+    });
+    for (const contactPersonId of alongWithIds) {
+      await recordChange(trx, {
+        record: { contactPersonId },
+        kind: "restored",
+        userId,
+        changes: [],
+        cascadedFrom: entryId,
+      });
+    }
+    return findCompany(trx, id);
+  });
+}
+
 // ---------- Contact persons ----------
 
 async function findContactPerson(
@@ -543,6 +710,224 @@ export async function archiveContactPerson(
       userId,
       changes: [],
     });
+  });
+}
+
+// ---------- Archived records ----------
+
+/** Archived Companies, most recently archived first. */
+export async function listArchivedCompanies(
+  db: Db,
+  options: ListOptions,
+): Promise<Page<ArchivedCompany>> {
+  let query = db.selectFrom("companies as c").where("c.archived_at", "is not", null);
+  if (options.search !== undefined && options.search !== "") {
+    const pattern = likePattern(options.search);
+    query = query.where((eb) =>
+      eb.or([
+        eb("c.name", "ilike", pattern),
+        eb("c.legal_name", "ilike", pattern),
+        eb("c.city", "ilike", pattern),
+      ]),
+    );
+  }
+
+  const [rows, count] = await Promise.all([
+    query
+      .select(["c.id", "c.name", "c.city", "c.archived_at", "c.version"])
+      .select((eb) =>
+        eb
+          .selectFrom("contact_persons as cp")
+          .whereRef("cp.company_id", "=", "c.id")
+          .where("cp.archived_along_with_company", "=", true)
+          .select(sql<number>`count(*)::int`.as("n"))
+          .as("along_with"),
+      )
+      .orderBy("c.archived_at", "desc")
+      .orderBy("c.id")
+      .limit(options.limit)
+      .offset(options.offset)
+      .execute(),
+    query.select(sql<number>`count(*)::int`.as("total")).executeTakeFirstOrThrow(),
+  ]);
+
+  return {
+    items: rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      city: row.city,
+      archivedAt: archivedAt(row.archived_at),
+      contactPersonsAlongWith: row.along_with ?? 0,
+      version: row.version,
+    })),
+    total: count.total,
+  };
+}
+
+/** Archived Contact persons, most recently archived first, with their Company. */
+export async function listArchivedContactPersons(
+  db: Db,
+  options: ListOptions,
+): Promise<Page<ArchivedContactPerson>> {
+  let query = db
+    .selectFrom("contact_persons as cp")
+    .innerJoin("companies as c", "c.id", "cp.company_id")
+    .where("cp.archived_at", "is not", null);
+  if (options.search !== undefined && options.search !== "") {
+    const pattern = likePattern(options.search);
+    query = query.where((eb) =>
+      eb.or([
+        eb("cp.first_name", "ilike", pattern),
+        eb("cp.last_name", "ilike", pattern),
+        eb(sql<string>`cp.first_name || ' ' || cp.last_name`, "ilike", pattern),
+        eb("cp.email", "ilike", pattern),
+        eb("cp.job_title", "ilike", pattern),
+        eb("c.name", "ilike", pattern),
+      ]),
+    );
+  }
+
+  const [rows, count] = await Promise.all([
+    query
+      .select([
+        "cp.id",
+        "cp.first_name",
+        "cp.last_name",
+        "cp.email",
+        "cp.job_title",
+        "cp.archived_at",
+        "cp.archived_along_with_company",
+        "cp.version",
+        "c.id as company_id",
+        "c.name as company_name",
+        "c.archived_at as company_archived_at",
+      ])
+      .orderBy("cp.archived_at", "desc")
+      .orderBy("cp.id")
+      .limit(options.limit)
+      .offset(options.offset)
+      .execute(),
+    query.select(sql<number>`count(*)::int`.as("total")).executeTakeFirstOrThrow(),
+  ]);
+
+  return {
+    items: rows.map((row) => ({
+      id: row.id,
+      firstName: row.first_name,
+      lastName: row.last_name,
+      email: row.email,
+      jobTitle: row.job_title,
+      archivedAt: archivedAt(row.archived_at),
+      archivedAlongWithCompany: row.archived_along_with_company === true,
+      company: {
+        id: row.company_id,
+        name: row.company_name,
+        archived: row.company_archived_at !== null,
+      },
+      version: row.version,
+    })),
+    total: count.total,
+  };
+}
+
+/** The archive time of a row the query selected as archived. */
+function archivedAt(value: Date | null): string {
+  if (value === null) throw new Error("Expected an archived row");
+  return value.toISOString();
+}
+
+/**
+ * The active Company to restore a Contact person into: their own if it is active (choosing
+ * another is refused), otherwise the one the Admin chose (required). Locks it, like any Company a
+ * Contact person is attached to, so it can't be archived at the same moment.
+ */
+async function restoreTarget(
+  trx: Transaction<Database>,
+  contactPerson: Selectable<ContactPersonsTable>,
+  chosen: string | undefined,
+): Promise<string> {
+  const own = await trx
+    .selectFrom("companies")
+    .select(["id", "name", "archived_at"])
+    .where("id", "=", contactPerson.company_id)
+    .forShare()
+    .executeTakeFirstOrThrow();
+  const name = `${contactPerson.first_name} ${contactPerson.last_name}`;
+  if (own.archived_at === null) {
+    if (chosen !== undefined && chosen !== own.id) {
+      throw invalidRequest(400, [
+        {
+          path: "/companyId",
+          message: `${own.name} is active, so ${name} is restored there. Restore them first, then move them.`,
+        },
+      ]);
+    }
+    return own.id;
+  }
+  if (chosen === undefined) {
+    throw invalidRequest(400, [
+      {
+        path: "/companyId",
+        message: `${own.name} is archived. Choose an active company to restore ${name} into.`,
+      },
+    ]);
+  }
+  await lockActiveCompany(trx, chosen);
+  return chosen;
+}
+
+/**
+ * Restores an archived Contact person into an active Company (see `restoreTarget`). Restoring into
+ * another Company is one change, recorded as one entry that lists the Company as changed.
+ */
+export async function restoreContactPerson(
+  db: Db,
+  id: string,
+  input: ContactPersonRestore,
+  userId: string,
+): Promise<ContactPerson> {
+  return db.transaction().execute(async (trx) => {
+    const before = await trx
+      .selectFrom("contact_persons")
+      .selectAll()
+      .where("id", "=", id)
+      .where("archived_at", "is not", null)
+      .forUpdate()
+      .executeTakeFirst();
+    if (before === undefined) throw notArchived("The archived Contact person");
+    if (before.version !== input.version) throw staleVersion();
+
+    const companyId = await restoreTarget(trx, before, input.companyId);
+    const clash = await findEmailClash(trx, [id]);
+    if (clash !== undefined) {
+      const { restoring, active } = clash;
+      throw restoreClash(
+        { record: "contact-person", id: active.id, name: active.name },
+        `${active.name} at ${active.companyName} already uses the email address ` +
+          `${restoring.email}. Change or archive theirs, then restore this Contact person.`,
+      );
+    }
+    const row = await trx
+      .updateTable("contact_persons")
+      .set({
+        company_id: companyId,
+        archived_at: null,
+        archived_along_with_company: null,
+        version: sql`version + 1`,
+        updated_at: sql`now()`,
+      })
+      .where("id", "=", id)
+      .returningAll()
+      .executeTakeFirstOrThrow()
+      .catch(mapUniqueViolation);
+    const after = toContactPerson(row);
+    await recordChange(trx, {
+      record: { contactPersonId: id },
+      kind: "restored",
+      userId,
+      changes: changedFields(CONTACT_PERSON_FIELDS, toContactPerson(before), after),
+    });
+    return after;
   });
 }
 

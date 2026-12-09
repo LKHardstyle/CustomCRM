@@ -2,6 +2,8 @@ import {
   CSRF_HEADER,
   CSRF_HEADER_VALUE,
   IDLE_EXPIRES_IN_HEADER,
+  archivedCompanyPageSchema,
+  archivedContactPersonPageSchema,
   companyPageSchema,
   companySchema,
   contactPersonPageSchema,
@@ -12,14 +14,18 @@ import {
   problemSchema,
   readIdleExpiresIn,
   sessionStatusSchema,
+  type ArchivedCompanyPage,
+  type ArchivedContactPersonPage,
   type Company,
   type CompanyCreate,
   type CompanyPage,
+  type CompanyRestore,
   type CompanyUpdate,
   type DevSignIn,
   type ContactPerson,
   type ContactPersonCreate,
   type ContactPersonPage,
+  type ContactPersonRestore,
   type ContactPersonUpdate,
   type Health,
   type HistoryPage,
@@ -213,4 +219,24 @@ export const api = {
       `/contact-persons/${encodeURIComponent(id)}/history${query(params)}`,
       { signal },
     ),
+
+  listArchivedCompanies: (params: ListQuery, signal?: AbortSignal): Promise<ArchivedCompanyPage> =>
+    request(archivedCompanyPageSchema, `/archived/companies${query(params)}`, { signal }),
+  listArchivedContactPersons: (
+    params: ListQuery,
+    signal?: AbortSignal,
+  ): Promise<ArchivedContactPersonPage> =>
+    request(archivedContactPersonPageSchema, `/archived/contact-persons${query(params)}`, {
+      signal,
+    }),
+  restoreCompany: (id: string, body: CompanyRestore): Promise<Company> =>
+    request(companySchema, `/companies/${encodeURIComponent(id)}/restore`, {
+      method: "POST",
+      body,
+    }),
+  restoreContactPerson: (id: string, body: ContactPersonRestore): Promise<ContactPerson> =>
+    request(contactPersonSchema, `/contact-persons/${encodeURIComponent(id)}/restore`, {
+      method: "POST",
+      body,
+    }),
 };

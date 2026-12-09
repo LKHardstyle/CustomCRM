@@ -7,6 +7,7 @@ import {
   Outlet,
 } from "@tanstack/react-router";
 import { SignedInLayout } from "./components/SignedInLayout.tsx";
+import { ArchivedPage } from "./pages/ArchivedPage.tsx";
 import { CompaniesPage } from "./pages/CompaniesPage.tsx";
 import { CompanyPage } from "./pages/CompanyPage.tsx";
 import { ContactPersonPage } from "./pages/ContactPersonPage.tsx";
@@ -89,6 +90,13 @@ function returnToSearch(search: Record<string, unknown>): { returnTo?: string } 
   return typeof search["returnTo"] === "string" ? { returnTo: search["returnTo"] } : {};
 }
 
+/** The Admins' Archived view: archived records, their History, and restoring them. */
+const archivedRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/archived",
+  component: ArchivedPage,
+});
+
 const devSignInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/dev-sign-in",
@@ -122,7 +130,7 @@ const signInFailedRoute = createRoute({
 });
 
 const routeTree = rootRoute.addChildren([
-  signedInRoute.addChildren([companiesRoute, companyRoute, contactPersonRoute]),
+  signedInRoute.addChildren([companiesRoute, companyRoute, contactPersonRoute, archivedRoute]),
   devSignInRoute,
   signedOutRoute,
   noAccessRoute,
