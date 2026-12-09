@@ -761,21 +761,30 @@ describe("Interactions", () => {
     });
   });
 
-  it("keeps the Contact person whose page it was opened from, even if not among those listed", async () => {
-    // Only the first 100 of a Company's Contact persons are listed to pick from.
-    const listed = Array.from({ length: 100 }, (_, i) => ({
-      ...CONTACT_PERSON,
-      id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
-      lastName: `Person ${String(i)}`,
-    }));
+  /** 100 Contact persons, as many as the dialog lists at once, none of them Ada Lovelace. */
+  const firstHundred = Array.from({ length: 100 }, (_, i) => ({
+    ...CONTACT_PERSON,
+    id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+    lastName: `Person ${String(i)}`,
+  }));
+
+  it("keeps showing the Contact person whose page it was opened from, even if not listed", async () => {
     mockLogging(undefined, {
       [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
-        Response.json({ items: listed, total: 101 }),
+        Response.json({ items: firstHundred, total: 101 }),
     });
     renderAt(`/contact-persons/${CONTACT_PERSON.id}`);
     const user = userEvent.setup();
     const dialog = await openLogDialog(user);
-    await within(dialog).findByRole("checkbox", { name: "Ada Person 99" });
+    const contactPersons = group(dialog, "Contact persons *");
+    await within(contactPersons).findByRole("checkbox", { name: "Ada Person 99" });
+    expect(within(contactPersons).getByRole("checkbox", { name: "Ada Lovelace" })).toHaveProperty(
+      "checked",
+      true,
+    );
+    expect(
+      within(contactPersons).getByText("Showing 100 of 101. Search to find the others."),
+    ).toBeDefined();
     fireEvent.change(within(dialog).getByLabelText("When *"), {
       target: { value: "2026-12-01T09:30" },
     });
@@ -784,6 +793,42 @@ describe("Interactions", () => {
     await vi.waitFor(() => {
       expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
         contactPersonIds: [CONTACT_PERSON.id],
+      });
+    });
+  });
+
+  it("finds Contact persons beyond those listed, keeping those already ticked", async () => {
+    mockLogging(undefined, {
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: (url) =>
+        url.searchParams.get("search") === "tom"
+          ? Response.json({ items: [{ ...CONTACT_PERSON, ...TOM, email: null }], total: 1 })
+          : Response.json({ items: firstHundred, total: 101 }),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    const dialog = await openLogDialog(user);
+    const contactPersons = group(dialog, "Contact persons *");
+    await user.click(await within(contactPersons).findByRole("checkbox", { name: "Ada Person 7" }));
+
+    await user.type(
+      within(contactPersons).getByRole("searchbox", { name: "Find a Contact person" }),
+      "tom",
+    );
+    await user.click(await within(contactPersons).findByRole("checkbox", { name: "Tom Meier" }));
+    // Still ticked, though the search doesn't find them.
+    expect(within(contactPersons).queryByRole("checkbox", { name: "Ada Person 0" })).toBeNull();
+    expect(within(contactPersons).getByRole("checkbox", { name: "Ada Person 7" })).toHaveProperty(
+      "checked",
+      true,
+    );
+
+    fireEvent.change(within(dialog).getByLabelText("When *"), {
+      target: { value: "2026-12-01T09:30" },
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Log Interaction" }));
+    await vi.waitFor(() => {
+      expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
+        contactPersonIds: [firstHundred[7]?.id, TOM.id],
       });
     });
   });

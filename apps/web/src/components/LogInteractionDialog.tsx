@@ -11,9 +11,20 @@ import { api } from "../api.ts";
 import { toFailure, type FieldErrors } from "../forms.ts";
 import { DIRECTION_LABELS, KIND_LABELS, OUTCOME_LABELS } from "../interactions.ts";
 import { useSignedInUser } from "../signedInUser.ts";
+import { useDebounced } from "../useDebounced.ts";
 import { Dialog } from "./Dialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { Field } from "./Field.tsx";
+import { TextAreaField } from "./TextAreaField.tsx";
+
+/** A Contact person, as far as the dialog needs to name them. */
+export interface ContactPersonName {
+  id: string;
+  firstName: string;
+  lastName: string;
+}
+
+const fullName = (cp: ContactPersonName): string => `${cp.firstName} ${cp.lastName}`;
 
 /** A moment as a datetime-local field shows it: the viewer's local time, to the minute. */
 function localMinute(date: Date): string {
@@ -30,22 +41,11 @@ interface Values {
   outcome: InteractionCreate["outcome"];
   /** Local time, as the datetime-local field holds it. */
   when: string;
-  contactPersonIds: ReadonlySet<string>;
+  /** The ticked Contact persons, by id, with their names, in the order ticked. */
+  contactPersons: ReadonlyMap<string, string>;
+  /** The ticked Users, in the order ticked. */
   userIds: ReadonlySet<string>;
   summary: string;
-}
-
-/**
- * Every ticked id: those listed in the order they are listed, then any that aren't (such as the
- * Contact person the dialog was opened for, when not among the first ones listed).
- */
-function inListedOrder(
-  ticked: ReadonlySet<string>,
-  listed: readonly { id: string }[] | undefined,
-): string[] {
-  const ids = (listed ?? []).map((item) => item.id);
-  const shown = new Set(ids);
-  return [...ids.filter((id) => ticked.has(id)), ...[...ticked].filter((id) => !shown.has(id))];
 }
 
 /**
@@ -54,7 +54,7 @@ function inListedOrder(
  */
 function check(values: Values, now: Date): FieldErrors {
   const errors: FieldErrors = {};
-  if (values.contactPersonIds.size === 0) {
+  if (values.contactPersons.size === 0) {
     errors["contactPersonIds"] = "Choose at least one Contact person.";
   }
   if (values.userIds.size === 0) errors["userIds"] = "Choose at least one User.";
@@ -69,15 +69,15 @@ function check(values: Values, now: Date): FieldErrors {
 
 /**
  * Logs an Interaction with a Company. The signed-in User is ticked as taking part, and so are
- * `contactPersonIds` (the Contact person whose page it was opened from).
+ * `contactPersons` (the Contact person whose page it was opened from).
  */
 export function LogInteractionDialog({
   company,
-  contactPersonIds,
+  contactPersons,
   onClose,
 }: {
   company: { id: string; name: string | undefined };
-  contactPersonIds: readonly string[];
+  contactPersons: readonly ContactPersonName[];
   onClose: () => void;
 }): ReactElement {
   const queryClient = useQueryClient();
@@ -87,16 +87,12 @@ export function LogInteractionDialog({
     direction: "outgoing",
     outcome: "reached",
     when: localMinute(new Date()),
-    contactPersonIds: new Set(contactPersonIds),
+    contactPersons: new Map(contactPersons.map((cp) => [cp.id, fullName(cp)])),
     userIds: new Set([me.id]),
     summary: "",
   }));
   const [errors, setErrors] = useState<FieldErrors>({});
 
-  const contactPersons = useQuery({
-    queryKey: ["contact-persons", company.id],
-    queryFn: ({ signal }) => api.listContactPersons(company.id, { limit: 100 }, signal),
-  });
   const users = useQuery({
     queryKey: ["users"],
     queryFn: ({ signal }) => api.listUsers(signal),
@@ -119,8 +115,8 @@ export function LogInteractionDialog({
     if (Object.keys(found).length > 0) return;
     const summary = values.summary.trim();
     log.mutate({
-      contactPersonIds: inListedOrder(values.contactPersonIds, contactPersons.data?.items),
-      userIds: inListedOrder(values.userIds, users.data?.items),
+      contactPersonIds: [...values.contactPersons.keys()],
+      userIds: [...values.userIds],
       kind: values.kind,
       direction: values.direction,
       outcome: values.outcome,
@@ -129,12 +125,20 @@ export function LogInteractionDialog({
     });
   }
 
-  const toggle = (key: "contactPersonIds" | "userIds", id: string): void => {
+  const toggleUser = (id: string): void => {
     setValues((v) => {
-      const ids = new Set(v[key]);
+      const ids = new Set(v.userIds);
       if (ids.has(id)) ids.delete(id);
       else ids.add(id);
-      return { ...v, [key]: ids };
+      return { ...v, userIds: ids };
+    });
+  };
+  const toggleContactPerson = (id: string, name: string): void => {
+    setValues((v) => {
+      const ticked = new Map(v.contactPersons);
+      if (ticked.has(id)) ticked.delete(id);
+      else ticked.set(id, name);
+      return { ...v, contactPersons: ticked };
     });
   };
   const failure = log.isError ? toFailure(log.error) : undefined;
@@ -188,21 +192,12 @@ export function LogInteractionDialog({
             }}
           />
         </div>
-        <Checkboxes legend="Contact persons *" error={errors["contactPersonIds"]}>
-          {contactPersons.isError ? (
-            <ErrorMessage message="Could not load Contact persons." />
-          ) : null}
-          {contactPersons.data?.items.map((cp) => (
-            <Checkbox
-              key={cp.id}
-              label={`${cp.firstName} ${cp.lastName}`}
-              checked={values.contactPersonIds.has(cp.id)}
-              onChange={() => {
-                toggle("contactPersonIds", cp.id);
-              }}
-            />
-          ))}
-        </Checkboxes>
+        <ContactPersonChoice
+          companyId={company.id}
+          ticked={values.contactPersons}
+          onToggle={toggleContactPerson}
+          error={errors["contactPersonIds"]}
+        />
         <Checkboxes legend="Users who took part *" error={errors["userIds"]}>
           {users.isError ? <ErrorMessage message="Could not load Users." /> : null}
           {users.data?.items.map((user) => (
@@ -211,12 +206,15 @@ export function LogInteractionDialog({
               label={user.displayName}
               checked={values.userIds.has(user.id)}
               onChange={() => {
-                toggle("userIds", user.id);
+                toggleUser(user.id);
               }}
             />
           ))}
         </Checkboxes>
-        <SummaryField
+        <TextAreaField
+          label="Summary (optional)"
+          name="summary"
+          maxLength={SUMMARY_MAX_LENGTH}
           value={values.summary}
           error={errors["summary"]}
           onChange={(summary) => {
@@ -234,6 +232,80 @@ export function LogInteractionDialog({
         </div>
       </form>
     </Dialog>
+  );
+}
+
+/** How many of a Company's Contact persons the dialog lists at once; the API allows up to 100. */
+const CONTACT_PERSONS_LISTED = 100;
+
+/**
+ * The Contact persons of the Company to tick, searchable, so any of them can be found however
+ * many there are. Those ticked stay listed, ticked, whatever the search finds.
+ */
+function ContactPersonChoice({
+  companyId,
+  ticked,
+  onToggle,
+  error,
+}: {
+  companyId: string;
+  ticked: ReadonlyMap<string, string>;
+  onToggle: (id: string, name: string) => void;
+  error: string | undefined;
+}): ReactElement {
+  const [search, setSearch] = useState("");
+  const debounced = useDebounced(search.trim());
+  const found = useQuery({
+    queryKey: ["contact-persons", companyId, { search: debounced, picker: true }],
+    queryFn: ({ signal }) =>
+      api.listContactPersons(
+        companyId,
+        { search: debounced, limit: CONTACT_PERSONS_LISTED },
+        signal,
+      ),
+  });
+  const items = found.data?.items ?? [];
+  const foundIds = new Set(items.map((cp) => cp.id));
+  const tickedNotFound = [...ticked].filter(([id]) => !foundIds.has(id));
+
+  return (
+    <Checkboxes legend="Contact persons *" error={error}>
+      <input
+        type="search"
+        aria-label="Find a Contact person"
+        placeholder="Find a Contact person"
+        value={search}
+        onChange={(event) => {
+          setSearch(event.target.value);
+        }}
+      />
+      {found.isError ? <ErrorMessage message="Could not load Contact persons." /> : null}
+      {tickedNotFound.map(([id, name]) => (
+        <Checkbox
+          key={id}
+          label={name}
+          checked
+          onChange={() => {
+            onToggle(id, name);
+          }}
+        />
+      ))}
+      {items.map((cp) => (
+        <Checkbox
+          key={cp.id}
+          label={fullName(cp)}
+          checked={ticked.has(cp.id)}
+          onChange={() => {
+            onToggle(cp.id, fullName(cp));
+          }}
+        />
+      ))}
+      {found.data !== undefined && found.data.total > items.length ? (
+        <p className="muted">
+          Showing {items.length} of {found.data.total}. Search to find the others.
+        </p>
+      ) : null}
+    </Checkboxes>
   );
 }
 
@@ -305,40 +377,5 @@ function Checkbox({
     <label className="checkbox">
       <input type="checkbox" checked={checked} onChange={onChange} /> {label}
     </label>
-  );
-}
-
-function SummaryField({
-  value,
-  error,
-  onChange,
-}: {
-  value: string;
-  error: string | undefined;
-  onChange: (value: string) => void;
-}): ReactElement {
-  const id = useId();
-  const errorId = `${id}-error`;
-  return (
-    <div className="field">
-      <label htmlFor={id}>Summary (optional)</label>
-      <textarea
-        id={id}
-        name="summary"
-        rows={4}
-        maxLength={SUMMARY_MAX_LENGTH}
-        value={value}
-        aria-invalid={error === undefined ? undefined : true}
-        aria-describedby={error === undefined ? undefined : errorId}
-        onChange={(event) => {
-          onChange(event.target.value);
-        }}
-      />
-      {error === undefined ? null : (
-        <span id={errorId} className="field-error">
-          {error}
-        </span>
-      )}
-    </div>
   );
 }

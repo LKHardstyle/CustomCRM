@@ -332,6 +332,12 @@ describe.runIf(url)("Interactions API", () => {
     expect(invalidPaths(await log(globex.id, logBody(maria, { summary: `${longest}x` })))).toEqual([
       "/summary",
     ]);
+    // Characters as people count them: an emoji is one, however it is encoded.
+    const emoji = "👍".repeat(5000);
+    expect((await logged(globex.id, logBody(maria, { summary: emoji }))).summary).toBe(emoji);
+    expect(invalidPaths(await log(globex.id, logBody(maria, { summary: `${emoji}👍` })))).toEqual([
+      "/summary",
+    ]);
     expect((await logged(globex.id, logBody(maria, { summary: "   " }))).summary).toBeNull();
     expect((await logged(globex.id, logBody(maria))).summary).toBeNull();
   });

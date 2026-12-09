@@ -81,7 +81,7 @@ function ContactPersonDetails({ contactPerson }: { contactPerson: ContactPerson 
             content: () => (
               <InteractionList
                 of="contact-person"
-                contactPersonId={contactPerson.id}
+                contactPerson={contactPerson}
                 company={{ id: contactPerson.companyId, name: company.data?.name }}
               />
             ),
