@@ -1,14 +1,16 @@
 import type { Interaction } from "@customcrm/shared";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ReactElement } from "react";
-import { api } from "../api.ts";
+import { api, isApiProblem } from "../api.ts";
 import { toFailure } from "../forms.ts";
 import { interactionHeading, summaryParts } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
-import { useSignedInUser } from "../signedInUser.ts";
+import { useCanArchive, useSignedInUser } from "../signedInUser.ts";
+import { ArchiveDialog } from "./ArchiveDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryList } from "./HistoryList.tsx";
 import { InteractionDialog, type ContactPersonName } from "./InteractionDialog.tsx";
+import { noteBody } from "./NoteField.tsx";
 
 /**
  * The Interactions of a Company, of a Contact person at whichever Company each took place, or
@@ -16,7 +18,7 @@ import { InteractionDialog, type ContactPersonName } from "./InteractionDialog.t
  * first. On a Company's or Contact person's page there is a button to log one: from a Contact
  * person's page, the new Interaction is with their Company and they are ticked. Each Interaction
  * shows its History on request, and offers to edit it, or mark it answered, to the Users who took
- * part.
+ * part, and to archive it to an Admin.
  */
 export function InteractionList(
   props:
@@ -118,6 +120,7 @@ function InteractionItem({ interaction }: { interaction: Interaction }): ReactEl
   const me = useSignedInUser();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
+  const [archiving, setArchiving] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const historyId = useId();
   const heading = interactionHeading(interaction);
@@ -132,6 +135,26 @@ function InteractionItem({ interaction }: { interaction: Interaction }): ReactEl
         queryClient.invalidateQueries({ queryKey: ["interactions"] }),
         queryClient.invalidateQueries({ queryKey: ["history", "interaction"] }),
       ]),
+  });
+  const canArchive = useCanArchive();
+  const archive = useMutation({
+    mutationFn: (note: string) =>
+      api.archiveInteraction(interaction.id, { version: interaction.version, ...noteBody(note) }),
+    // It leaves every list, and can make others Unanswered again.
+    onSuccess: async () => {
+      setArchiving(false);
+      await Promise.all(
+        ["interactions", "archived"].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
+    },
+    onError: async (err) => {
+      // Someone else changed or archived it meanwhile: show the lists as they are now.
+      if (isApiProblem(err, "stale-version") || isApiProblem(err, "not-found")) {
+        await queryClient.invalidateQueries({ queryKey: ["interactions"] });
+      }
+    },
   });
   return (
     <li className="card">
@@ -189,6 +212,18 @@ function InteractionItem({ interaction }: { interaction: Interaction }): ReactEl
         >
           History
         </button>
+        {canArchive ? (
+          <button
+            type="button"
+            className="danger"
+            onClick={() => {
+              archive.reset();
+              setArchiving(true);
+            }}
+          >
+            Archive
+          </button>
+        ) : null}
       </div>
       <ErrorMessage
         message={markAnswered.isError ? toFailure(markAnswered.error).message : undefined}
@@ -197,6 +232,21 @@ function InteractionItem({ interaction }: { interaction: Interaction }): ReactEl
         <div id={historyId}>
           <HistoryList interactionId={interaction.id} />
         </div>
+      ) : null}
+      {archiving ? (
+        <ArchiveDialog
+          title="Archive this Interaction?"
+          archive={archive}
+          onClose={() => {
+            setArchiving(false);
+          }}
+        >
+          <p>
+            {heading.lead} · {heading.moment}
+            {heading.tail}
+          </p>
+          <p>It disappears from every list. An Admin can restore it from the Archived view.</p>
+        </ArchiveDialog>
       ) : null}
       {editing ? (
         <InteractionDialog

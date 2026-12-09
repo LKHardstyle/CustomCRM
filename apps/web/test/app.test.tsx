@@ -3,6 +3,7 @@ import {
   problemType,
   type ArchivedCompany,
   type ArchivedContactPerson,
+  type ArchivedInteraction,
   type Company,
   type ContactPerson,
   type HistoryEntry,
@@ -1062,6 +1063,83 @@ describe("Interactions", () => {
     });
   });
 
+  describe("archiving", () => {
+    /** Logged by Ben, so Ada, an Admin, didn't take part in it. */
+    const logged = interaction({
+      id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+      users: [{ ...BEN, deactivated: false }],
+      version: 4,
+    });
+
+    function mockArchiving(handlers: Record<string, Handler> = {}): void {
+      mockLogging(undefined, {
+        [`GET /api/companies/${COMPANY.id}/interactions`]: () => Response.json(page([logged])),
+        [`POST /api/interactions/${logged.id}/archive`]: () => new Response(null, { status: 204 }),
+        ...handlers,
+      });
+    }
+
+    async function item(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+      await user.click(await screen.findByRole("tab", { name: "Interactions" }));
+      const panel = await screen.findByRole("tabpanel", { name: "Interactions" });
+      return nth(await within(panel).findAllByRole("listitem"), 0);
+    }
+
+    it("offers an Admin Archive on each Interaction, with an optional note and the loaded version", async () => {
+      mockArchiving();
+      renderAt(`/companies/${COMPANY.id}`);
+      const user = userEvent.setup();
+      await user.click(within(await item(user)).getByRole("button", { name: "Archive" }));
+
+      const dialog = screen.getByRole("dialog", { name: "Archive this Interaction?" });
+      expect(
+        within(dialog).getByText("Visible to everyone in History. Can't be changed later."),
+      ).toBeDefined();
+      await user.type(
+        within(dialog).getByRole("textbox", { name: "Note (optional)" }),
+        "Logged against the wrong Company.",
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Archive" }));
+
+      await vi.waitFor(() => {
+        expect(calls.find((c) => c.path.endsWith("/archive"))?.body).toEqual({
+          version: 4,
+          note: "Logged against the wrong Company.",
+        });
+      });
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+    });
+
+    it("reports a concurrent change, keeping the dialog open", async () => {
+      mockArchiving({
+        [`POST /api/interactions/${logged.id}/archive`]: () =>
+          problem("stale-version", {
+            detail: "Someone else changed this record since you loaded it. Reload and try again.",
+          }),
+      });
+      renderAt(`/companies/${COMPANY.id}`);
+      const user = userEvent.setup();
+      await user.click(within(await item(user)).getByRole("button", { name: "Archive" }));
+      const dialog = screen.getByRole("dialog", { name: "Archive this Interaction?" });
+      await user.click(within(dialog).getByRole("button", { name: "Archive" }));
+      expect((await within(dialog).findByRole("alert")).textContent).toContain(
+        "Someone else changed this record",
+      );
+    });
+
+    it("hides Archive from a Member", async () => {
+      mockArchiving({
+        "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
+      });
+      renderAt(`/companies/${COMPANY.id}`);
+      const listed = await item(userEvent.setup());
+      expect(within(listed).getByRole("button", { name: "History" })).toBeDefined();
+      expect(within(listed).queryByRole("button", { name: "Archive" })).toBeNull();
+    });
+  });
+
   describe("Unanswered", () => {
     /** Ada's email, waiting for an answer. */
     const waiting = interaction({
@@ -1551,6 +1629,116 @@ describe("Archived view", () => {
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({
       version: 2,
       companyId: INITECH.id,
+    });
+  });
+
+  describe("Interactions", () => {
+    const ARCHIVED_CALL: ArchivedInteraction = {
+      id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+      company: { id: COMPANY.id, name: "Acme GmbH", archived: false },
+      contactPersons: [
+        { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+      ],
+      users: [{ id: ADA.id, displayName: "Ben Bauer", deactivated: false }],
+      kind: "call",
+      direction: "outgoing",
+      outcome: "not-reached",
+      happenedAt: "2026-12-02T09:00:00.000Z",
+      summary: null,
+      unanswered: false,
+      markedAnswered: false,
+      createdAt: "2026-12-02T09:05:00.000Z",
+      updatedAt: "2026-12-08T09:00:00.000Z",
+      version: 2,
+      archivedAt: "2026-12-08T09:00:00.000Z",
+      archivedAlongWithCompany: false,
+    };
+
+    async function archivedInteraction(
+      user: ReturnType<typeof userEvent.setup>,
+    ): Promise<HTMLElement> {
+      await user.click(await screen.findByRole("tab", { name: "Interactions" }));
+      const panel = await screen.findByRole("tabpanel", { name: "Interactions" });
+      return nth(await within(panel).findAllByRole("listitem"), 0);
+    }
+
+    it("lists archived Interactions with their History, and restores one with a note", async () => {
+      mockArchived({
+        "GET /api/archived/interactions": () => Response.json({ items: [ARCHIVED_CALL], total: 1 }),
+        [`GET /api/interactions/${ARCHIVED_CALL.id}/history`]: () =>
+          Response.json({
+            startsAt: "2026-12-01T12:00:00.000Z",
+            items: [
+              {
+                id: crypto.randomUUID(),
+                kind: "archived",
+                at: "2026-12-08T09:00:00.000Z",
+                author: { id: ADA.id, displayName: "Grace Hopper", deactivated: false },
+                changes: [],
+                alongWithCompany: null,
+                note: "Logged against the wrong Company.",
+                contactPersons: [],
+              },
+            ],
+            total: 1,
+            companyNames: {},
+          }),
+        // The API answers with the Interaction; the client ignores what it doesn't know.
+        [`POST /api/interactions/${ARCHIVED_CALL.id}/restore`]: () =>
+          Response.json({ ...ARCHIVED_CALL, version: 3 }),
+      });
+      renderAt("/archived");
+      const user = userEvent.setup();
+      const row = await archivedInteraction(user);
+      // Its heading, as everywhere else, and when it was archived.
+      expect(row.textContent).toContain(
+        "Call · Ben Bauer → Ada Lovelace (Acme GmbH) · 2 Dec 2026, 10:00 · not reached",
+      );
+      expect(row.textContent).toContain("archived 8 Dec 2026, 10:00");
+
+      await user.click(within(row).getByRole("button", { name: "History" }));
+      expect(await within(row).findByText("Archived by Grace Hopper")).toBeDefined();
+      expect(within(row).getByText("Logged against the wrong Company.")).toBeDefined();
+
+      await user.click(within(row).getByRole("button", { name: "Restore" }));
+      const dialog = screen.getByRole("dialog", { name: "Restore this Interaction?" });
+      expect(
+        within(dialog).getByText("Visible to everyone in History. Can't be changed later."),
+      ).toBeDefined();
+      await user.type(within(dialog).getByRole("textbox", { name: "Note (optional)" }), "Right.");
+      await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+
+      expect((await screen.findByRole("status")).textContent).toContain(
+        "The Interaction was restored",
+      );
+      expect(calls.find((c) => c.method === "POST")?.body).toEqual({ version: 2, note: "Right." });
+    });
+
+    it("sends an Admin to restore the Company first while it is archived", async () => {
+      mockArchived({
+        "GET /api/archived/interactions": () =>
+          Response.json({
+            items: [
+              {
+                ...ARCHIVED_CALL,
+                company: { ...ARCHIVED_CALL.company, archived: true },
+                archivedAlongWithCompany: true,
+              },
+            ],
+            total: 1,
+          }),
+      });
+      renderAt("/archived");
+      const user = userEvent.setup();
+      const row = await archivedInteraction(user);
+      expect(row.textContent).toContain("archived along with Acme GmbH");
+      await user.click(within(row).getByRole("button", { name: "Restore" }));
+
+      const dialog = screen.getByRole("dialog", { name: "Restore this Interaction" });
+      expect(dialog.textContent).toContain(
+        "Acme GmbH is archived. Restore Acme GmbH first: the Interactions archived along with it come back with it.",
+      );
+      expect(within(dialog).queryByRole("button", { name: "Restore" })).toBeNull();
     });
   });
 

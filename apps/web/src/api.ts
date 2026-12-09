@@ -4,6 +4,7 @@ import {
   IDLE_EXPIRES_IN_HEADER,
   archivedCompanyPageSchema,
   archivedContactPersonPageSchema,
+  archivedInteractionPageSchema,
   companyPageSchema,
   companySchema,
   contactPersonPageSchema,
@@ -20,6 +21,7 @@ import {
   type Archive,
   type ArchivedCompanyPage,
   type ArchivedContactPersonPage,
+  type ArchivedInteractionPage,
   type Company,
   type CompanyCreate,
   type CompanyPage,
@@ -35,6 +37,7 @@ import {
   type HistoryPage,
   type HistoryQuery,
   type Interaction,
+  type InteractionArchive,
   type InteractionCreate,
   type InteractionPage,
   type InteractionQuery,
@@ -308,6 +311,22 @@ export const api = {
   ): Promise<ArchivedContactPersonPage> =>
     request(archivedContactPersonPageSchema, `/archived/contact-persons${query(params)}`, {
       signal,
+    }),
+  listArchivedInteractions: (
+    params: InteractionQuery,
+    signal?: AbortSignal,
+  ): Promise<ArchivedInteractionPage> =>
+    request(archivedInteractionPageSchema, `/archived/interactions${query(params)}`, { signal }),
+  archiveInteraction: (id: string, body: InteractionArchive): Promise<null> =>
+    request(noContent, `/interactions/${encodeURIComponent(id)}/archive`, {
+      method: "POST",
+      body,
+    }),
+  /** Refused (`company-archived`) while its Company is archived. */
+  restoreInteraction: (id: string, body: InteractionArchive): Promise<Interaction> =>
+    request(interactionSchema, `/interactions/${encodeURIComponent(id)}/restore`, {
+      method: "POST",
+      body,
     }),
   restoreCompany: (id: string, body: CompanyRestore): Promise<Company> =>
     request(companySchema, `/companies/${encodeURIComponent(id)}/restore`, {
