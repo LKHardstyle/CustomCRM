@@ -74,7 +74,8 @@ main {
 .page-header .actions {
   margin-top: 0;
 }
-input {
+input,
+textarea {
   padding: 0.4rem 0.5rem;
   font: inherit;
   border: 1px solid var(--border);
@@ -205,6 +206,13 @@ td {
 .history {
   list-style: none;
   padding: 0;
+}
+.history .note {
+  margin: 0.5rem 0 0;
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .history h3 {
   margin: 0;

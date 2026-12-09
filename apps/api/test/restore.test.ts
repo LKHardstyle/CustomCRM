@@ -394,6 +394,96 @@ describe.runIf(url)("Archived records and restoring them", () => {
     expect((await history(`/contact-persons/${ada.id}`)).items[0]?.kind).toBe("archived");
   });
 
+  describe("notes on archiving and restoring", () => {
+    it("show on a Company's archive entry, and on the entries of those archived along with it", async () => {
+      const acme = await createCompany();
+      const ada = await createContactPerson(acme.id, { firstName: "Ada", lastName: "Lovelace" });
+
+      const res = await call("POST", `/companies/${acme.id}/archive`, {
+        version: 1,
+        note: "  Closed down in November.  ",
+      });
+      expect(res.statusCode).toBe(204);
+
+      const [entry] = (await history(`/companies/${acme.id}`)).items;
+      expect(entry).toMatchObject({ kind: "archived", note: "Closed down in November." });
+      const [adaEntry] = (await history(`/contact-persons/${ada.id}`)).items;
+      expect(adaEntry).toMatchObject({
+        kind: "archived",
+        alongWithCompany: { companyId: acme.id, entryId: entry?.id },
+        note: "Closed down in November.",
+      });
+    });
+
+    it("show on restore entries, the Company's on those restored along with it", async () => {
+      const globex = await createCompany({ name: "Globex" });
+      const ada = await createContactPerson(globex.id, { firstName: "Ada", lastName: "Lovelace" });
+      const alan = await createContactPerson(globex.id, { firstName: "Alan", lastName: "Turing" });
+      await archive(`/companies/${globex.id}`, 1);
+      const initech = await createCompany({ name: "Initech" });
+
+      const moved = await call("POST", `/contact-persons/${alan.id}/restore`, {
+        version: 2,
+        companyId: initech.id,
+        note: "Joined Initech.",
+      });
+      expect(moved.statusCode).toBe(200);
+      expect((await history(`/contact-persons/${alan.id}`)).items[0]).toMatchObject({
+        kind: "restored",
+        changes: [{ field: "companyId", old: globex.id, new: initech.id }],
+        note: "Joined Initech.",
+      });
+
+      const restored = await call("POST", `/companies/${globex.id}/restore`, {
+        version: 2,
+        note: "Doing business again.",
+      });
+      expect(restored.statusCode).toBe(200);
+      const [entry] = (await history(`/companies/${globex.id}`)).items;
+      expect(entry).toMatchObject({ kind: "restored", note: "Doing business again." });
+      expect((await history(`/contact-persons/${ada.id}`)).items[0]).toMatchObject({
+        kind: "restored",
+        alongWithCompany: { companyId: globex.id, entryId: entry?.id },
+        note: "Doing business again.",
+      });
+    });
+
+    it("are left out when blank, as when none is given", async () => {
+      const acme = await createCompany();
+      await archive(`/companies/${acme.id}`, 1);
+      const res = await call("POST", `/companies/${acme.id}/restore`, { version: 2, note: " \n " });
+      expect(res.statusCode).toBe(200);
+      const page = await history(`/companies/${acme.id}`);
+      expect(page.items.map((item) => [item.kind, item.note])).toEqual([
+        ["restored", null],
+        ["archived", null],
+        ["created", null],
+      ]);
+    });
+
+    it("are at most 500 characters: a longer one is refused and nothing is archived", async () => {
+      const acme = await createCompany();
+      const ada = await createContactPerson(acme.id, { firstName: "Ada", lastName: "Lovelace" });
+
+      const tooLong = await call("POST", `/contact-persons/${ada.id}/archive`, {
+        version: 1,
+        note: "x".repeat(501),
+      });
+      expect(tooLong.statusCode).toBe(400);
+      const problem = problemSchema.parse(tooLong.json());
+      expect(isProblem(problem, "invalid-request") && problem.errors[0]?.path).toBe("/note");
+      expect((await call("GET", `/contact-persons/${ada.id}`)).statusCode).toBe(200);
+      expect((await history(`/contact-persons/${ada.id}`)).items[0]?.kind).toBe("created");
+
+      const longest = "x".repeat(500);
+      await call("POST", `/contact-persons/${ada.id}/archive`, { version: 1, note: longest });
+      expect((await history(`/contact-persons/${ada.id}`)).items[0]).toMatchObject({
+        kind: "archived",
+        note: longest,
+      });
+    });
+  });
+
   describe("is for Admins only", () => {
     it("refuses a Member the Archived lists and restoring, with 403", async () => {
       const acme = await createCompany();

@@ -14,6 +14,7 @@ import {
   problemSchema,
   readIdleExpiresIn,
   sessionStatusSchema,
+  type Archive,
   type ArchivedCompanyPage,
   type ArchivedContactPersonPage,
   type Company,
@@ -171,10 +172,10 @@ export const api = {
     request(companySchema, "/companies", { method: "POST", body }),
   updateCompany: (id: string, body: CompanyUpdate): Promise<Company> =>
     request(companySchema, `/companies/${encodeURIComponent(id)}`, { method: "PATCH", body }),
-  archiveCompany: (id: string, version: number): Promise<null> =>
+  archiveCompany: (id: string, body: Archive): Promise<null> =>
     request(noContent, `/companies/${encodeURIComponent(id)}/archive`, {
       method: "POST",
-      body: { version },
+      body,
     }),
 
   listContactPersons: (
@@ -197,10 +198,10 @@ export const api = {
       method: "PATCH",
       body,
     }),
-  archiveContactPerson: (id: string, version: number): Promise<null> =>
+  archiveContactPerson: (id: string, body: Archive): Promise<null> =>
     request(noContent, `/contact-persons/${encodeURIComponent(id)}/archive`, {
       method: "POST",
-      body: { version },
+      body,
     }),
   getContactPerson: (id: string, signal?: AbortSignal): Promise<ContactPerson> =>
     request(contactPersonSchema, `/contact-persons/${encodeURIComponent(id)}`, { signal }),

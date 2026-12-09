@@ -26,6 +26,10 @@ _Avoid_: Unarchived, Undeleted
 The record of every change made to a **Company** or **Contact person**: who made it, when, and what changed. Nobody can change or remove an entry once it is written.
 _Avoid_: Audit trail, Log, Changelog
 
+**Note**:
+An **Admin**'s optional explanation of why a **Company** or **Contact person** was **Archived** or **Restored**, kept in its **History** entry for every **User** to read. A Contact person archived or restored along with their Company shows the Company's Note.
+_Avoid_: Comment, Reason, Remark
+
 ## Access
 
 **User**:

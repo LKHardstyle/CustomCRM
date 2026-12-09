@@ -254,6 +254,67 @@ describe("company page", () => {
     expect(screen.getAllByRole("button", { name: "Archive" })).toHaveLength(2);
   });
 
+  it("archives a Contact person with an optional note, warning that everyone can read it", async () => {
+    mockApi({
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
+      [`POST /api/contact-persons/${CONTACT_PERSON.id}/archive`]: () =>
+        new Response(null, { status: 204 }),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    const item = (
+      await screen.findByText("Ada Lovelace", { selector: ".contact-person *" })
+    ).closest("li") as HTMLElement;
+    await user.click(within(item).getByRole("button", { name: "Archive" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Archive Ada Lovelace?" });
+    const note = within(dialog).getByRole("textbox", { name: "Note (optional)" });
+    expect(note.getAttribute("maxlength")).toBe("500");
+    const hint = within(dialog).getByText(
+      "Visible to everyone in History. Can't be changed later.",
+    );
+    expect(note.getAttribute("aria-describedby")).toBe(hint.id);
+    await user.type(note, "Left the company.");
+    await user.click(within(dialog).getByRole("button", { name: "Archive" }));
+
+    await vi.waitFor(() => {
+      expect(calls.find((c) => c.path.endsWith("/archive"))?.body).toEqual({
+        version: 1,
+        note: "Left the company.",
+      });
+    });
+  });
+
+  it("archives a Company with its Contact persons, and a note", async () => {
+    mockApi({
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
+      [`POST /api/companies/${COMPANY.id}/archive`]: () => new Response(null, { status: 204 }),
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    const header = (await screen.findByRole("heading", { name: "Acme GmbH" })).closest(
+      "header",
+    ) as HTMLElement;
+    await user.click(within(header).getByRole("button", { name: "Archive" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Archive Acme GmbH?" });
+    expect(dialog.textContent).toContain("1 Contact person is archived along with it.");
+    await user.type(within(dialog).getByRole("textbox", { name: "Note (optional)" }), "Insolvent.");
+    await user.click(within(dialog).getByRole("button", { name: "Archive" }));
+
+    await vi.waitFor(() => {
+      expect(calls.find((c) => c.path.endsWith("/archive"))?.body).toEqual({
+        version: 1,
+        note: "Insolvent.",
+      });
+    });
+  });
+
   it("hides the archive buttons from a Member", async () => {
     mockApi({
       "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
@@ -295,6 +356,7 @@ describe("History", () => {
     author: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
     changes: [],
     alongWithCompany: null,
+    note: null,
     contactPersons: [],
     ...overrides,
   });
@@ -515,7 +577,7 @@ describe("Archived view", () => {
     });
   });
 
-  it("shows an archived record's History, so an Admin sees who archived it", async () => {
+  it("shows an archived record's History, so an Admin sees who archived it and why", async () => {
     mockArchived({
       [`GET /api/companies/${COMPANY.id}/history`]: () =>
         Response.json({
@@ -528,6 +590,7 @@ describe("Archived view", () => {
               author: { id: ADA.id, displayName: "Grace Hopper", deactivated: false },
               changes: [],
               alongWithCompany: null,
+              note: "Closed down in November.",
               contactPersons: [],
             },
           ],
@@ -540,6 +603,7 @@ describe("Archived view", () => {
     const row = await screen.findByRole("listitem", { name: "Acme GmbH" });
     await user.click(within(row).getByRole("button", { name: "History" }));
     expect(await within(row).findByText("Archived by Grace Hopper")).toBeDefined();
+    expect(within(row).getByText("Closed down in November.")).toBeDefined();
   });
 
   it("restores a Company and those archived along with it, sending the loaded version", async () => {
@@ -562,6 +626,43 @@ describe("Archived view", () => {
     );
     expect(calls.find((c) => c.method === "POST")?.body).toEqual({ version: 2 });
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("restores with an optional note, warning that everyone can read it", async () => {
+    mockArchived({
+      [`POST /api/companies/${COMPANY.id}/restore`]: () =>
+        Response.json({ ...COMPANY, version: 3 }),
+      [`POST /api/contact-persons/${CONTACT_PERSON.id}/restore`]: () =>
+        Response.json({ ...CONTACT_PERSON, version: 3 }),
+    });
+    renderAt("/archived");
+    const user = userEvent.setup();
+    const company = await screen.findByRole("listitem", { name: "Acme GmbH" });
+    await user.click(within(company).getByRole("button", { name: "Restore" }));
+    let dialog = screen.getByRole("dialog", { name: "Restore Acme GmbH?" });
+    expect(
+      within(dialog).getByText("Visible to everyone in History. Can't be changed later."),
+    ).toBeDefined();
+    await user.type(
+      within(dialog).getByRole("textbox", { name: "Note (optional)" }),
+      "  Doing business again.  ",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+    await screen.findByRole("status");
+
+    await user.click(screen.getByRole("tab", { name: "Contact persons" }));
+    const ada = await screen.findByRole("listitem", { name: "Ada Lovelace" });
+    await user.click(within(ada).getByRole("button", { name: "Restore" }));
+    dialog = screen.getByRole("dialog", { name: "Restore Ada Lovelace into Acme GmbH?" });
+    await user.type(within(dialog).getByRole("textbox", { name: "Note (optional)" }), "Back.");
+    await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+
+    await vi.waitFor(() => {
+      expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([
+        { version: 2, note: "Doing business again." },
+        { version: 2, note: "Back." },
+      ]);
+    });
   });
 
   it("says which active record a restore clashes with, and links to it", async () => {

@@ -98,7 +98,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
         },
       },
       async (request, reply) => {
-        await repo.archiveCompany(db, request.params.id, request.body.version, userId(request));
+        await repo.archiveCompany(db, request.params.id, request.body, userId(request));
         return reply.code(204).send(null);
       },
     );
@@ -113,8 +113,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
           response: { 200: companySchema },
         },
       },
-      (request) =>
-        repo.restoreCompany(db, request.params.id, request.body.version, userId(request)),
+      (request) => repo.restoreCompany(db, request.params.id, request.body, userId(request)),
     );
 
     app.get(
@@ -197,12 +196,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
         },
       },
       async (request, reply) => {
-        await repo.archiveContactPerson(
-          db,
-          request.params.id,
-          request.body.version,
-          userId(request),
-        );
+        await repo.archiveContactPerson(db, request.params.id, request.body, userId(request));
         return reply.code(204).send(null);
       },
     );

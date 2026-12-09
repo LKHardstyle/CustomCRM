@@ -45,3 +45,10 @@ export function toFailure(error: unknown): FormFailure {
   }
   return { fields: {}, message: "Something went wrong. Please try again." };
 }
+
+/** One message for an action that has no form fields to mark, or nothing if it didn't fail. */
+export function failureMessage(error: unknown): string | undefined {
+  if (error === null || error === undefined) return undefined;
+  const failure = toFailure(error);
+  return failure.message ?? Object.values(failure.fields)[0];
+}

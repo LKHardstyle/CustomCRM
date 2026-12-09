@@ -1,12 +1,14 @@
 import type {
+  ArchiveData,
   ArchivedCompany,
   ArchivedContactPerson,
   Company,
   CompanyCreateData,
+  CompanyRestoreData,
   CompanyUpdateData,
   ContactPerson,
   ContactPersonCreateData,
-  ContactPersonRestore,
+  ContactPersonRestoreData,
   ContactPersonUpdateData,
   HistoryPage,
   HistoryQueryData,
@@ -342,7 +344,7 @@ export async function updateCompany(
 export async function archiveCompany(
   db: Db,
   id: string,
-  version: number,
+  { version, note }: ArchiveData,
   userId: string,
 ): Promise<void> {
   await db.transaction().execute(async (trx) => {
@@ -370,6 +372,7 @@ export async function archiveCompany(
       kind: "archived",
       userId,
       changes: [],
+      note,
     });
     for (const contactPerson of alongWith) {
       await recordChange(trx, {
@@ -468,7 +471,7 @@ function findActiveCompanyNamed(trx: Transaction<Database>, name: string) {
 export async function restoreCompany(
   db: Db,
   id: string,
-  version: number,
+  { version, note }: CompanyRestoreData,
   userId: string,
 ): Promise<Company> {
   return db.transaction().execute(async (trx) => {
@@ -526,6 +529,7 @@ export async function restoreCompany(
       kind: "restored",
       userId,
       changes: [],
+      note,
     });
     for (const contactPersonId of alongWithIds) {
       await recordChange(trx, {
@@ -689,7 +693,7 @@ export async function updateContactPerson(
 export async function archiveContactPerson(
   db: Db,
   id: string,
-  version: number,
+  { version, note }: ArchiveData,
   userId: string,
 ): Promise<void> {
   await db.transaction().execute(async (trx) => {
@@ -709,6 +713,7 @@ export async function archiveContactPerson(
       kind: "archived",
       userId,
       changes: [],
+      note,
     });
   });
 }
@@ -904,7 +909,7 @@ async function restoreTarget(
 export async function restoreContactPerson(
   db: Db,
   id: string,
-  input: ContactPersonRestore,
+  input: ContactPersonRestoreData,
   userId: string,
 ): Promise<ContactPerson> {
   return db.transaction().execute(async (trx) => {
@@ -939,6 +944,7 @@ export async function restoreContactPerson(
       kind: "restored",
       userId,
       changes: changedFields(CONTACT_PERSON_FIELDS, toContactPerson(before), after),
+      note: input.note,
     });
     return after;
   });

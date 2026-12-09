@@ -1,15 +1,17 @@
 import type { Company, ContactPerson } from "@customcrm/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState, type ReactElement } from "react";
+import { useState, type ReactElement, type ReactNode } from "react";
 import { api, isApiProblem } from "../api.ts";
 import { CompanyForm } from "../components/CompanyForm.tsx";
 import { CompanyPicker } from "../components/CompanyPicker.tsx";
 import { ContactPersonForm } from "../components/ContactPersonForm.tsx";
+import { Dialog } from "../components/Dialog.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
 import { HistoryList } from "../components/HistoryList.tsx";
+import { NoteField, noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
-import { toFailure } from "../forms.ts";
+import { failureMessage, toFailure } from "../forms.ts";
 import { useCanArchive } from "../signedInUser.ts";
 
 export function CompanyPage({ companyId }: { companyId: string }): ReactElement {
@@ -38,7 +40,6 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
-  const [error, setError] = useState<string | undefined>();
 
   const refresh = async (): Promise<void> => {
     await queryClient.invalidateQueries({ queryKey: ["company", company.id] });
@@ -59,16 +60,15 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
   });
 
   const canArchive = useCanArchive();
+  const [archiving, setArchiving] = useState(false);
   const archive = useMutation({
-    mutationFn: () => api.archiveCompany(company.id, company.version),
+    mutationFn: (note: string) =>
+      api.archiveCompany(company.id, { version: company.version, ...noteBody(note) }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["companies"] });
       await navigate({ to: "/" });
     },
-    onError: async (err) => {
-      setError(toFailure(err).message);
-      await refresh();
-    },
+    onError: refresh,
   });
 
   return (
@@ -92,15 +92,9 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
               <button
                 type="button"
                 className="danger"
-                disabled={archive.isPending}
                 onClick={() => {
-                  if (
-                    window.confirm(
-                      `Archive ${company.name} and its ${String(company.contactPersonCount)} Contact person(s)?`,
-                    )
-                  ) {
-                    archive.mutate();
-                  }
+                  archive.reset();
+                  setArchiving(true);
                 }}
               >
                 Archive
@@ -109,7 +103,17 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
           </div>
         )}
       </header>
-      <ErrorMessage message={error} />
+      {archiving ? (
+        <ArchiveDialog
+          title={`Archive ${company.name}?`}
+          archive={archive}
+          onClose={() => {
+            setArchiving(false);
+          }}
+        >
+          <p>{archivedAlongWithSentence(company.contactPersonCount)}</p>
+        </ArchiveDialog>
+      ) : null}
 
       <CompanyFacts
         company={company}
@@ -270,13 +274,15 @@ function ContactPersonRow({ contactPerson }: { contactPerson: ContactPerson }): 
   });
 
   const canArchive = useCanArchive();
+  const [archiving, setArchiving] = useState(false);
   const archive = useMutation({
-    mutationFn: () => api.archiveContactPerson(contactPerson.id, contactPerson.version),
+    mutationFn: (note: string) =>
+      api.archiveContactPerson(contactPerson.id, {
+        version: contactPerson.version,
+        ...noteBody(note),
+      }),
     onSuccess: () => invalidateContacts(queryClient),
-    onError: async (err) => {
-      setError(toFailure(err).message);
-      await invalidateContacts(queryClient);
-    },
+    onError: () => invalidateContacts(queryClient),
   });
 
   const name = `${contactPerson.firstName} ${contactPerson.lastName}`;
@@ -331,9 +337,9 @@ function ContactPersonRow({ contactPerson }: { contactPerson: ContactPerson }): 
               <button
                 type="button"
                 className="danger"
-                disabled={archive.isPending}
                 onClick={() => {
-                  if (window.confirm(`Archive ${name}?`)) archive.mutate();
+                  archive.reset();
+                  setArchiving(true);
                 }}
               >
                 Archive
@@ -342,6 +348,17 @@ function ContactPersonRow({ contactPerson }: { contactPerson: ContactPerson }): 
           </div>
         </div>
       )}
+      {archiving ? (
+        <ArchiveDialog
+          title={`Archive ${name}?`}
+          archive={archive}
+          onClose={() => {
+            setArchiving(false);
+          }}
+        >
+          <p>An Admin can restore them from the Archived view.</p>
+        </ArchiveDialog>
+      ) : null}
       {mode === "move" ? (
         <CompanyPicker
           label="Move to company"
@@ -355,5 +372,50 @@ function ContactPersonRow({ contactPerson }: { contactPerson: ContactPerson }): 
       ) : null}
       {mode === "edit" ? null : <ErrorMessage message={error} />}
     </li>
+  );
+}
+
+/** Says who is archived along with a Company of `count` active Contact persons. */
+function archivedAlongWithSentence(count: number): string {
+  if (count === 0) return "No active Contact persons work there.";
+  return count === 1
+    ? "1 Contact person is archived along with it."
+    : `${String(count)} Contact persons are archived along with it.`;
+}
+
+/** Asks before archiving, with room for an optional note; keeps it open to show a failure. */
+function ArchiveDialog({
+  title,
+  archive,
+  onClose,
+  children,
+}: {
+  title: string;
+  archive: { mutate: (note: string) => void; isPending: boolean; error: unknown };
+  onClose: () => void;
+  children: ReactNode;
+}): ReactElement {
+  const [note, setNote] = useState("");
+  return (
+    <Dialog title={title}>
+      {children}
+      <NoteField value={note} onChange={setNote} />
+      <ErrorMessage message={failureMessage(archive.error)} />
+      <div className="actions">
+        <button
+          type="button"
+          className="danger"
+          disabled={archive.isPending}
+          onClick={() => {
+            archive.mutate(note);
+          }}
+        >
+          Archive
+        </button>
+        <button type="button" className="secondary" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </Dialog>
   );
 }
