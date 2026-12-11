@@ -12,6 +12,10 @@ _Avoid_: Account, Organization, Customer
 Someone who works for exactly one **Company** and whom the **Team** deals with there; never a member of the Team.
 _Avoid_: Employee, Person
 
+**Relationship**:
+What a **Company** is to the **Team**: **Prospect** (the Team wants them as a customer; they have not bought yet), **Customer** (they buy from the Team), **Partner** (they work with the Team without buying from it), **Former customer** (they used to buy and no longer do, but the Team still keeps in touch), **Supplier** (the Team buys from them) or **Former supplier** (the Team used to buy from them and no longer does). A Company may have several, such as Customer and Supplier, or none yet; every **User** sees the same ones. It is at most one of Prospect, Customer and Former customer, and at most one of Supplier and Former supplier. It says nothing about whether the Company is **Archived**.
+_Avoid_: Status, Type, Category, Stage, Lead (say Prospect)
+
 **Owner**:
 A **User** who looks after a **Company** for the **Team**. A Company may have none, one or several, all equal. Being an Owner is not a **Role**: a **Member** or an **Admin** can be one.
 _Avoid_: Account manager, Responsible, Assignee
