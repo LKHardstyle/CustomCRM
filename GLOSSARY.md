@@ -5,12 +5,20 @@ An in-house CRM for a team of 100+ people, keeping track of the companies they d
 ## Contacts
 
 **Company**:
-An organization the team does business with or wants to.
+An organization the **Team** does business with or wants to; never the Team's own company.
 _Avoid_: Account, Organization, Customer
 
 **Contact person**:
-Someone who works for exactly one **Company** and whom the team deals with there.
+Someone who works for exactly one **Company** and whom the **Team** deals with there; never a member of the Team.
 _Avoid_: Employee, Person
+
+**Relationship**:
+What a **Company** is to the **Team**: **Prospect** (the Team wants them as a customer; they have not bought yet), **Customer** (they buy from the Team), **Partner** (they work with the Team without buying from it), **Former customer** (they used to buy and no longer do, but the Team still keeps in touch), **Supplier** (the Team buys from them) or **Former supplier** (the Team used to buy from them and no longer does). A Company may have several, such as Customer and Supplier, or none yet; every **User** sees the same ones. It is at most one of Prospect, Customer and Former customer, and at most one of Supplier and Former supplier. It says nothing about whether the Company is **Archived**.
+_Avoid_: Status, Type, Category, Stage, Lead (say Prospect)
+
+**Owner**:
+A **User** who looks after a **Company** for the **Team**. A Company may have none, one or several, all equal. Being an Owner is not a **Role**: a **Member** or an **Admin** can be one.
+_Avoid_: Account manager, Responsible, Assignee
 
 **Archived**:
 The state of a **Company**, **Contact person** or **Interaction** that has been removed from use but whose data is kept. Archiving a **Company** also archives its **Contact persons** and **Interactions** that are not yet **Archived**. A **Contact person** is therefore archived either on their own or along with their **Company**.
@@ -37,13 +45,17 @@ The record of every change made to a **Company**, **Contact person** or **Intera
 _Avoid_: Audit trail, Log, Changelog
 
 **Note**:
-An **Admin**'s optional explanation of why a **Company**, **Contact person** or **Interaction** was **Archived** or **Restored**, kept in its **History** entry for every **User** to read. A Contact person archived or restored along with their Company shows the Company's Note.
+The optional explanation, by the **User** who did it, of why a **Company**, **Contact person** or **Interaction** was **Archived** or **Restored**, kept in its **History** entry for every **User** to read. A Contact person archived or restored along with their Company shows the Company's Note.
 _Avoid_: Comment, Reason, Remark
 
 ## Access
 
+**Team**:
+The people of the company this CRM belongs to who work with its **Companies**. Each of them becomes a **User** by signing in.
+_Avoid_: Staff, Employees, Us
+
 **User**:
-A member of the team who signs in to the CRM.
+A member of the **Team** who has signed in to the CRM.
 _Avoid_: Account, Member, Staff, Employee
 
 **Deactivated**:
@@ -63,5 +75,5 @@ The **Role** of a **User** who works with **Companies** and **Contact persons** 
 _Avoid_: Normal user, Standard user
 
 **Admin**:
-The **Role** of a **User** who can also do what can't easily be undone, such as archiving.
+The **Role** of a **User** who can also do what can't easily be undone, such as archiving, for every **Company**. An **Owner** can do the same for their own Companies.
 _Avoid_: Superuser, Administrator

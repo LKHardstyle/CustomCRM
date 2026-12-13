@@ -4,6 +4,8 @@
 
 - A **company** has any number of **Contact persons**.
 - A Contact person works for **exactly one** company. A job change moves the Contact person to the new company (`PATCH /api/contact-persons/:id` with `companyId`).
+- The Team's own company is never a company here, and colleagues are never Contact persons: talking among the Team is not an Interaction. A Contact person who joins the Team is archived, with a Note such as "joined our team", and becomes a **User** by signing in. The two records are never linked or merged, and their past Interactions stay with their old company.
+- A colleague becomes a User only by signing in once. Until then they can't be chosen anywhere the app asks for a User, such as on an Interaction.
 - Nothing is deleted. Companies and Contact persons are **archived** and disappear from the app, but the data stays in the database. Archiving a company archives all its active Contact persons and active Interactions in the same transaction. Each archived Contact person records whether they were archived on their own or along with their company; for those archived before History, migration 0004 inferred it from the matching `archived_at`. For now, GDPR deletion requests are handled by archiving.
 - Only an **Admin** may archive, because archiving can't easily be undone. A **Member** gets `403 Forbidden`, and the web app doesn't show them archive buttons. Restoring and the Archived view are Admin-only too (see below). Everything else here is open to both Roles.
 - Active company names are unique (case-insensitive). An archived company's name can be reused.
