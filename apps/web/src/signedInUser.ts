@@ -1,4 +1,4 @@
-import { ARCHIVE_ROLE, roleIncludes, type User } from "@customcrm/shared";
+import { hasAdminPowersEverywhere, type User } from "@customcrm/shared";
 import { createContext, useContext } from "react";
 
 /** The signed-in User, provided by the signed-in layout to every page inside it. */
@@ -20,7 +20,7 @@ export function useSignedInUser(): User {
 export function useMayArchiveAt(companyId: string): boolean {
   const user = useSignedInUser();
   const owned = useContext(OwnedCompaniesContext);
-  return roleIncludes(user.role, ARCHIVE_ROLE) || owned.includes(companyId);
+  return hasAdminPowersEverywhere(user.role) || owned.includes(companyId);
 }
 
 /**
@@ -28,7 +28,7 @@ export function useMayArchiveAt(companyId: string): boolean {
  * Company, archived or not. The API lists only what each of them may see there.
  */
 export function mayUseArchivedView(user: User, ownedCompanyIds: readonly string[]): boolean {
-  return roleIncludes(user.role, ARCHIVE_ROLE) || ownedCompanyIds.length > 0;
+  return hasAdminPowersEverywhere(user.role) || ownedCompanyIds.length > 0;
 }
 
 export function useMayUseArchivedView(): boolean {

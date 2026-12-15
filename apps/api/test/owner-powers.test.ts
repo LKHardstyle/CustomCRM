@@ -250,6 +250,53 @@ describe.runIf(url)("What Owners may do", () => {
       );
       expect(restored.companyId).toBe(initech.id);
     });
+
+    it("refuses a Member without powers at the chosen Company before saying it is gone", async () => {
+      const ben = await colleague(BEN);
+      const globex = await companyOwnedBy("Globex", [t.ada]);
+      const hooli = await companyOwnedBy("Hooli", [ben]);
+      const maria = await t.createContactPerson(globex.id);
+      await ok("POST", `/companies/${globex.id}/archive`, { version: 1 });
+      await signInAs(ADMIN);
+      await ok("POST", `/companies/${hooli.id}/archive`, { version: 1 });
+      await signInAs(ADA);
+
+      // Archived, and owned by Ben: Ada learns nothing about it.
+      expectRefused(
+        await call("POST", `/contact-persons/${maria.id}/restore`, {
+          version: 2,
+          companyId: hooli.id,
+        }),
+      );
+      // No such Company.
+      expectRefused(
+        await call("POST", `/contact-persons/${maria.id}/restore`, {
+          version: 2,
+          companyId: "00000000-0000-4000-8000-000000000000",
+        }),
+      );
+      // Stale too: the 403 still comes first.
+      expectRefused(
+        await call("POST", `/contact-persons/${maria.id}/restore`, {
+          version: 1,
+          companyId: hooli.id,
+        }),
+      );
+    });
+
+    it("tells an Owner of the chosen Company that it is archived (404)", async () => {
+      const globex = await companyOwnedBy("Globex", [t.ada]);
+      const initech = await companyOwnedBy("Initech", [t.ada]);
+      const maria = await t.createContactPerson(globex.id);
+      await ok("POST", `/companies/${globex.id}/archive`, { version: 1 });
+      await ok("POST", `/companies/${initech.id}/archive`, { version: 1 });
+
+      const res = await call("POST", `/contact-persons/${maria.id}/restore`, {
+        version: 2,
+        companyId: initech.id,
+      });
+      expect(res.statusCode).toBe(404);
+    });
   });
 
   describe("the Archived view", () => {

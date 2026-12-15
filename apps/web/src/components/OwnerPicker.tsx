@@ -1,4 +1,4 @@
-import { roleIncludes, type CompanyOwner, type User } from "@customcrm/shared";
+import { hasAdminPowersEverywhere, type CompanyOwner, type User } from "@customcrm/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useId, type ReactElement } from "react";
 import { api } from "../api.ts";
@@ -28,7 +28,7 @@ export function OwnerPicker({ me, initial, ticked, onToggle, error }: Props): Re
   });
   const wasOwner = initial.some((owner) => owner.id === me.id);
   const offered = (users.data?.items ?? []).filter(
-    (user) => user.id !== me.id || wasOwner || roleIncludes(me.role, "admin"),
+    (user) => user.id !== me.id || wasOwner || hasAdminPowersEverywhere(me.role),
   );
   const offeredIds = new Set(offered.map((user) => user.id));
 

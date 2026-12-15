@@ -135,6 +135,28 @@ describe.runIf(url)("Owners on Companies", () => {
         { path: "/ownerIds/2", message: "There is no such User." },
       ]);
     });
+
+    it("names each refused User at the place the client sent them, repeats included", async () => {
+      const ben = await colleague(BEN);
+      const clara = await colleague(CLARA);
+      await t.deactivate(clara);
+
+      const res = await create({ ownerIds: [ben.id, ben.id, clara.id, clara.id] });
+      expect(res.statusCode).toBe(400);
+      const problem = problemOf(res);
+      if (!isProblem(problem, "invalid-request")) throw new Error(`Got ${problem.type}`);
+      expect(problem.errors).toEqual([
+        { path: "/ownerIds/2", message: "Clara Weiss no longer has access." },
+      ]);
+    });
+
+    it("refuses a Member naming themselves (403) before a name already in use (409)", async () => {
+      await created({ name: "Globex" });
+
+      const res = await create({ name: "Globex", ownerIds: [t.ada.id] });
+      expect(res.statusCode).toBe(403);
+      expect(isProblem(problemOf(res), "cannot-change-owners")).toBe(true);
+    });
   });
 
   describe("changing a Company's Owners", () => {

@@ -46,10 +46,11 @@ const companyFields = {
 
 /**
  * The Owners of a Company (see GLOSSARY.md, Owner): the Users who look after it, all equal. Any
- * number, none included; each named once. Only active Users can be added. Only an Admin or a
- * current Owner may change them, and a Member can never add themselves (ADR 0006).
+ * number, none included; a repeated id names them once. Only active Users can be added. Only an
+ * Admin or a current Owner may change them, and a Member can never add themselves (ADR 0006).
+ * Kept as sent, repeats included, so an error points at the place the client sent the id.
  */
-const ownerIdsSchema = z.array(idSchema).transform((values) => [...new Set(values)]);
+const ownerIdsSchema = z.array(idSchema);
 
 export const companyCreateSchema = z.strictObject({
   name: companyFields.name,

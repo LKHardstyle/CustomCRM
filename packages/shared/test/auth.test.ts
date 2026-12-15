@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { ARCHIVE_ROLE, readIdleExpiresIn, roleIncludes, safeReturnPath } from "../src/auth.ts";
+import {
+  hasAdminPowersEverywhere,
+  readIdleExpiresIn,
+  roleIncludes,
+  safeReturnPath,
+} from "../src/auth.ts";
 
 describe("safeReturnPath", () => {
   it("keeps a path within the app, with its query and fragment", () => {
@@ -33,8 +38,8 @@ describe("roleIncludes", () => {
   });
 
   it("keeps archiving for Admins", () => {
-    expect(roleIncludes("member", ARCHIVE_ROLE)).toBe(false);
-    expect(roleIncludes("admin", ARCHIVE_ROLE)).toBe(true);
+    expect(hasAdminPowersEverywhere("member")).toBe(false);
+    expect(hasAdminPowersEverywhere("admin")).toBe(true);
   });
 });
 

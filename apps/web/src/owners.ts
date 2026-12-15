@@ -1,4 +1,9 @@
-import { roleIncludes, type Company, type CompanyOwner, type User } from "@customcrm/shared";
+import {
+  hasAdminPowersEverywhere,
+  type Company,
+  type CompanyOwner,
+  type User,
+} from "@customcrm/shared";
 
 /** An Owner's name, marked if they no longer have access. */
 export function ownerName(owner: Pick<CompanyOwner, "displayName" | "deactivated">): string {
@@ -15,6 +20,6 @@ export function ownerNames(owners: readonly CompanyOwner[]): string {
  * enforces, ADR 0006): an Admin always, a Member when creating one or when they are an Owner.
  */
 export function mayChangeOwners(user: User, company: Company | undefined): boolean {
-  if (roleIncludes(user.role, "admin") || company === undefined) return true;
+  if (hasAdminPowersEverywhere(user.role) || company === undefined) return true;
   return company.owners.some((owner) => owner.id === user.id);
 }

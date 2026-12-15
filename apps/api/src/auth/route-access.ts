@@ -1,5 +1,6 @@
-import type { ProblemName, Role } from "@customcrm/shared";
+import type { ProblemName } from "@customcrm/shared";
 import type { FastifyRequest } from "fastify";
+import type { Actor } from "./actor.ts";
 import { signedInSession, type Access } from "./guard.ts";
 
 /** Who may call a route, and the problems it answers with besides the guard's. */
@@ -27,7 +28,7 @@ export const userId = (request: FastifyRequest): string => signedInSession(reque
  * The signed-in User and their Role, for checks that depend on both and on the record, such as
  * changing Owners, archiving and restoring, and reading archived records.
  */
-export const actor = (request: FastifyRequest): { id: string; role: Role } => {
+export const actor = (request: FastifyRequest): Actor => {
   const { user } = signedInSession(request);
   return { id: user.id, role: user.role };
 };

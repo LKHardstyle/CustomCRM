@@ -21,8 +21,8 @@ import {
   type Transaction,
   type UpdateObject,
 } from "kysely";
-import { roleIncludes } from "@customcrm/shared";
-import { hasAdminPowers, ownedBy, requireAdminPowers, type Actor } from "../contacts/owners.ts";
+import type { Actor } from "../auth/actor.ts";
+import { hasAdminPowers, requireAdminPowers, readerHasAdminPowersAt } from "../contacts/owners.ts";
 import type { Database, Db } from "../db/database.ts";
 import {
   changedFields,
@@ -306,7 +306,6 @@ export async function archiveInteraction(
   { version, note }: InteractionArchiveData,
   actor: Actor,
 ): Promise<void> {
-  const userId = actor.id;
   await db.transaction().execute(async (trx) => {
     const company = await lockCompanyOf(trx, id);
     const interaction = await trx
@@ -331,7 +330,7 @@ export async function archiveInteraction(
     await recordChange(trx, {
       record: { interactionId: id },
       kind: "archived",
-      userId,
+      userId: actor.id,
       changes: [],
       note,
     });
@@ -350,7 +349,6 @@ export async function restoreInteraction(
   { version, note }: InteractionArchiveData,
   actor: Actor,
 ): Promise<Interaction> {
-  const userId = actor.id;
   return db.transaction().execute(async (trx) => {
     const company = await lockCompanyOf(trx, id);
     const interaction = await trx
@@ -372,7 +370,7 @@ export async function restoreInteraction(
     await recordChange(trx, {
       record: { interactionId: id },
       kind: "restored",
-      userId,
+      userId: actor.id,
       changes: [],
       note,
     });
@@ -467,10 +465,9 @@ export async function listArchivedInteractions(
   query: InteractionQueryData,
   reader: Actor,
 ): Promise<ArchivedInteractionPage> {
-  let rows = interactionRows(db, "archived");
-  if (!roleIncludes(reader.role, "admin")) {
-    rows = rows.where("i.company_id", "in", ownedBy(db, reader.id));
-  }
+  const rows = interactionRows(db, "archived").where((eb) =>
+    readerHasAdminPowersAt(db, reader, eb.ref("i.company_id")),
+  );
   const [page, count] = await Promise.all([
     rows
       .orderBy("i.archived_at", "desc")

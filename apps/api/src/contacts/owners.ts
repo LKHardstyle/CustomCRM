@@ -1,5 +1,12 @@
-import { roleIncludes, type CompanyOwner, type HistoryChange, type Role } from "@customcrm/shared";
-import { sql, type SelectQueryBuilder, type Transaction } from "kysely";
+import { hasAdminPowersEverywhere, type CompanyOwner, type HistoryChange } from "@customcrm/shared";
+import {
+  sql,
+  type Expression,
+  type SelectQueryBuilder,
+  type SqlBool,
+  type Transaction,
+} from "kysely";
+import type { Actor } from "../auth/actor.ts";
 import type { Database, Db } from "../db/database.ts";
 import {
   cannotChangeOwners,
@@ -54,49 +61,61 @@ export async function replaceOwners(
     .execute();
 }
 
-/** The signed-in User changing a Company's Owners. */
-export interface Actor {
-  id: string;
-  role: Role;
+/** The first Owners of a Company being created, checked: its History changes, and how to add them. */
+export interface FirstOwners {
+  changes: HistoryChange[];
+  /** Makes them the Owners of the Company, once it exists. */
+  addTo: (companyId: string) => Promise<void>;
 }
 
 /**
- * Makes `wanted` the Company's Owners, if that changes them, and returns the History changes: each
+ * Checks the Owners a Company is created with, before it is: refused with 403 if a Member names
+ * themselves, with 400 if one is Deactivated or doesn't exist (ADR 0006). `sent` is the list the
+ * client sent, repeats included, so a refusal points at the place they sent it.
+ */
+export async function checkFirstOwners(
+  trx: Transaction<Database>,
+  sent: readonly string[],
+  actor: Actor,
+): Promise<FirstOwners> {
+  const wanted = [...new Set(sent)];
+  const addedNames = await checkAdded(trx, sent, wanted, actor);
+  return {
+    changes: addedNames.map((name) => ({ field: "owners", old: null, new: name })),
+    addTo: (companyId) => replaceOwners(trx, companyId, wanted),
+  };
+}
+
+/**
+ * Makes `sent` the Company's Owners, if that changes them, and returns the History changes: each
  * Owner removed and added, by name as it is now. Call inside the transaction that has locked the
  * Company row, so the check reads its current Owners (ADR 0006).
  *
- * Refused with 403 unless the actor is an Admin or, for an existing Company, one of its current
- * Owners, and if a Member would add themselves; with 400 if an added User is Deactivated or
- * doesn't exist. Owners who stay may be Deactivated.
+ * Refused with 403 unless the actor is an Admin or one of its current Owners, and if a Member
+ * would add themselves; with 400 if an added User is Deactivated or doesn't exist. Owners who stay
+ * may be Deactivated. `sent` is the list the client sent, repeats included, so a refusal points
+ * at the place they sent it.
  */
 export async function changeOwners(
   trx: Transaction<Database>,
-  company: { id: string; isNew: boolean },
-  wanted: readonly string[],
+  companyId: string,
+  sent: readonly string[],
   actor: Actor,
 ): Promise<HistoryChange[]> {
-  const current = (await ownersOf(trx, [company.id])).get(company.id) ?? [];
+  const wanted = [...new Set(sent)];
+  const current = (await ownersOf(trx, [companyId])).get(companyId) ?? [];
   const currentIds = new Set(current.map((owner) => owner.id));
-  const wantedIds = new Set(wanted);
-  const removed = current.filter((owner) => !wantedIds.has(owner.id));
+  const removed = current.filter((owner) => !wanted.includes(owner.id));
   const added = wanted.filter((id) => !currentIds.has(id));
   if (removed.length === 0 && added.length === 0) return [];
 
-  if (!roleIncludes(actor.role, "admin")) {
-    if (!company.isNew && !currentIds.has(actor.id)) {
-      throw cannotChangeOwners(
-        "Only an Admin or one of this Company's Owners can change its Owners.",
-      );
-    }
-    if (added.includes(actor.id)) {
-      throw cannotChangeOwners(
-        "A Member can't make themselves an Owner. Ask an Admin or one of its Owners.",
-      );
-    }
+  if (!hasAdminPowersEverywhere(actor.role) && !currentIds.has(actor.id)) {
+    throw cannotChangeOwners(
+      "Only an Admin or one of this Company's Owners can change its Owners.",
+    );
   }
-
-  const addedNames = await activeUserNames(trx, wanted, added);
-  await replaceOwners(trx, company.id, wanted);
+  const addedNames = await checkAdded(trx, sent, added, actor);
+  await replaceOwners(trx, companyId, wanted);
   return [
     ...removed.map((owner) => ({ field: "owners", old: owner.displayName, new: null })),
     ...addedNames.map((name) => ({ field: "owners", old: null, new: name })),
@@ -104,15 +123,34 @@ export async function changeOwners(
 }
 
 /**
+ * Checks the Users being added as Owners and returns their names, sorted: 403 if a Member adds
+ * themselves, 400 if one is Deactivated or doesn't exist.
+ */
+async function checkAdded(
+  trx: Transaction<Database>,
+  sent: readonly string[],
+  added: readonly string[],
+  actor: Actor,
+): Promise<string[]> {
+  if (!hasAdminPowersEverywhere(actor.role) && added.includes(actor.id)) {
+    throw cannotChangeOwners(
+      "A Member can't make themselves an Owner. Ask an Admin or one of its Owners.",
+    );
+  }
+  return activeUserNames(trx, sent, added);
+}
+
+/**
  * Whether the actor has an Admin's powers at this Company (ADR 0006): an Admin everywhere, a
- * Member at a Company they currently own. For reads; a change calls `requireAdminPowers`.
+ * Member at a Company they currently own. For reads, and as a first check before a change has
+ * locked the Company; the change itself calls `requireAdminPowers`.
  */
 export async function hasAdminPowers(
   db: Db | Transaction<Database>,
   companyId: string,
   actor: Actor,
 ): Promise<boolean> {
-  if (roleIncludes(actor.role, "admin")) return true;
+  if (hasAdminPowersEverywhere(actor.role)) return true;
   const row = await db
     .selectFrom("company_owners")
     .select("user_id")
@@ -133,7 +171,7 @@ export async function requireAdminPowers(
   companyIds: readonly string[],
   actor: Actor,
 ): Promise<void> {
-  if (roleIncludes(actor.role, "admin")) return;
+  if (hasAdminPowersEverywhere(actor.role)) return;
   const wanted = [...new Set(companyIds)];
   if (wanted.length === 0) return;
   const owned = await trx
@@ -147,11 +185,26 @@ export async function requireAdminPowers(
 }
 
 /** The Companies, active or archived, that this User owns, as a query of their ids. */
-export function ownedBy(
+function ownedBy(
   db: Db,
   userId: string,
 ): SelectQueryBuilder<Database, "company_owners", { company_id: string }> {
   return db.selectFrom("company_owners").select("company_id").where("user_id", "=", userId);
+}
+
+/**
+ * Whether the reader has an Admin's powers at the Company `companyId` names (ADR 0006), as a
+ * condition for a query: always for an Admin, at the Companies they own for a Member. For the
+ * Archived view's lists, which show each User only those records.
+ */
+export function readerHasAdminPowersAt(
+  db: Db,
+  reader: Actor,
+  companyId: Expression<string>,
+): Expression<SqlBool> {
+  return hasAdminPowersEverywhere(reader.role)
+    ? sql<SqlBool>`true`
+    : sql<SqlBool>`${companyId} in (${ownedBy(db, reader.id)})`;
 }
 
 /** The Companies, active or archived, that this User owns. */
@@ -161,12 +214,12 @@ export async function companiesOwnedBy(db: Db, userId: string): Promise<string[]
 }
 
 /**
- * Locks the Users being added and returns their names, sorted: 400 naming each one
- * who is Deactivated or doesn't exist, by their place in `wanted`.
+ * Locks the Users being added and returns their names, sorted: 400 naming each one who is
+ * Deactivated or doesn't exist, at the first place the client sent them in `sent`.
  */
 async function activeUserNames(
   trx: Transaction<Database>,
-  wanted: readonly string[],
+  sent: readonly string[],
   added: readonly string[],
 ): Promise<string[]> {
   if (added.length === 0) return [];
@@ -178,9 +231,11 @@ async function activeUserNames(
     .execute();
   const byId = new Map(rows.map((row) => [row.id, row]));
   const addedIds = new Set(added);
+  const named = new Set<string>();
   const errors: FieldErrors = [];
-  wanted.forEach((id, index) => {
-    if (!addedIds.has(id)) return;
+  sent.forEach((id, index) => {
+    if (!addedIds.has(id) || named.has(id)) return;
+    named.add(id);
     const path = `/ownerIds/${String(index)}`;
     const row = byId.get(id);
     if (row === undefined) errors.push({ path, message: "There is no such User." });
