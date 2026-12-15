@@ -580,6 +580,35 @@ describe("History", () => {
     expect(screen.queryByRole("button", { name: "Add Contact person" })).toBeNull();
   });
 
+  it("names each Owner added or removed as a change of its own", async () => {
+    mockApi({
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
+      [`GET /api/companies/${COMPANY.id}/history`]: () =>
+        Response.json(
+          page([
+            entry({
+              changes: [
+                { field: "owners", old: "Grace Hopper", new: null },
+                { field: "owners", old: null, new: "Ada Lovelace" },
+              ],
+            }),
+          ]),
+        ),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "History" }));
+
+    const history = await screen.findByRole("tabpanel", { name: "History" });
+    expect(
+      within(await within(history).findByRole("table"))
+        .getAllByRole("row")
+        .map((row) => row.textContent),
+    ).toEqual(["FieldBeforeAfter", "OwnerGrace Hopper–", "Owner–Ada Lovelace"]);
+  });
+
   it("shows a Contact person's moves by Company name, and archives along with their Company", async () => {
     mockApi({
       [`GET /api/contact-persons/${CONTACT_PERSON.id}`]: () => Response.json(CONTACT_PERSON),
