@@ -38,6 +38,12 @@ _Avoid_: Activity, Contact, Note, Touchpoint, Conversation
 The state of an outgoing **Interaction** that is an email, or a call that did not reach anyone, from the moment it happens until it is answered: by a later incoming Interaction that reached the team, of any kind, from any of the **Contact persons** it was aimed at, or by a **User** who took part marking it answered.
 _Avoid_: Pending, Open, Awaiting reply
 
+## Follow-ups
+
+**Follow-up**:
+The next contact the **Team** plans with exactly one **Company**, and with none, one or several of its **Contact persons**, due on a given day, for one or more **Users**. Any of them may mark it **Done** by hand, which can be undone, and it remembers who did; logging an **Interaction** never marks it Done. A Follow-up is either Done or not, and is **overdue** once its day has passed and it is not Done. A Follow-up is what is planned; the Interaction is what then happened. It has nothing to do with whether an Interaction is **Unanswered**.
+_Avoid_: Task, To-do, Reminder, Next step, Planned interaction
+
 ## History
 
 **History**:
