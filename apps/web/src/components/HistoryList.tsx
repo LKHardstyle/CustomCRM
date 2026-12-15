@@ -16,6 +16,8 @@ const FIELD_LABELS: Record<string, string> = {
   postalCode: "Postal code",
   city: "City",
   countryCode: "Country",
+  // A Company's; each Owner added or removed is a change of its own.
+  owners: "Owner",
   companyId: "Company",
   firstName: "First name",
   lastName: "Last name",
