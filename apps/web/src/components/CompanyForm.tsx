@@ -1,10 +1,13 @@
 import { companyCreateSchema, type Company, type CompanyCreate } from "@customcrm/shared";
 import { useState, type ReactElement } from "react";
 import { toFailure, validate, type FormFailure } from "../forms.ts";
+import { mayChangeOwners, ownerName } from "../owners.ts";
+import { useSignedInUser } from "../signedInUser.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { Field } from "./Field.tsx";
+import { OwnerPicker } from "./OwnerPicker.tsx";
 
-type Values = Required<{ [K in keyof CompanyCreate]: string }>;
+type Values = Required<{ [K in keyof Omit<CompanyCreate, "ownerIds">]: string }>;
 
 const FIELDS: { key: keyof Values; label: string; type?: "url"; required?: boolean }[] = [
   { key: "name", label: "Name", required: true },
@@ -37,8 +40,16 @@ interface Props {
   onCancel?: () => void;
 }
 
+/** The Company's Owners, by id, with how to name them. */
+function initialOwners(company?: Company): Map<string, string> {
+  return new Map((company?.owners ?? []).map((owner) => [owner.id, ownerName(owner)]));
+}
+
 export function CompanyForm({ company, submitLabel, onSubmit, onCancel }: Props): ReactElement {
+  const me = useSignedInUser();
+  const canChangeOwners = mayChangeOwners(me, company);
   const [values, setValues] = useState<Values>(() => initialValues(company));
+  const [owners, setOwners] = useState<Map<string, string>>(() => initialOwners(company));
   const [failure, setFailure] = useState<FormFailure>({ fields: {}, message: undefined });
   const [busy, setBusy] = useState(false);
 
@@ -50,9 +61,15 @@ export function CompanyForm({ company, submitLabel, onSubmit, onCancel }: Props)
     }
     setBusy(true);
     try {
-      await onSubmit(checked.data);
+      // Only someone who may change the Owners sends them; everyone else leaves them as they are.
+      await onSubmit(
+        canChangeOwners ? { ...checked.data, ownerIds: [...owners.keys()] } : checked.data,
+      );
       setFailure({ fields: {}, message: undefined });
-      if (company === undefined) setValues(initialValues());
+      if (company === undefined) {
+        setValues(initialValues());
+        setOwners(initialOwners());
+      }
     } catch (error) {
       setFailure(toFailure(error));
     } finally {
@@ -85,6 +102,35 @@ export function CompanyForm({ company, submitLabel, onSubmit, onCancel }: Props)
           />
         ))}
       </div>
+      {canChangeOwners ? (
+        <OwnerPicker
+          me={me}
+          initial={company?.owners ?? []}
+          ticked={owners}
+          onToggle={(id, name) => {
+            setOwners((ticked) => {
+              const next = new Map(ticked);
+              if (!next.delete(id)) next.set(id, name);
+              return next;
+            });
+          }}
+          error={failure.fields["ownerIds"]}
+        />
+      ) : (
+        <div className="field">
+          <span>Owners</span>
+          {company === undefined || company.owners.length === 0 ? (
+            <p>None</p>
+          ) : (
+            <ul className="owners">
+              {company.owners.map((owner) => (
+                <li key={owner.id}>{ownerName(owner)}</li>
+              ))}
+            </ul>
+          )}
+          <p className="muted">Only an Admin or an Owner can change the Owners.</p>
+        </div>
+      )}
       <ErrorMessage message={failure.message} />
       <div className="actions">
         <button type="submit" disabled={busy}>

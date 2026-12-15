@@ -19,10 +19,14 @@ export function roleIncludes(role: Role, required: Role): boolean {
 }
 
 /**
- * Archiving can't easily be undone, so it needs the Admin Role. So do the Archived view and
- * restoring archived records.
+ * Whether a User with `role` has an Admin's powers at every Company (ADR 0006): archiving, which
+ * can't easily be undone, restoring, the Archived view, and choosing any Company's Owners. Only
+ * the Admin Role has. A Member has them only at a Company they currently own, which depends on
+ * the Company, so the API checks that against its Owners.
  */
-export const ARCHIVE_ROLE: Role = "admin";
+export function hasAdminPowersEverywhere(role: Role): boolean {
+  return roleIncludes(role, "admin");
+}
 
 /** The signed-in User, as the API shows them. */
 export const userSchema = z.object({
@@ -63,6 +67,13 @@ export const sessionStatusSchema = z.object({
   idleExpiresInSeconds: z.number().int().nonnegative(),
 });
 export type SessionStatus = z.infer<typeof sessionStatusSchema>;
+
+/**
+ * Answer of "who am I": the Session, and the Companies the User owns, archived or not, so the web
+ * app knows where they may archive and restore and whether to offer the Archived view (ADR 0006).
+ */
+export const meSchema = sessionStatusSchema.extend({ ownedCompanyIds: z.array(idSchema) });
+export type Me = z.infer<typeof meSchema>;
 
 /** Development sign-in: act as a chosen fake User with a chosen Role. */
 export const devSignInSchema = z.strictObject({

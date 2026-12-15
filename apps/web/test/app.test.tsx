@@ -31,6 +31,7 @@ const COMPANY: Company = {
   city: "Berlin",
   countryCode: "DE",
   contactPersonCount: 1,
+  owners: [],
   createdAt: "2026-12-06T10:00:00.000Z",
   updatedAt: "2026-12-06T10:00:00.000Z",
   version: 1,
@@ -56,8 +57,16 @@ const ADA: User = {
   role: "admin",
 };
 
-/** Answer of "who am I": the User and the time left until the idle limit. */
-const session = (user: User = ADA, idleExpiresInSeconds = 3600) => ({ user, idleExpiresInSeconds });
+/** Answer of "who am I": the User, the time left until the idle limit, and the Companies they own. */
+const session = (
+  user: User = ADA,
+  idleExpiresInSeconds = 3600,
+  ownedCompanyIds: string[] = [],
+) => ({
+  user,
+  idleExpiresInSeconds,
+  ownedCompanyIds,
+});
 
 type Handler = (url: URL, init: RequestInit) => Response;
 
@@ -157,6 +166,7 @@ describe("companies page", () => {
     const taken = "A company with this name already exists.";
     mockApi({
       "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/users": () => Response.json({ items: [] }),
       "POST /api/companies": () =>
         problem("duplicate", { detail: taken, errors: [{ path: "/name", message: taken }] }),
     });
@@ -182,6 +192,7 @@ describe("companies page", () => {
       postalCode: "",
       city: "",
       countryCode: "",
+      ownerIds: [],
     });
   });
 });
@@ -190,6 +201,7 @@ describe("company page", () => {
   beforeEach(() => {
     mockApi({
       [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      "GET /api/users": () => Response.json({ items: [] }),
       [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
         Response.json({ items: [CONTACT_PERSON], total: 1 }),
       [`PATCH /api/companies/${COMPANY.id}`]: () =>
@@ -331,12 +343,169 @@ describe("company page", () => {
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
   });
 
+  it("offers an Owner who is a Member the archive buttons at their own Company, saying who can restore", async () => {
+    mockApi({
+      "GET /api/auth/me": () =>
+        Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    await screen.findByText("Ada Lovelace", { selector: ".contact-person *" });
+    const buttons = screen.getAllByRole("button", { name: "Archive" });
+    expect(buttons).toHaveLength(2);
+
+    await userEvent.setup().click(nth(buttons, 1));
+    const dialog = screen.getByRole("dialog", { name: "Archive Ada Lovelace?" });
+    expect(dialog.textContent).toContain(
+      "An Admin or an Owner of this Company can restore them from the Archived view.",
+    );
+  });
+
   it("shows a friendly message for a malformed company id", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     renderAt("/companies/not-a-uuid");
     expect((await screen.findByRole("alert")).textContent).toMatch(/could not be shown/);
     // Only the session is checked; the malformed id never reaches the contacts API.
     expect(calls.map((c) => c.path)).toEqual(["/api/auth/me"]);
+  });
+});
+
+describe("Owners", () => {
+  const BEN_USER = { id: "44444444-4444-4444-8444-444444444444", displayName: "Ben Bauer" };
+  const CLARA_USER = { id: "55555555-5555-4555-8555-555555555555", displayName: "Clara Weiss" };
+  const MEMBER: User = { ...ADA, role: "member" };
+  const owner = (user: { id: string; displayName: string }, deactivated = false) => ({
+    ...user,
+    deactivated,
+  });
+  /** The active Users to choose from, as the API lists them. */
+  const users = () =>
+    Response.json({
+      items: [owner({ id: ADA.id, displayName: ADA.displayName }), owner(BEN_USER)],
+    });
+
+  function companyAt(company: Company, me: User = ADA): void {
+    mockApi({
+      "GET /api/auth/me": () => Response.json(session(me)),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(company),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [], total: 0 }),
+      [`PATCH /api/companies/${COMPANY.id}`]: () => Response.json(company),
+      "GET /api/users": users,
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+  }
+
+  const patchBody = () => calls.find((c) => c.method === "PATCH")?.body;
+
+  it("lists each Company's Owners in a column, a Deactivated one marked", async () => {
+    mockApi({
+      "GET /api/companies": () =>
+        Response.json({
+          items: [{ ...COMPANY, owners: [owner(BEN_USER), owner(CLARA_USER, true)] }],
+          total: 1,
+        }),
+    });
+    renderAt("/");
+    expect(await screen.findByRole("columnheader", { name: "Owners" })).toBeDefined();
+    const row = (await screen.findByRole("link", { name: "Acme GmbH" })).closest("tr");
+    expect(
+      within(row as HTMLElement).getByText("Ben Bauer, Clara Weiss (no longer has access)"),
+    ).toBeDefined();
+  });
+
+  it("shows a Company's Owners on its page, or that it has none", async () => {
+    companyAt({ ...COMPANY, owners: [owner(BEN_USER), owner(CLARA_USER, true)] });
+    const owners = await screen.findByText("Ben Bauer, Clara Weiss (no longer has access)");
+    expect(owners.previousElementSibling?.textContent).toBe("Owners");
+    cleanup();
+
+    companyAt(COMPANY);
+    expect((await screen.findByText("Owners")).nextElementSibling?.textContent).toBe("None");
+  });
+
+  it("shows a Member who isn't an Owner the Owners read-only when editing, and keeps them", async () => {
+    companyAt({ ...COMPANY, owners: [owner(BEN_USER)] }, MEMBER);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const form = screen.getByRole("form", { name: "Save company" });
+    expect(within(form).getByText("Ben Bauer")).toBeDefined();
+    expect(
+      within(form).getByText("Only an Admin or an Owner can change the Owners."),
+    ).toBeDefined();
+    expect(within(form).queryByRole("checkbox")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Save company" }));
+    await vi.waitFor(() => {
+      expect(patchBody()).toBeDefined();
+    });
+    expect(patchBody()).not.toHaveProperty("ownerIds");
+  });
+
+  it("lets an Admin pick any active User, themselves included", async () => {
+    companyAt({ ...COMPANY, owners: [owner(BEN_USER)] });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const owners = await screen.findByRole("group", { name: "Owners" });
+    const ben = await within(owners).findByRole("checkbox", { name: "Ben Bauer" });
+    expect((ben as HTMLInputElement).checked).toBe(true);
+    await user.click(within(owners).getByRole("checkbox", { name: "Ada Lovelace" }));
+    await user.click(ben);
+    await user.click(screen.getByRole("button", { name: "Save company" }));
+
+    await vi.waitFor(() => {
+      expect(patchBody()).toMatchObject({ ownerIds: [ADA.id], version: 1 });
+    });
+  });
+
+  it("lets an Owner who is a Member remove themselves, and keeps a Deactivated Owner until removed", async () => {
+    companyAt(
+      {
+        ...COMPANY,
+        owners: [owner({ id: ADA.id, displayName: ADA.displayName }), owner(CLARA_USER, true)],
+      },
+      MEMBER,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const owners = await screen.findByRole("group", { name: "Owners" });
+    await within(owners).findByRole("checkbox", { name: "Ben Bauer" });
+    const clara = within(owners).getByRole("checkbox", {
+      name: "Clara Weiss (no longer has access)",
+    });
+    expect((clara as HTMLInputElement).checked).toBe(true);
+    await user.click(within(owners).getByRole("checkbox", { name: "Ada Lovelace" }));
+    await user.click(screen.getByRole("button", { name: "Save company" }));
+
+    await vi.waitFor(() => {
+      expect(patchBody()).toMatchObject({ ownerIds: [CLARA_USER.id] });
+    });
+  });
+
+  it("never offers a Member themselves when creating a Company", async () => {
+    mockApi({
+      "GET /api/auth/me": () => Response.json(session(MEMBER)),
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/users": users,
+      "POST /api/companies": () => Response.json(COMPANY, { status: 201 }),
+    });
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "New company" }));
+    const owners = await screen.findByRole("group", { name: "Owners" });
+    await user.click(await within(owners).findByRole("checkbox", { name: "Ben Bauer" }));
+    expect(within(owners).queryByRole("checkbox", { name: "Ada Lovelace" })).toBeNull();
+    await user.type(screen.getByLabelText("Name *"), "Globex");
+    await user.click(screen.getByRole("button", { name: "Create company" }));
+
+    await vi.waitFor(() => {
+      expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
+        name: "Globex",
+        ownerIds: [BEN_USER.id],
+      });
+    });
   });
 });
 
@@ -1129,7 +1298,17 @@ describe("Interactions", () => {
       );
     });
 
-    it("hides Archive from a Member", async () => {
+    it("offers an Owner who is a Member Archive on their Company's Interactions", async () => {
+      mockArchiving({
+        "GET /api/auth/me": () =>
+          Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])),
+      });
+      renderAt(`/companies/${COMPANY.id}`);
+      const listed = await item(userEvent.setup());
+      expect(within(listed).getByRole("button", { name: "Archive" })).toBeDefined();
+    });
+
+    it("hides Archive from a Member who isn't an Owner of its Company", async () => {
       mockArchiving({
         "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
       });
@@ -1773,7 +1952,20 @@ describe("Archived view", () => {
     });
   });
 
-  it("shows a Member neither the Archived view nor Restore buttons", async () => {
+  it("is linked for a Member who owns a Company, even an archived one, with Restore buttons", async () => {
+    mockArchived({
+      "GET /api/auth/me": () =>
+        Response.json(session({ ...ADA, role: "member" }, 3600, [ARCHIVED_COMPANY.id])),
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+    });
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Archived" }));
+    const row = await screen.findByRole("listitem", { name: "Acme GmbH" });
+    expect(within(row).getByRole("button", { name: "Restore" })).toBeDefined();
+  });
+
+  it("shows a Member who owns no Company neither the Archived view nor Restore buttons", async () => {
     mockArchived({
       "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
       "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }),
@@ -1784,7 +1976,7 @@ describe("Archived view", () => {
 
     cleanup();
     renderAt("/archived");
-    expect((await screen.findByRole("alert")).textContent).toMatch(/Only an Admin/);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Only an Admin or an Owner/);
     expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
     expect(calls.some((c) => c.path.startsWith("/api/archived"))).toBe(false);
   });

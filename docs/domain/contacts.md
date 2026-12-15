@@ -7,25 +7,50 @@
 - The Team's own company is never a company here, and colleagues are never Contact persons: talking among the Team is not an Interaction. A Contact person who joins the Team is archived, with a Note such as "joined our team", and becomes a **User** by signing in. The two records are never linked or merged, and their past Interactions stay with their old company.
 - A colleague becomes a User only by signing in once. Until then they can't be chosen anywhere the app asks for a User, such as on an Interaction.
 - Nothing is deleted. Companies and Contact persons are **archived** and disappear from the app, but the data stays in the database. Archiving a company archives all its active Contact persons and active Interactions in the same transaction. Each archived Contact person records whether they were archived on their own or along with their company; for those archived before History, migration 0004 inferred it from the matching `archived_at`. For now, GDPR deletion requests are handled by archiving.
-- Only an **Admin** may archive, because archiving can't easily be undone. A **Member** gets `403 Forbidden`, and the web app doesn't show them archive buttons. Restoring and the Archived view are Admin-only too (see below). Everything else here is open to both Roles.
+- Archiving can't easily be undone, so only an **Admin** may archive at every company, and a company's **Owners** may archive it and its Contact persons (see [What Owners may do](#what-owners-may-do); ADR 0006). Any other **Member** gets `403 Forbidden` (`role-required`), and the web app doesn't show them archive buttons. Restoring and the Archived view follow the same rule (see below). Everything else here is open to every User.
 - Active company names are unique (case-insensitive). An archived company's name can be reused.
 - Active email addresses are unique across all Contact persons.
 - Contact persons can only be added to, or moved to, an active company. The company row is locked during this, so it cannot be archived at the same moment.
 - The team's calls, meetings, emails and other contact with Contact persons are logged as **Interactions**: see [interactions.md](interactions.md). An Interaction stays with its company when a Contact person moves. A Contact person archived on their own leaves their Interactions in place, named on them as archived.
 
+## Owners
+
+A company's **Owners** are the Users who look after it (see `GLOSSARY.md`, Owner; ADR 0006). A company may have none, one or several, all equal: none of them is "main". Contact persons have no Owners of their own.
+
+- Every company response lists its `owners` by name: `{ id, displayName, deactivated }`, sorted by name. The web app shows them on the company page and as a column in the Companies list, with no filter or sorting by Owner.
+- Owners are chosen with `ownerIds` (a list of User ids, each named once) on `POST /api/companies` and `PATCH /api/companies/:id`. On a `PATCH` it is the full new list: leave it out to keep the Owners as they are. Changing them is an update, so it sends `version` (`409` if stale).
+- Only an **Admin**, or a **Member** who is a current Owner of that company, may change its Owners, checked in the same transaction as the change. Anyone else gets `403` (`cannot-change-owners`). Sending exactly the Owners it already has changes nothing, so a Member who isn't an Owner can still edit the rest of the company.
+- A Member can never make themselves an Owner (`403`, `cannot-change-owners`), on creation or later; an Admin can. On creation the Owners are checked before the name, so this `403`, and a `400` for a User who can't be added, come before a duplicate name's `409`. A Member who is an Owner may remove themselves, and any Owner or Admin may remove the last Owner.
+- The User who creates a company is not made an Owner. They may name others, or none.
+- Only active Users can be added: a Deactivated User, or an id that is no User, is refused with `400`, naming each at `/ownerIds/<n>`, the first place the client sent it (repeats count). An Owner who is Deactivated later stays an Owner, marked as no longer having access, until someone allowed to change the Owners removes them.
+- Each Owner added or removed is listed in the company's History, one change each (`field: "owners"`), by name as it was then: a removed one as `old`, an added one as `new`. A company's creation lists the Owners it was created with.
+- Owners can't be changed while the company is archived: it can't be edited then (`404`).
+- The web app shows the Owner picker only to Users who may change the Owners, and never offers a Member themselves unless they already are an Owner. Everyone else sees the Owners read-only.
+- Migration 0011 added Owners. Companies created before it started with none, and no History was written for them.
+
+## What Owners may do
+
+An Owner may do everything an Admin may do for their own companies, and for those companies' Contact persons and Interactions, whatever their Role (ADR 0006): archive, restore, add a Note, see them in the Archived view, and read archived records and their History. Admins may do all of that for every company.
+
+- The archive and restore routes are open to every User, and the API checks each request against the record: the company itself, a Contact person's company, an Interaction's company. A Member who isn't one of its Owners gets `403` (`role-required`): "Only an Admin or one of this Company's Owners can do this." A record that isn't there to archive or restore is `404` first, for everyone.
+- Powers follow the **current** Owners, checked in the same transaction as the change: the Owner row is locked until the change is made. An Owner removed a moment earlier is refused, even for what they archived themselves.
+- Restoring a Contact person into another company (because theirs is archived) needs an Admin's powers at both companies: the one they worked at and the one they go to. A Member without them at the chosen company gets `403` before being told it is archived or doesn't exist (`404`), so they learn nothing about it.
+- An archived company keeps its Owners, and they can restore it.
+- "Who am I" (`GET /api/auth/me`) lists `ownedCompanyIds`: the companies the User owns, active or archived. The web app uses it to show **Archive** to Owners on their own companies' records, and the Archived view to Admins and to every Member who owns at least one company.
+
 ## Restoring
 
-Archived records can be **restored**: brought back into use. Only an Admin may restore; a Member gets `403 Forbidden`, and the web app shows them neither the Archived view nor Restore buttons.
+Archived records can be **restored**: brought back into use. An Admin may restore any, and an Owner those of their own companies; any other Member gets `403 Forbidden` (`role-required`).
 
-- The **Archived view** lists archived companies and archived Contact persons, most recently archived first and searchable, and archived Interactions (see [interactions.md](interactions.md#archiving-and-restoring)). An Admin can read each one's History there, to see who archived it, before restoring it.
+- The **Archived view** lists archived companies and archived Contact persons, most recently archived first and searchable, and archived Interactions (see [interactions.md](interactions.md#archiving-and-restoring)). Its lists hold only what the signed-in User may see: everything for an Admin, and for a Member the archived records of the companies they own (a Contact person by the company they worked at). A Member who owns none gets empty lists, and the web app doesn't show them the view. Each record's History can be read there, to see who archived it, before restoring it.
 - Restoring a **company** also restores the Contact persons and Interactions archived along with it, in one transaction: all of them or none. Contact persons and Interactions archived on their own stay archived.
-- A **Contact person** is always restored into an active company. If their own company is active, they go back there and choosing another is refused (`400`); restore them, then move them. If their company is archived, the Admin must choose an active company (`400` without one, `404` if the chosen one isn't active).
+- A **Contact person** is always restored into an active company. If their own company is active, they go back there and choosing another is refused (`400`); restore them, then move them. If their company is archived, the User restoring them must choose an active company (`400` without one, `404` if the chosen one isn't active).
 - A restore that would clash with an active record (a company with the same name, or a Contact person with the same email address, including one coming back along with a company) is refused with `409 Conflict` (`restore-clash`). The problem names the active record it clashes with, and nothing is restored: sort out the clash first.
 - Restores send the `version` the client loaded, like every update; a stale one gets `409`.
 
 ## Notes on archiving and restoring
 
-When archiving or restoring, an Admin can add an optional **note** saying why (`note` in the request body). It is plain text, trimmed, at most 500 characters (`400` if longer); a blank note is no note. The note is kept on the History entry, so every User can read it and nobody can change it (ADR 0005); the web app says so under the note field. A Contact person's or Interaction's entry made along with their company shows the company's note. Ordinary edits take no note.
+When archiving or restoring, an Admin or Owner can add an optional **note** saying why (`note` in the request body). It is plain text, trimmed, at most 500 characters (`400` if longer); a blank note is no note. The note is kept on the History entry, so every User can read it and nobody can change it (ADR 0005); the web app says so under the note field. A Contact person's or Interaction's entry made along with their company shows the company's note. Ordinary edits take no note.
 
 ## Concurrent edits
 
@@ -40,30 +65,30 @@ Every company and Contact person has a **History**: each change, who made it (a 
 - Each entry is written in the same transaction as its change: a change fails if its entry can't be written, and a failed change leaves no entry.
 - Nobody can change or remove an entry, Admins included: a database trigger refuses `UPDATE` and `DELETE` (ADR 0005).
 - History started empty when migration 0004 ran; the API reports that moment as `startsAt` and the web app says "History starts on <date>". No entries were invented for earlier changes.
-- Any User may read the History of an active record. The History of an archived one is for Admins only; a Member gets `404`, as for the record itself.
+- Any User may read the History of an active record. The History of an archived one is for Admins and for the Owners of its company; any other Member gets `404`, as for the record itself.
 
 ## API
 
-Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/contacts/routes.ts`.
+Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/contacts/routes.ts`. Archiving, restoring and the Archived view are open to Members, but a Member may archive and restore only at companies they own, and the Archived lists show them only those companies' records (see [What Owners may do](#what-owners-may-do)).
 
 | Method | Path                                 | Role   | Purpose                                                                                                        |
 | ------ | ------------------------------------ | ------ | -------------------------------------------------------------------------------------------------------------- |
 | GET    | `/api/companies`                     | Member | List active companies (`search`, `limit`, `offset`)                                                            |
-| POST   | `/api/companies`                     | Member | Create a company                                                                                               |
+| POST   | `/api/companies`                     | Member | Create a company (optional `ownerIds`)                                                                         |
 | GET    | `/api/companies/:id`                 | Member | Read a company (with `contactPersonCount`)                                                                     |
-| PATCH  | `/api/companies/:id`                 | Member | Update a company (`version` required)                                                                          |
-| POST   | `/api/companies/:id/archive`         | Admin  | Archive a company, its Contact persons and Interactions (`version`, optional `note`)                           |
+| PATCH  | `/api/companies/:id`                 | Member | Update a company, its Owners too (`version` required, optional `ownerIds`)                                     |
+| POST   | `/api/companies/:id/archive`         | Member | Archive a company, its Contact persons and Interactions (`version`, optional `note`)                           |
 | GET    | `/api/companies/:id/history`         | Member | A company's History (`limit`, `offset`), newest first                                                          |
 | GET    | `/api/companies/:id/contact-persons` | Member | List a company's Contact persons                                                                               |
 | POST   | `/api/companies/:id/contact-persons` | Member | Add a Contact person                                                                                           |
 | GET    | `/api/contact-persons/:id`           | Member | Read a Contact person                                                                                          |
 | PATCH  | `/api/contact-persons/:id`           | Member | Update or move a Contact person (`version` required)                                                           |
-| POST   | `/api/contact-persons/:id/archive`   | Admin  | Archive a Contact person (`version`, optional `note`)                                                          |
+| POST   | `/api/contact-persons/:id/archive`   | Member | Archive a Contact person (`version`, optional `note`)                                                          |
 | GET    | `/api/contact-persons/:id/history`   | Member | A Contact person's History (`limit`, `offset`)                                                                 |
-| POST   | `/api/companies/:id/restore`         | Admin  | Restore a company and its Contact persons and Interactions archived along with it (`version`, optional `note`) |
-| POST   | `/api/contact-persons/:id/restore`   | Admin  | Restore a Contact person (`version`, `companyId` if their company is archived, optional `note`)                |
-| GET    | `/api/archived/companies`            | Admin  | List archived companies (`search`, `limit`, `offset`)                                                          |
-| GET    | `/api/archived/contact-persons`      | Admin  | List archived Contact persons (`search`, `limit`, `offset`)                                                    |
+| POST   | `/api/companies/:id/restore`         | Member | Restore a company and its Contact persons and Interactions archived along with it (`version`, optional `note`) |
+| POST   | `/api/contact-persons/:id/restore`   | Member | Restore a Contact person (`version`, `companyId` if their company is archived, optional `note`)                |
+| GET    | `/api/archived/companies`            | Member | List archived companies (`search`, `limit`, `offset`)                                                          |
+| GET    | `/api/archived/contact-persons`      | Member | List archived Contact persons (`search`, `limit`, `offset`)                                                    |
 
 Errors are RFC 9457 problem responses; validation errors list the offending fields. Any route may answer `503 Service Unavailable` while Entra can't be reached for the recheck (see below); the session is kept, so trying again later works.
 

@@ -16,6 +16,7 @@ import {
   isProblem,
   problemSchema,
   readIdleExpiresIn,
+  meSchema,
   sessionStatusSchema,
   userChoiceListSchema,
   type Archive,
@@ -45,6 +46,7 @@ import {
   type ListQuery,
   type Problem,
   type ProblemName,
+  type Me,
   type SessionStatus,
   type UnansweredQuery,
   type UserChoiceList,
@@ -179,8 +181,7 @@ export const api = {
   health: (signal?: AbortSignal): Promise<Health> =>
     request(healthSchema, "/health/ready", { signal }),
 
-  me: (signal?: AbortSignal): Promise<SessionStatus> =>
-    request(sessionStatusSchema, "/auth/me", { signal }),
+  me: (signal?: AbortSignal): Promise<Me> => request(meSchema, "/auth/me", { signal }),
   devSignIn: (body: DevSignIn): Promise<SessionStatus> =>
     request(sessionStatusSchema, "/auth/dev-sign-in", { method: "POST", body }),
   signOut: (): Promise<null> => request(noContent, "/auth/sign-out", { method: "POST" }),

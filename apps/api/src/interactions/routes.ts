@@ -13,16 +13,11 @@ import {
   userChoiceListSchema,
   userChoiceQuerySchema,
 } from "@customcrm/shared";
-import type { FastifyRequest } from "fastify";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { archiver, canSeeArchived, member, userId } from "../auth/route-access.ts";
+import { actor, adminPowers, member, userId } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
 import * as repo from "./repository.ts";
-
-/** Those who may see archived records read any Interaction; others only active ones. */
-const visibleTo = (request: FastifyRequest): repo.Visible =>
-  canSeeArchived(request) ? "any" : "active";
 
 /**
  * @param clock The server's clock: an Interaction can't have happened after its `now`.
@@ -96,7 +91,7 @@ export function interactionsRoutes(db: Db, clock: () => Date): FastifyPluginCall
         config: member("not-found"),
         schema: { params: idParamsSchema, response: { 200: interactionSchema } },
       },
-      (request) => repo.getInteraction(db, request.params.id, visibleTo(request)),
+      (request) => repo.getInteraction(db, request.params.id, actor(request)),
     );
 
     // Any User may call it; only those who took part may edit (403 otherwise).
@@ -124,14 +119,13 @@ export function interactionsRoutes(db: Db, clock: () => Date): FastifyPluginCall
           response: { 200: historyPageSchema },
         },
       },
-      (request) =>
-        repo.interactionHistory(db, request.params.id, request.query, visibleTo(request)),
+      (request) => repo.interactionHistory(db, request.params.id, request.query, actor(request)),
     );
 
     app.post(
       "/interactions/:id/archive",
       {
-        config: archiver("not-found", "stale-version"),
+        config: adminPowers("not-found", "stale-version"),
         schema: {
           params: idParamsSchema,
           body: interactionArchiveSchema,
@@ -139,7 +133,7 @@ export function interactionsRoutes(db: Db, clock: () => Date): FastifyPluginCall
         },
       },
       async (request, reply) => {
-        await repo.archiveInteraction(db, request.params.id, request.body, userId(request));
+        await repo.archiveInteraction(db, request.params.id, request.body, actor(request));
         return reply.code(204).send(null);
       },
     );
@@ -148,27 +142,28 @@ export function interactionsRoutes(db: Db, clock: () => Date): FastifyPluginCall
     app.post(
       "/interactions/:id/restore",
       {
-        config: archiver("not-found", "stale-version", "company-archived"),
+        config: adminPowers("not-found", "stale-version", "company-archived"),
         schema: {
           params: idParamsSchema,
           body: interactionArchiveSchema,
           response: { 200: interactionSchema },
         },
       },
-      (request) => repo.restoreInteraction(db, request.params.id, request.body, userId(request)),
+      (request) => repo.restoreInteraction(db, request.params.id, request.body, actor(request)),
     );
 
-    // The Admins' Archived view: archived Interactions, most recently archived first.
+    // The Archived view: archived Interactions, most recently archived first, of the Companies
+    // the User has an Admin's powers at.
     app.get(
       "/archived/interactions",
       {
-        config: archiver(),
+        config: member(),
         schema: {
           querystring: interactionQuerySchema,
           response: { 200: archivedInteractionPageSchema },
         },
       },
-      (request) => repo.listArchivedInteractions(db, request.query),
+      (request) => repo.listArchivedInteractions(db, request.query, actor(request)),
     );
 
     // The Users to choose from: who took part in an Interaction, or whose Interactions to list.

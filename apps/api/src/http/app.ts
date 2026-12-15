@@ -12,6 +12,7 @@ import type { EntraSignIn } from "../auth/entra.ts";
 import { registerGuard } from "../auth/guard.ts";
 import { authRoutes } from "../auth/routes.ts";
 import { createSessions } from "../auth/sessions.ts";
+import { companiesOwnedBy } from "../contacts/owners.ts";
 import { contactsRoutes } from "../contacts/routes.ts";
 import type { Env } from "../config/env.ts";
 import type { Db } from "../db/database.ts";
@@ -112,6 +113,7 @@ export async function buildApp({
       devSignIn: env.DEV_SIGN_IN && env.NODE_ENV !== "production",
       entra,
       clock,
+      ownedCompanyIds: (userId) => companiesOwnedBy(db, userId),
     }),
     { prefix: "/api" },
   );

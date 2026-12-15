@@ -310,7 +310,7 @@ describe.runIf(url)("Archiving and restoring Interactions", () => {
   });
 
   describe("the Archived view", () => {
-    it("lists archived Interactions, most recently archived first, for Admins only", async () => {
+    it("lists archived Interactions, most recently archived first, none to a Member who owns none", async () => {
       const { globexId, maria, interaction } = await callToMaria();
       const initech = await createCompany("Initech");
       const peter = await createContactPerson(initech.id, "Peter", "Gibbons");
@@ -347,7 +347,9 @@ describe.runIf(url)("Archiving and restoring Interactions", () => {
         (await asAdmin("GET", "/archived/interactions?limit=1&offset=1")).json(),
       );
       expect(second).toMatchObject({ total: 2, items: [{ id: interaction.id }] });
-      expect((await call("GET", "/archived/interactions")).statusCode).toBe(403);
+      const ada = await call("GET", "/archived/interactions");
+      expect(ada.statusCode).toBe(200);
+      expect(ada.json()).toEqual({ items: [], total: 0 });
     });
   });
 });

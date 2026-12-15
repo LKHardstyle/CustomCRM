@@ -94,6 +94,12 @@ export interface InteractionUsersTable {
   user_id: string;
 }
 
+/** Mirrors migrations/0011_company_owners.sql. */
+export interface CompanyOwnersTable {
+  company_id: string;
+  user_id: string;
+}
+
 /** Mirrors migrations/0002_users_sessions.sql. */
 export interface UsersTable {
   id: Generated<string>;
@@ -120,6 +126,7 @@ export interface SessionsTable {
  */
 export interface Database {
   companies: CompaniesTable;
+  company_owners: CompanyOwnersTable;
   contact_persons: ContactPersonsTable;
   history_entries: HistoryEntriesTable;
   interactions: InteractionsTable;

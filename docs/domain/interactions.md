@@ -20,7 +20,7 @@ An **Interaction** is a call, meeting, email or other contact the team had with 
 - The Company, its Contact persons and the Users are locked while an Interaction is logged, so none of them can be archived, moved or Deactivated at the same moment.
 - An Interaction stays with its Company when a Contact person moves to another Company, and still shows on that person's page. From then on they can only take part in their new Company's Interactions.
 - A Contact person archived later, or a User Deactivated later, stays named on their Interactions, marked as such (`archived`, `deactivated`).
-- Every User reads every active Interaction. Archived ones, and their History, are for Admins only (see [Archiving and restoring](#archiving-and-restoring)).
+- Every User reads every active Interaction. Archived ones, and their History, are for Admins and the Owners of their Company (see [Archiving and restoring](#archiving-and-restoring)).
 - Logging an Interaction is not a change to its Company or Contact persons, so it doesn't appear in their History. It is the first entry of the Interaction's own History (see [History](#history)).
 
 ## Editing
@@ -34,12 +34,12 @@ An **Interaction** is a call, meeting, email or other contact the team had with 
 
 ## History
 
-Each Interaction has its own **History**, newest first, which every User reads while the Interaction is active, and only Admins while it is archived (`GET /api/interactions/:id/history`, `limit` up to 100, `offset`). It starts when Interactions got a History: an Interaction logged before then has no entry for its logging.
+Each Interaction has its own **History**, newest first, which every User reads while the Interaction is active, and only Admins and the Owners of its Company while it is archived (`GET /api/interactions/:id/history`, `limit` up to 100, `offset`). It starts when Interactions got a History: an Interaction logged before then has no entry for its logging.
 
 - Logging it is a `created` entry by the User who logged it, listing everything it was logged with.
 - Each edit that changes something is an `edited` entry by the User who made it, with each changed field's old and new value: `kind`, `direction`, `outcome`, `happenedAt` (an exact moment), `summary`, and `markedAnswered` (`true` or `false`, see [Unanswered](#unanswered)).
 - The Contact persons and Users who were added or removed are listed one by one, by name as it was then: a removed one as the old value (`contactPersons` or `users`), an added one as the new.
-- Archiving and restoring it are `archived` and `restored` entries by the Admin, with their Note. One made along with its Company points to the Company's entry (`alongWithCompany`) and shows the Company's Note.
+- Archiving and restoring it are `archived` and `restored` entries by the Admin or Owner who did it, with their Note. One made along with its Company points to the Company's entry (`alongWithCompany`) and shows the Company's Note.
 - As for every History, nobody can change or remove an entry once it is written (ADR 0005). An entry belongs to exactly one Company, Contact person or Interaction.
 
 The web app shows it under each Interaction, like the History tab of a Company.
@@ -67,13 +67,13 @@ An Interaction is **Unanswered** from the moment it happens until it is answered
 
 Nothing is deleted. An Interaction logged by mistake (for example against the wrong Company) is **archived**: it disappears from use, and its data stays.
 
-- Only an **Admin** archives an Interaction on its own (`POST /api/interactions/:id/archive`) or restores it (`POST /api/interactions/:id/restore`). A Member gets `403`, and the web app shows them neither **Archive** nor the Archived view.
+- An **Admin**, or an **Owner** of its Company (ADR 0006), archives an Interaction on its own (`POST /api/interactions/:id/archive`) or restores it (`POST /api/interactions/:id/restore`), whoever took part in it. Any other Member gets `403` (`role-required`), and the web app doesn't show them **Archive**. The check is made against the Company's current Owners in the same transaction as the change (see [contacts.md](contacts.md#what-owners-may-do)).
 - Both send the `version` the client loaded (`409` if stale) and take an optional **Note**, with the same rules as for Companies: plain text, trimmed, at most 500 characters (`400` if longer), blank means none. The Note is kept on the History entry, for every User who can read that History.
 - Archiving a **Company** archives its active Interactions in the same transaction. Each records that it was archived along with its Company, and gets a History entry that points to the Company's entry and shows its Note. Restoring the Company restores those, with an entry each, but not Interactions archived on their own.
 - An archived Interaction can be restored only while its Company is active. While the Company is archived, restoring the Interaction on its own is refused with `409` (`company-archived`), whatever `version` was sent, as reloading would not help: restore the Company first.
 - A **Contact person** archived on their own leaves their Interactions in place; they stay named on them, marked as archived.
-- Archived Interactions disappear from every list (a Company's, a Contact person's, a User's and the Unanswered list) and from working out Unanswered. An archived one can't be edited (`404`). It and its History are for Admins only: a Member gets `404`, as for any archived record.
-- The Admins' **Archived view** lists archived Interactions too (`GET /api/archived/interactions`), most recently archived first, in pages (`limit` up to 100, `offset`), with whether each was archived along with its Company and whether that Company is archived. An Admin reads each one's History there and restores it. There is no search, as summaries are not searched, so the web app loads more on request (**Show more**) until every one is listed.
+- Archived Interactions disappear from every list (a Company's, a Contact person's, a User's and the Unanswered list) and from working out Unanswered. An archived one can't be edited (`404`). It and its History are for Admins and the Owners of its Company: any other Member gets `404`, as for any archived record.
+- The **Archived view** lists archived Interactions too (`GET /api/archived/interactions`), most recently archived first, in pages (`limit` up to 100, `offset`), with whether each was archived along with its Company and whether that Company is archived. An Admin sees all of them, a Member those of the Companies they own (none if they own none). Each one's History is read there, and it is restored there. There is no search, as summaries are not searched, so the web app loads more on request (**Show more**) until every one is listed.
 - Companies archived before Interactions could be archived kept their Interactions active, only hidden. Migration 0010 marked those as archived along with their Company, at the Company's archival time, so restoring the Company restores them too. Like migration 0004 for Contact persons, it invented no History entries for them.
 
 ## Heading
@@ -90,7 +90,7 @@ A Company's page and a Contact person's page list their Interactions, newest fir
 
 ## API
 
-Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/interactions/routes.ts`.
+Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/interactions/routes.ts`. Archiving, restoring and the Archived view are open to Members, but a Member may archive and restore only the Interactions of companies they own, and the Archived list shows them only those.
 
 | Method | Path                                    | Role   | Purpose                                                                                          |
 | ------ | --------------------------------------- | ------ | ------------------------------------------------------------------------------------------------ |
@@ -103,8 +103,8 @@ Every route needs a signed-in User. The Role column is the lowest Role allowed; 
 | GET    | `/api/interactions/:id/history`         | Member | An Interaction's History, newest first (`limit`, `offset`)                                       |
 | GET    | `/api/users`                            | Member | The active Users, by name, to pick those who took part (`includeDeactivated`)                    |
 | GET    | `/api/users/:id/interactions`           | Member | The Interactions a User took part in, newest first (`limit`, `offset`)                           |
-| POST   | `/api/interactions/:id/archive`         | Admin  | Archive an Interaction on its own (`version`, optional `note`)                                   |
-| POST   | `/api/interactions/:id/restore`         | Admin  | Restore an archived Interaction while its company is active (`version`, optional `note`)         |
-| GET    | `/api/archived/interactions`            | Admin  | Archived Interactions, most recently archived first (`limit`, `offset`)                          |
+| POST   | `/api/interactions/:id/archive`         | Member | Archive an Interaction on its own (`version`, optional `note`)                                   |
+| POST   | `/api/interactions/:id/restore`         | Member | Restore an archived Interaction while its company is active (`version`, optional `note`)         |
+| GET    | `/api/archived/interactions`            | Member | Archived Interactions, most recently archived first (`limit`, `offset`)                          |
 
-Errors are RFC 9457 problem responses; validation errors list the offending fields. Editing an Interaction someone else took part in answers `403` with the `not-a-participant` problem. Restoring an Interaction whose Company is archived answers `409` with the `company-archived` problem.
+Errors are RFC 9457 problem responses; validation errors list the offending fields. Editing an Interaction someone else took part in answers `403` with the `not-a-participant` problem. Restoring an Interaction whose Company is archived answers `409` with the `company-archived` problem. Archiving or restoring one at a Company a Member doesn't own answers `403` with the `role-required` problem.

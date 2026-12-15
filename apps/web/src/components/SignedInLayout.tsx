@@ -1,9 +1,9 @@
-import { ARCHIVE_ROLE, roleIncludes, roleLabels } from "@customcrm/shared";
+import { roleLabels } from "@customcrm/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useId, type ReactElement } from "react";
 import { api } from "../api.ts";
-import { SignedInUserContext } from "../signedInUser.ts";
+import { mayUseArchivedView, OwnedCompaniesContext, SignedInUserContext } from "../signedInUser.ts";
 import { useSession } from "../useSession.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 
@@ -73,7 +73,7 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
     );
   }
 
-  const { user } = session;
+  const { user, ownedCompanyIds } = session;
   return (
     <>
       <header className="topbar">
@@ -82,7 +82,7 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
         </Link>
         <Link to="/interactions">My Interactions</Link>
         <Link to="/unanswered">Unanswered</Link>
-        {roleIncludes(user.role, ARCHIVE_ROLE) ? <Link to="/archived">Archived</Link> : null}
+        {mayUseArchivedView(user, ownedCompanyIds) ? <Link to="/archived">Archived</Link> : null}
         <span className="who">
           <span>{user.displayName}</span>
           <span className="role">{roleLabels[user.role]}</span>
@@ -107,7 +107,9 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
       {session.ended ? <SessionEndedDialog onSignIn={signInAgain} /> : null}
       <main>
         <SignedInUserContext value={user}>
-          <Outlet />
+          <OwnedCompaniesContext value={ownedCompanyIds}>
+            <Outlet />
+          </OwnedCompaniesContext>
         </SignedInUserContext>
       </main>
     </>
