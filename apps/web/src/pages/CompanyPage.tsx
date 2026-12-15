@@ -14,7 +14,7 @@ import { noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
 import { toFailure } from "../forms.ts";
 import { ownerNames } from "../owners.ts";
-import { useCanArchive } from "../signedInUser.ts";
+import { useMayArchiveAt } from "../signedInUser.ts";
 
 export function CompanyPage({ companyId }: { companyId: string }): ReactElement {
   const company = useQuery({
@@ -47,6 +47,8 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
     await queryClient.invalidateQueries({ queryKey: ["company", company.id] });
     await queryClient.invalidateQueries({ queryKey: ["companies"] });
     await queryClient.invalidateQueries({ queryKey: ["history"] });
+    // The Owners may have changed, and with them where the User may archive.
+    await queryClient.invalidateQueries({ queryKey: ["session"] });
   };
 
   const update = useMutation({
@@ -61,7 +63,7 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
     },
   });
 
-  const canArchive = useCanArchive();
+  const canArchive = useMayArchiveAt(company.id);
   const [archiving, setArchiving] = useState(false);
   const archive = useMutation({
     mutationFn: (note: string) =>
@@ -286,7 +288,7 @@ function ContactPersonRow({ contactPerson }: { contactPerson: ContactPerson }): 
     },
   });
 
-  const canArchive = useCanArchive();
+  const canArchive = useMayArchiveAt(contactPerson.companyId);
   const [archiving, setArchiving] = useState(false);
   const archive = useMutation({
     mutationFn: (note: string) =>
@@ -369,7 +371,7 @@ function ContactPersonRow({ contactPerson }: { contactPerson: ContactPerson }): 
             setArchiving(false);
           }}
         >
-          <p>An Admin can restore them from the Archived view.</p>
+          <p>An Admin or an Owner of this Company can restore them from the Archived view.</p>
         </ArchiveDialog>
       ) : null}
       {mode === "move" ? (

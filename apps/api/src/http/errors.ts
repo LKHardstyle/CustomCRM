@@ -50,6 +50,18 @@ export const roleRequired = (role: Role): HttpProblem =>
     detail: `Only a User with the ${roleLabels[role]} Role can do this. Ask one if it needs doing.`,
   });
 
+/**
+ * What needs an Admin's powers at a Company (archiving, restoring), asked by a Member who isn't
+ * one of its Owners (ADR 0006). The same problem as a Role that isn't enough, as before Owners.
+ */
+export const ownerOrAdminRequired = (): HttpProblem =>
+  new HttpProblem({
+    type: problemType("role-required"),
+    title: "Forbidden",
+    status: 403,
+    detail: "Only an Admin or one of this Company's Owners can do this.",
+  });
+
 export const csrfHeaderMissing = (): HttpProblem =>
   new HttpProblem({
     type: problemType("csrf-header-missing"),

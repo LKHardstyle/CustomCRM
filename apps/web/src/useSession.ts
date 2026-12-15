@@ -19,6 +19,8 @@ export type SessionView =
   | {
       state: "active";
       user: User;
+      /** The Companies the User owns, active or archived. */
+      ownedCompanyIds: readonly string[];
       /** The Session is about to end for inactivity: warn the User. */
       warning: boolean;
       /** Was active, and a request has since answered 401. */
@@ -89,5 +91,11 @@ export function useSession(): SessionView {
     if (isApiProblem(error, "no-session")) return { state: "signed-out" };
     return isError ? { state: "unreachable" } : { state: "loading" };
   }
-  return { state: "active", user: data.user, warning, ended };
+  return {
+    state: "active",
+    user: data.user,
+    ownedCompanyIds: data.ownedCompanyIds,
+    warning,
+    ended,
+  };
 }

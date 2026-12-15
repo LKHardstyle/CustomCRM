@@ -119,7 +119,7 @@ function returnToSearch(search: Record<string, unknown>): { returnTo?: string } 
   return typeof search["returnTo"] === "string" ? { returnTo: search["returnTo"] } : {};
 }
 
-/** The Admins' Archived view: archived records, their History, and restoring them. */
+/** The Archived view, for Admins and Owners: archived records, their History, and restoring them. */
 const archivedRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/archived",

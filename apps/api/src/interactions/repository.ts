@@ -21,6 +21,8 @@ import {
   type Transaction,
   type UpdateObject,
 } from "kysely";
+import { roleIncludes } from "@customcrm/shared";
+import { hasAdminPowers, ownedBy, requireAdminPowers, type Actor } from "../contacts/owners.ts";
 import type { Database, Db } from "../db/database.ts";
 import {
   changedFields,
@@ -110,12 +112,23 @@ export async function logInteraction(
 }
 
 /**
- * One Interaction: 404 if there is no such active Interaction, or if it is archived and the reader
- * may not see archived records.
+ * One Interaction: 404 if there is no such Interaction, or if it is archived and the reader has no
+ * Admin's powers at its Company (ADR 0006).
  */
-export async function getInteraction(db: Db, id: string, visible: Visible): Promise<Interaction> {
-  const interaction = await findInteraction(db, id, visible);
+export async function getInteraction(db: Db, id: string, reader: Actor): Promise<Interaction> {
+  const interaction = await findReadable(db, id, reader);
   if (interaction === undefined) throw notFound("The Interaction");
+  return interaction;
+}
+
+/** One Interaction, active or, for an Admin or an Owner of its Company, archived. */
+async function findReadable(db: Db, id: string, reader: Actor): Promise<Interaction | undefined> {
+  const row = await interactionRows(db, "any").where("i.id", "=", id).executeTakeFirst();
+  if (row === undefined) return undefined;
+  if (row.archived_at !== null && !(await hasAdminPowers(db, row.company_id, reader))) {
+    return undefined;
+  }
+  const [interaction] = await withParticipants(db, [row]);
   return interaction;
 }
 
@@ -267,31 +280,33 @@ function interactionChanges(before: Interaction | null, after: Interaction): His
 
 /**
  * An Interaction's History, newest first: 404 if there is no such Interaction. Every User reads an
- * active one's; an archived one's only someone who may see archived records.
+ * active one's; an archived one's only an Admin or an Owner of its Company.
  */
 export async function interactionHistory(
   db: Db,
   id: string,
   query: HistoryQueryData,
-  visible: Visible,
+  reader: Actor,
 ): Promise<HistoryPage> {
-  if ((await findInteraction(db, id, visible)) === undefined) {
+  if ((await findReadable(db, id, reader)) === undefined) {
     throw notFound("The Interaction");
   }
   return readHistory(db, { interactionId: id }, query);
 }
 
 /**
- * Archives an active Interaction on its own: 404 if there is no such active Interaction, 409 if it
- * is no longer at the version the client loaded. Its Company is locked first, as an edit locks
- * it, so the Company can't be archived at the same moment.
+ * Archives an active Interaction on its own: 404 if there is no such active Interaction, 403 if
+ * the actor has no Admin's powers at its Company, 409 if it is no longer at the version the client
+ * loaded. Its Company is locked first, as an edit locks it, so the Company can't be archived at
+ * the same moment.
  */
 export async function archiveInteraction(
   db: Db,
   id: string,
   { version, note }: InteractionArchiveData,
-  userId: string,
+  actor: Actor,
 ): Promise<void> {
+  const userId = actor.id;
   await db.transaction().execute(async (trx) => {
     const company = await lockCompanyOf(trx, id);
     const interaction = await trx
@@ -305,6 +320,7 @@ export async function archiveInteraction(
     if (company?.archived_at !== null || interaction === undefined) {
       throw notFound("The Interaction");
     }
+    await requireAdminPowers(trx, [company.id], actor);
     if (interaction.version !== version) throw staleVersion();
 
     await trx
@@ -323,17 +339,18 @@ export async function archiveInteraction(
 }
 
 /**
- * Restores an archived Interaction: 404 if there is no such archived Interaction, 409
- * (`company-archived`) while its Company is archived, whatever the version, and 409 if it is no
- * longer at the version the client loaded. Restoring the Company restores those archived along
- * with it.
+ * Restores an archived Interaction: 404 if there is no such archived Interaction, 403 if the actor
+ * has no Admin's powers at its Company, 409 (`company-archived`) while its Company is archived,
+ * whatever the version, and 409 if it is no longer at the version the client loaded. Restoring the
+ * Company restores those archived along with it.
  */
 export async function restoreInteraction(
   db: Db,
   id: string,
   { version, note }: InteractionArchiveData,
-  userId: string,
+  actor: Actor,
 ): Promise<Interaction> {
+  const userId = actor.id;
   return db.transaction().execute(async (trx) => {
     const company = await lockCompanyOf(trx, id);
     const interaction = await trx
@@ -346,6 +363,7 @@ export async function restoreInteraction(
     if (company === undefined || interaction === undefined) {
       throw notArchived("The archived Interaction");
     }
+    await requireAdminPowers(trx, [company.id], actor);
     // Reloading wouldn't help while its Company is archived, so that is said first.
     if (company.archived_at !== null) throw companyArchived(company.name);
     if (interaction.version !== version) throw staleVersion();
@@ -441,13 +459,18 @@ export async function restoreAlongWithCompany(cascade: CompanyCascade): Promise<
 
 /**
  * The archived Interactions, most recently archived first, with whether each was archived along
- * with its Company and whether that Company is archived. For the Admins' Archived view.
+ * with its Company and whether that Company is archived. For the Archived view: those of the
+ * Companies the reader has an Admin's powers at.
  */
 export async function listArchivedInteractions(
   db: Db,
   query: InteractionQueryData,
+  reader: Actor,
 ): Promise<ArchivedInteractionPage> {
-  const rows = interactionRows(db, "archived");
+  let rows = interactionRows(db, "archived");
+  if (!roleIncludes(reader.role, "admin")) {
+    rows = rows.where("i.company_id", "in", ownedBy(db, reader.id));
+  }
   const [page, count] = await Promise.all([
     rows
       .orderBy("i.archived_at", "desc")
@@ -749,10 +772,10 @@ export async function listUsers(
 // ---------- Reading ----------
 
 /**
- * Which Interactions a read sees: the active ones, the archived ones, or any. Only those who may
- * see archived records read archived ones.
+ * Which Interactions a read sees: the active ones, the archived ones, or any. Only an Admin, or an
+ * Owner of their Company, reads archived ones.
  */
-export type Visible = "active" | "archived" | "any";
+type Visible = "active" | "archived" | "any";
 
 /** Interactions, with their Company's name and whether each is Unanswered. */
 function interactionRows(db: Db | Transaction<Database>, visible: Visible = "active") {

@@ -1,5 +1,6 @@
 import {
   devSignInSchema,
+  meSchema,
   safeReturnPath,
   sessionStatusSchema,
   signInQuerySchema,
@@ -22,6 +23,8 @@ export interface AuthOptions {
   /** Real sign-in. When set, it is where sign-in goes. */
   entra: EntraSignIn | undefined;
   clock: () => Date;
+  /** The Companies a User owns, active or archived, for "who am I". */
+  ownedCompanyIds: (userId: string) => Promise<string[]>;
 }
 
 /** Binds a sign-in in progress to the browser that started it. */
@@ -197,16 +200,19 @@ export function authRoutes(sessions: Sessions, options: AuthOptions): FastifyPlu
     }
 
     /**
-     * "Who am I": the signed-in User and the time left until the idle limit. The web app asks
-     * this to time its warning, so asking doesn't count as activity.
+     * "Who am I": the signed-in User, the time left until the idle limit, and the Companies they
+     * own. The web app asks this to time its warning, so asking doesn't count as activity.
      */
     app.get(
       "/auth/me",
       {
         config: { access: "member", activity: false },
-        schema: { response: { 200: sessionStatusSchema } },
+        schema: { response: { 200: meSchema } },
       },
-      (request) => signedInSession(request),
+      async (request) => {
+        const session = signedInSession(request);
+        return { ...session, ownedCompanyIds: await options.ownedCompanyIds(session.user.id) };
+      },
     );
 
     /** Ends this device's session only. The User's other devices stay signed in. */

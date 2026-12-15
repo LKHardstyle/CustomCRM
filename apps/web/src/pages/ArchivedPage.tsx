@@ -17,7 +17,7 @@ import { Tabs } from "../components/Tabs.tsx";
 import { failureMessage } from "../forms.ts";
 import { interactionHeading } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
-import { useCanArchive } from "../signedInUser.ts";
+import { useMayUseArchivedView } from "../signedInUser.ts";
 import { useDebounced } from "../useDebounced.ts";
 
 const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
@@ -30,16 +30,19 @@ type Restored = { name: string } & (
   | { interactionCompany: { id: string; name: string } }
 );
 
-/** The Admins' Archived view: archived records, their History, and restoring them. */
+/**
+ * The Archived view: archived records, their History, and restoring them. For Admins, and for
+ * Members who own a Company, who see only their Companies' records (the API lists only those).
+ */
 export function ArchivedPage(): ReactElement {
-  const canRestore = useCanArchive();
+  const canRestore = useMayUseArchivedView();
   const [restored, setRestored] = useState<Restored | undefined>();
 
   if (!canRestore) {
     return (
       <section>
         <h1>Archived</h1>
-        <ErrorMessage message="Only an Admin can see archived records and restore them." />
+        <ErrorMessage message="Only an Admin or an Owner of a Company can see archived records and restore them." />
         <Link to="/">Back to companies</Link>
       </section>
     );

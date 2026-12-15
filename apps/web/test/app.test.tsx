@@ -57,8 +57,16 @@ const ADA: User = {
   role: "admin",
 };
 
-/** Answer of "who am I": the User and the time left until the idle limit. */
-const session = (user: User = ADA, idleExpiresInSeconds = 3600) => ({ user, idleExpiresInSeconds });
+/** Answer of "who am I": the User, the time left until the idle limit, and the Companies they own. */
+const session = (
+  user: User = ADA,
+  idleExpiresInSeconds = 3600,
+  ownedCompanyIds: string[] = [],
+) => ({
+  user,
+  idleExpiresInSeconds,
+  ownedCompanyIds,
+});
 
 type Handler = (url: URL, init: RequestInit) => Response;
 
@@ -333,6 +341,26 @@ describe("company page", () => {
     await screen.findByText("Ada Lovelace", { selector: ".contact-person *" });
     expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+  });
+
+  it("offers an Owner who is a Member the archive buttons at their own Company, saying who can restore", async () => {
+    mockApi({
+      "GET /api/auth/me": () =>
+        Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    await screen.findByText("Ada Lovelace", { selector: ".contact-person *" });
+    const buttons = screen.getAllByRole("button", { name: "Archive" });
+    expect(buttons).toHaveLength(2);
+
+    await userEvent.setup().click(nth(buttons, 1));
+    const dialog = screen.getByRole("dialog", { name: "Archive Ada Lovelace?" });
+    expect(dialog.textContent).toContain(
+      "An Admin or an Owner of this Company can restore them from the Archived view.",
+    );
   });
 
   it("shows a friendly message for a malformed company id", async () => {
@@ -1270,7 +1298,17 @@ describe("Interactions", () => {
       );
     });
 
-    it("hides Archive from a Member", async () => {
+    it("offers an Owner who is a Member Archive on their Company's Interactions", async () => {
+      mockArchiving({
+        "GET /api/auth/me": () =>
+          Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])),
+      });
+      renderAt(`/companies/${COMPANY.id}`);
+      const listed = await item(userEvent.setup());
+      expect(within(listed).getByRole("button", { name: "Archive" })).toBeDefined();
+    });
+
+    it("hides Archive from a Member who isn't an Owner of its Company", async () => {
       mockArchiving({
         "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
       });
@@ -1914,7 +1952,20 @@ describe("Archived view", () => {
     });
   });
 
-  it("shows a Member neither the Archived view nor Restore buttons", async () => {
+  it("is linked for a Member who owns a Company, even an archived one, with Restore buttons", async () => {
+    mockArchived({
+      "GET /api/auth/me": () =>
+        Response.json(session({ ...ADA, role: "member" }, 3600, [ARCHIVED_COMPANY.id])),
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+    });
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Archived" }));
+    const row = await screen.findByRole("listitem", { name: "Acme GmbH" });
+    expect(within(row).getByRole("button", { name: "Restore" })).toBeDefined();
+  });
+
+  it("shows a Member who owns no Company neither the Archived view nor Restore buttons", async () => {
     mockArchived({
       "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
       "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }),
@@ -1925,7 +1976,7 @@ describe("Archived view", () => {
 
     cleanup();
     renderAt("/archived");
-    expect((await screen.findByRole("alert")).textContent).toMatch(/Only an Admin/);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Only an Admin or an Owner/);
     expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
     expect(calls.some((c) => c.path.startsWith("/api/archived"))).toBe(false);
   });

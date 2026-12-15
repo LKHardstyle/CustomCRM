@@ -1,4 +1,4 @@
-import { ARCHIVE_ROLE, roleIncludes, type ProblemName, type Role } from "@customcrm/shared";
+import type { ProblemName, Role } from "@customcrm/shared";
 import type { FastifyRequest } from "fastify";
 import { signedInSession, type Access } from "./guard.ts";
 
@@ -8,25 +8,26 @@ interface RouteAccess {
   problems: ProblemName[];
 }
 
-/**
- * Route config. Every User (a Member or above) works with the records; archiving, restoring and
- * the Archived view need the Role that can archive.
- */
+/** Route config. Every User (a Member or above) works with the records. */
 export const member = (...problems: ProblemName[]): RouteAccess => ({ access: "member", problems });
-export const archiver = (...problems: ProblemName[]): RouteAccess => ({
-  access: ARCHIVE_ROLE,
-  problems,
-});
+
+/**
+ * Route config for what needs an Admin's powers at the record's Company: archiving and restoring
+ * (ADR 0006). Any User may call it; whether they are an Admin or one of the Company's current
+ * Owners depends on the record, so the repository checks it in the transaction of the change and
+ * refuses everyone else with 403 (`role-required`).
+ */
+export const adminPowers = (...problems: ProblemName[]): RouteAccess =>
+  member("role-required", ...problems);
 
 /** The signed-in User, who is the author of any change the request makes. */
 export const userId = (request: FastifyRequest): string => signedInSession(request).user.id;
 
-/** The signed-in User and their Role, for checks that depend on both, such as changing Owners. */
+/**
+ * The signed-in User and their Role, for checks that depend on both and on the record, such as
+ * changing Owners, archiving and restoring, and reading archived records.
+ */
 export const actor = (request: FastifyRequest): { id: string; role: Role } => {
   const { user } = signedInSession(request);
   return { id: user.id, role: user.role };
 };
-
-/** Archived records stay with the Role that can archive them: others are told they're gone. */
-export const canSeeArchived = (request: FastifyRequest): boolean =>
-  roleIncludes(signedInSession(request).user.role, ARCHIVE_ROLE);

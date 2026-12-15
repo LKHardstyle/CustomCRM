@@ -112,10 +112,18 @@ describe.runIf(url)("idle limit, over HTTP", () => {
       expect(missing.statusCode).toBe(404);
       expect(timeLeft(missing)).toBe("3600");
 
-      // Ada is a Member, and archiving needs the Admin Role.
+      // Ada is a Member, not an Owner, and archiving needs an Admin or an Owner.
+      const created = await app.inject({
+        method: "POST",
+        url: "/api/companies",
+        headers: CSRF,
+        cookies,
+        payload: { name: "Globex" },
+      });
+      expect(created.statusCode).toBe(201);
       const archive = await app.inject({
         method: "POST",
-        url: "/api/companies/00000000-0000-4000-8000-000000000000/archive",
+        url: `/api/companies/${created.json<{ id: string }>().id}/archive`,
         headers: CSRF,
         cookies,
         payload: { version: 1 },

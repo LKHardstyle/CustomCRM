@@ -484,8 +484,8 @@ describe.runIf(url)("Archived records and restoring them", () => {
     });
   });
 
-  describe("is for Admins only", () => {
-    it("refuses a Member the Archived lists and restoring, with 403", async () => {
+  describe("is for Admins, and Owners of their Companies", () => {
+    it("shows a Member who owns none of them nothing, and refuses restoring, with 403", async () => {
       const acme = await createCompany();
       const ada = await createContactPerson(acme.id, { firstName: "Ada", lastName: "Lovelace" });
       await archive(`/contact-persons/${ada.id}`, 1);
@@ -493,9 +493,12 @@ describe.runIf(url)("Archived records and restoring them", () => {
       await archive(`/companies/${globex.id}`, 1);
 
       cookies = await signIn(app, { ...ADA, role: "member" });
+      for (const path of ["/archived/companies", "/archived/contact-persons"]) {
+        const res = await call("GET", path);
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toEqual({ items: [], total: 0 });
+      }
       const refused = [
-        await call("GET", "/archived/companies"),
-        await call("GET", "/archived/contact-persons"),
         await call("POST", `/companies/${globex.id}/restore`, { version: 2 }),
         await call("POST", `/contact-persons/${ada.id}/restore`, { version: 2 }),
       ];

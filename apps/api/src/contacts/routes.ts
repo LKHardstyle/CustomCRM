@@ -19,7 +19,7 @@ import {
 } from "@customcrm/shared";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { actor, archiver, canSeeArchived, member, userId } from "../auth/route-access.ts";
+import { actor, adminPowers, member, userId } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
 import * as repo from "./repository.ts";
 
@@ -71,7 +71,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.post(
       "/companies/:id/archive",
       {
-        config: archiver("not-found", "stale-version"),
+        config: adminPowers("not-found", "stale-version"),
         schema: {
           params: idParamsSchema,
           body: archiveSchema,
@@ -79,7 +79,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
         },
       },
       async (request, reply) => {
-        await repo.archiveCompany(db, request.params.id, request.body, userId(request));
+        await repo.archiveCompany(db, request.params.id, request.body, actor(request));
         return reply.code(204).send(null);
       },
     );
@@ -87,14 +87,14 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.post(
       "/companies/:id/restore",
       {
-        config: archiver("not-found", "stale-version", "restore-clash", "duplicate"),
+        config: adminPowers("not-found", "stale-version", "restore-clash", "duplicate"),
         schema: {
           params: idParamsSchema,
           body: companyRestoreSchema,
           response: { 200: companySchema },
         },
       },
-      (request) => repo.restoreCompany(db, request.params.id, request.body, userId(request)),
+      (request) => repo.restoreCompany(db, request.params.id, request.body, actor(request)),
     );
 
     app.get(
@@ -107,8 +107,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
           response: { 200: historyPageSchema },
         },
       },
-      (request) =>
-        repo.companyHistory(db, request.params.id, request.query, canSeeArchived(request)),
+      (request) => repo.companyHistory(db, request.params.id, request.query, actor(request)),
     );
 
     // ----- Contact persons -----
@@ -169,7 +168,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.post(
       "/contact-persons/:id/archive",
       {
-        config: archiver("not-found", "stale-version"),
+        config: adminPowers("not-found", "stale-version"),
         schema: {
           params: idParamsSchema,
           body: archiveSchema,
@@ -177,7 +176,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
         },
       },
       async (request, reply) => {
-        await repo.archiveContactPerson(db, request.params.id, request.body, userId(request));
+        await repo.archiveContactPerson(db, request.params.id, request.body, actor(request));
         return reply.code(204).send(null);
       },
     );
@@ -185,14 +184,14 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.post(
       "/contact-persons/:id/restore",
       {
-        config: archiver("not-found", "stale-version", "restore-clash", "duplicate"),
+        config: adminPowers("not-found", "stale-version", "restore-clash", "duplicate"),
         schema: {
           params: idParamsSchema,
           body: contactPersonRestoreSchema,
           response: { 200: contactPersonSchema },
         },
       },
-      (request) => repo.restoreContactPerson(db, request.params.id, request.body, userId(request)),
+      (request) => repo.restoreContactPerson(db, request.params.id, request.body, actor(request)),
     );
 
     app.get(
@@ -205,31 +204,30 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
           response: { 200: historyPageSchema },
         },
       },
-      (request) =>
-        repo.contactPersonHistory(db, request.params.id, request.query, canSeeArchived(request)),
+      (request) => repo.contactPersonHistory(db, request.params.id, request.query, actor(request)),
     );
 
-    // ----- Archived records (the Admins' Archived view) -----
+    // ----- Archived records (the Archived view): each User's lists hold only what they may see -----
 
     app.get(
       "/archived/companies",
       {
-        config: archiver(),
+        config: member(),
         schema: { querystring: listQuerySchema, response: { 200: archivedCompanyPageSchema } },
       },
-      (request) => repo.listArchivedCompanies(db, request.query),
+      (request) => repo.listArchivedCompanies(db, request.query, actor(request)),
     );
 
     app.get(
       "/archived/contact-persons",
       {
-        config: archiver(),
+        config: member(),
         schema: {
           querystring: listQuerySchema,
           response: { 200: archivedContactPersonPageSchema },
         },
       },
-      (request) => repo.listArchivedContactPersons(db, request.query),
+      (request) => repo.listArchivedContactPersons(db, request.query, actor(request)),
     );
 
     done();

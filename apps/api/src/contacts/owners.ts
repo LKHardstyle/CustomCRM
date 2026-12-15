@@ -1,7 +1,12 @@
 import { roleIncludes, type CompanyOwner, type HistoryChange, type Role } from "@customcrm/shared";
-import { sql, type Transaction } from "kysely";
+import { sql, type SelectQueryBuilder, type Transaction } from "kysely";
 import type { Database, Db } from "../db/database.ts";
-import { cannotChangeOwners, invalidRequest, type FieldErrors } from "../http/errors.ts";
+import {
+  cannotChangeOwners,
+  invalidRequest,
+  ownerOrAdminRequired,
+  type FieldErrors,
+} from "../http/errors.ts";
 
 /**
  * Owners of Companies (see GLOSSARY.md, Owner; ADR 0006): who looks after each Company.
@@ -96,6 +101,63 @@ export async function changeOwners(
     ...removed.map((owner) => ({ field: "owners", old: owner.displayName, new: null })),
     ...addedNames.map((name) => ({ field: "owners", old: null, new: name })),
   ];
+}
+
+/**
+ * Whether the actor has an Admin's powers at this Company (ADR 0006): an Admin everywhere, a
+ * Member at a Company they currently own. For reads; a change calls `requireAdminPowers`.
+ */
+export async function hasAdminPowers(
+  db: Db | Transaction<Database>,
+  companyId: string,
+  actor: Actor,
+): Promise<boolean> {
+  if (roleIncludes(actor.role, "admin")) return true;
+  const row = await db
+    .selectFrom("company_owners")
+    .select("user_id")
+    .where("company_id", "=", companyId)
+    .where("user_id", "=", actor.id)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+/**
+ * Refuses with 403 unless the actor has an Admin's powers at each of these Companies: is an
+ * Admin, or one of its current Owners. Call inside the transaction of the change: it locks the
+ * Owner rows it reads, so nobody can stop being an Owner until the change is made, and someone
+ * removed a moment earlier is refused.
+ */
+export async function requireAdminPowers(
+  trx: Transaction<Database>,
+  companyIds: readonly string[],
+  actor: Actor,
+): Promise<void> {
+  if (roleIncludes(actor.role, "admin")) return;
+  const wanted = [...new Set(companyIds)];
+  if (wanted.length === 0) return;
+  const owned = await trx
+    .selectFrom("company_owners")
+    .select("company_id")
+    .where("company_id", "in", wanted)
+    .where("user_id", "=", actor.id)
+    .forShare()
+    .execute();
+  if (owned.length < wanted.length) throw ownerOrAdminRequired();
+}
+
+/** The Companies, active or archived, that this User owns, as a query of their ids. */
+export function ownedBy(
+  db: Db,
+  userId: string,
+): SelectQueryBuilder<Database, "company_owners", { company_id: string }> {
+  return db.selectFrom("company_owners").select("company_id").where("user_id", "=", userId);
+}
+
+/** The Companies, active or archived, that this User owns. */
+export async function companiesOwnedBy(db: Db, userId: string): Promise<string[]> {
+  const rows = await ownedBy(db, userId).orderBy("company_id").execute();
+  return rows.map((row) => row.company_id);
 }
 
 /**

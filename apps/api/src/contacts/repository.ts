@@ -14,6 +14,7 @@ import type {
   HistoryQueryData,
   ListQueryData,
 } from "@customcrm/shared";
+import { roleIncludes } from "@customcrm/shared";
 import { sql, type Selectable, type Transaction } from "kysely";
 import type { CompaniesTable, Database, Db, ContactPersonsTable } from "../db/database.ts";
 import { changedFields, readHistory, recordCascade, recordChange } from "../history/history.ts";
@@ -26,7 +27,14 @@ import {
   staleVersion,
 } from "../http/errors.ts";
 import { archiveAlongWithCompany, restoreAlongWithCompany } from "../interactions/repository.ts";
-import { changeOwners, ownersOf, type Actor } from "./owners.ts";
+import {
+  changeOwners,
+  hasAdminPowers,
+  ownedBy,
+  ownersOf,
+  requireAdminPowers,
+  type Actor,
+} from "./owners.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
@@ -251,19 +259,32 @@ export function getCompany(db: Db, id: string): Promise<Company> {
 }
 
 /**
- * A record's History: 404 if there is no such record, or if it is archived and the reader may
- * not see archived records.
+ * A record's History: 404 if there is no such record, or if it is archived and the reader has no
+ * Admin's powers at its Company (ADR 0006).
  */
 async function recordHistory(
   db: Db,
   table: "companies" | "contact_persons",
   id: string,
   query: HistoryQueryData,
-  includeArchived: boolean,
+  reader: Actor,
 ): Promise<HistoryPage> {
-  let exists = db.selectFrom(table).select("id").where("id", "=", id);
-  if (!includeArchived) exists = exists.where("archived_at", "is", null);
-  if ((await exists.executeTakeFirst()) === undefined) {
+  const row =
+    table === "companies"
+      ? await db
+          .selectFrom("companies")
+          .select(["id as company_id", "archived_at"])
+          .where("id", "=", id)
+          .executeTakeFirst()
+      : await db
+          .selectFrom("contact_persons")
+          .select(["company_id", "archived_at"])
+          .where("id", "=", id)
+          .executeTakeFirst();
+  if (
+    row === undefined ||
+    (row.archived_at !== null && !(await hasAdminPowers(db, row.company_id, reader)))
+  ) {
     throw notFound(table === "companies" ? "The company" : "The Contact person");
   }
   return readHistory(
@@ -273,14 +294,14 @@ async function recordHistory(
   );
 }
 
-/** A Company's History. An archived Company's only for someone who may see archived records. */
+/** A Company's History. An archived Company's only for an Admin or one of its Owners. */
 export function companyHistory(
   db: Db,
   id: string,
   query: HistoryQueryData,
-  includeArchived: boolean,
+  reader: Actor,
 ): Promise<HistoryPage> {
-  return recordHistory(db, "companies", id, query, includeArchived);
+  return recordHistory(db, "companies", id, query, reader);
 }
 
 export async function createCompany(
@@ -310,12 +331,14 @@ export async function createCompany(
 
 /**
  * Locks an active company row for a change and returns it as it is now: 404 if there is no such
- * active company, 409 if it is no longer at the version the client loaded.
+ * active company, 403 if the change needs an Admin's powers (`powersOf`) and they have none at it,
+ * 409 if it is no longer at the version the client loaded.
  */
 async function lockCompanyForChange(
   trx: Transaction<Database>,
   id: string,
   version: number,
+  powersOf?: Actor,
 ): Promise<Company> {
   const row = await trx
     .selectFrom("companies")
@@ -325,6 +348,7 @@ async function lockCompanyForChange(
     .forUpdate()
     .executeTakeFirst();
   if (row === undefined) throw notFound("The company");
+  if (powersOf !== undefined) await requireAdminPowers(trx, [id], powersOf);
   if (row.version !== version) throw staleVersion();
   return findCompany(trx, id);
 }
@@ -372,10 +396,11 @@ export async function archiveCompany(
   db: Db,
   id: string,
   { version, note }: ArchiveData,
-  userId: string,
+  actor: Actor,
 ): Promise<void> {
+  const userId = actor.id;
   await db.transaction().execute(async (trx) => {
-    await lockCompanyForChange(trx, id, version);
+    await lockCompanyForChange(trx, id, version, actor);
     await trx
       .updateTable("companies")
       .set({ archived_at: sql`now()`, version: sql`version + 1`, updated_at: sql`now()` })
@@ -413,12 +438,14 @@ export async function archiveCompany(
 
 /**
  * Locks an archived company row for a restore and returns it: 404 if there is no such archived
- * company, 409 if it is no longer at the version the client loaded.
+ * company, 403 if the actor has no Admin's powers at it, 409 if it is no longer at the version the
+ * client loaded.
  */
 async function lockArchivedCompany(
   trx: Transaction<Database>,
   id: string,
   version: number,
+  actor: Actor,
 ): Promise<Selectable<CompaniesTable>> {
   const row = await trx
     .selectFrom("companies")
@@ -428,6 +455,7 @@ async function lockArchivedCompany(
     .forUpdate()
     .executeTakeFirst();
   if (row === undefined) throw notArchived("The archived company");
+  await requireAdminPowers(trx, [id], actor);
   if (row.version !== version) throw staleVersion();
   return row;
 }
@@ -498,10 +526,11 @@ export async function restoreCompany(
   db: Db,
   id: string,
   { version, note }: CompanyRestoreData,
-  userId: string,
+  actor: Actor,
 ): Promise<Company> {
+  const userId = actor.id;
   return db.transaction().execute(async (trx) => {
-    const company = await lockArchivedCompany(trx, id, version);
+    const company = await lockArchivedCompany(trx, id, version, actor);
     const namesake = await findActiveCompanyNamed(trx, company.name);
     if (namesake !== undefined) {
       throw restoreClash(
@@ -627,12 +656,14 @@ export function getContactPerson(db: Db, id: string): Promise<ContactPerson> {
 
 /**
  * Locks an active Contact person row for a change and returns it as it is now: 404 if there is no
- * such active Contact person, 409 if it is no longer at the version the client loaded.
+ * such active Contact person, 403 if the change needs an Admin's powers (`powersOf`) and they have
+ * none at their Company, 409 if it is no longer at the version the client loaded.
  */
 async function lockContactPersonForChange(
   trx: Transaction<Database>,
   id: string,
   version: number,
+  powersOf?: Actor,
 ): Promise<ContactPerson> {
   const row = await trx
     .selectFrom("contact_persons")
@@ -642,6 +673,8 @@ async function lockContactPersonForChange(
     .forUpdate()
     .executeTakeFirst();
   if (row === undefined) throw notFound("The Contact person");
+  // Locked, so the Contact person can't move to another Company until the change is made.
+  if (powersOf !== undefined) await requireAdminPowers(trx, [row.company_id], powersOf);
   if (row.version !== version) throw staleVersion();
   return toContactPerson(row);
 }
@@ -718,10 +751,11 @@ export async function archiveContactPerson(
   db: Db,
   id: string,
   { version, note }: ArchiveData,
-  userId: string,
+  actor: Actor,
 ): Promise<void> {
+  const userId = actor.id;
   await db.transaction().execute(async (trx) => {
-    await lockContactPersonForChange(trx, id, version);
+    await lockContactPersonForChange(trx, id, version, actor);
     await trx
       .updateTable("contact_persons")
       .set({
@@ -744,12 +778,16 @@ export async function archiveContactPerson(
 
 // ---------- Archived records ----------
 
-/** Archived Companies, most recently archived first. */
+/** Archived Companies, most recently archived first: those the reader has an Admin's powers at. */
 export async function listArchivedCompanies(
   db: Db,
   options: ListOptions,
+  reader: Actor,
 ): Promise<Page<ArchivedCompany>> {
   let query = db.selectFrom("companies as c").where("c.archived_at", "is not", null);
+  if (!roleIncludes(reader.role, "admin")) {
+    query = query.where("c.id", "in", ownedBy(db, reader.id));
+  }
   if (options.search !== undefined && options.search !== "") {
     const pattern = likePattern(options.search);
     query = query.where((eb) =>
@@ -793,15 +831,22 @@ export async function listArchivedCompanies(
   };
 }
 
-/** Archived Contact persons, most recently archived first, with their Company. */
+/**
+ * Archived Contact persons, most recently archived first, with their Company: those of Companies
+ * the reader has an Admin's powers at.
+ */
 export async function listArchivedContactPersons(
   db: Db,
   options: ListOptions,
+  reader: Actor,
 ): Promise<Page<ArchivedContactPerson>> {
   let query = db
     .selectFrom("contact_persons as cp")
     .innerJoin("companies as c", "c.id", "cp.company_id")
     .where("cp.archived_at", "is not", null);
+  if (!roleIncludes(reader.role, "admin")) {
+    query = query.where("cp.company_id", "in", ownedBy(db, reader.id));
+  }
   if (options.search !== undefined && options.search !== "") {
     const pattern = likePattern(options.search);
     query = query.where((eb) =>
@@ -867,12 +912,14 @@ function archivedAt(value: Date | null): string {
 
 /**
  * Locks an archived Contact person row for a restore and returns it: 404 if there is no such
- * archived Contact person, 409 if it is no longer at the version the client loaded.
+ * archived Contact person, 403 if the actor has no Admin's powers at the Company they worked at,
+ * 409 if it is no longer at the version the client loaded.
  */
 async function lockArchivedContactPerson(
   trx: Transaction<Database>,
   id: string,
   version: number,
+  actor: Actor,
 ): Promise<Selectable<ContactPersonsTable>> {
   const row = await trx
     .selectFrom("contact_persons")
@@ -882,6 +929,7 @@ async function lockArchivedContactPerson(
     .forUpdate()
     .executeTakeFirst();
   if (row === undefined) throw notArchived("The archived Contact person");
+  await requireAdminPowers(trx, [row.company_id], actor);
   if (row.version !== version) throw staleVersion();
   return row;
 }
@@ -928,18 +976,22 @@ async function restoreTarget(
 
 /**
  * Restores an archived Contact person into an active Company (see `restoreTarget`). Restoring into
- * another Company is one change, recorded as one entry that lists the Company as changed.
+ * another Company is one change, recorded as one entry that lists the Company as changed. It needs
+ * an Admin's powers at both Companies: 403 otherwise.
  */
 export async function restoreContactPerson(
   db: Db,
   id: string,
   input: ContactPersonRestoreData,
-  userId: string,
+  actor: Actor,
 ): Promise<ContactPerson> {
+  const userId = actor.id;
   return db.transaction().execute(async (trx) => {
-    const before = await lockArchivedContactPerson(trx, id, input.version);
+    const before = await lockArchivedContactPerson(trx, id, input.version, actor);
 
     const companyId = await restoreTarget(trx, before, input.companyId);
+    // Into another Company: an Admin's powers are needed there too.
+    await requireAdminPowers(trx, [companyId], actor);
     const clash = await findEmailClash(trx, [id]);
     if (clash !== undefined) {
       const { restoring, active } = clash;
@@ -974,12 +1026,15 @@ export async function restoreContactPerson(
   });
 }
 
-/** A Contact person's History. An archived one's only for someone who may see archived records. */
+/**
+ * A Contact person's History. An archived one's only for an Admin or an Owner of the Company they
+ * worked at.
+ */
 export function contactPersonHistory(
   db: Db,
   id: string,
   query: HistoryQueryData,
-  includeArchived: boolean,
+  reader: Actor,
 ): Promise<HistoryPage> {
-  return recordHistory(db, "contact_persons", id, query, includeArchived);
+  return recordHistory(db, "contact_persons", id, query, reader);
 }

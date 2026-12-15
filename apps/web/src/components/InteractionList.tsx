@@ -5,7 +5,7 @@ import { api, isApiProblem } from "../api.ts";
 import { toFailure } from "../forms.ts";
 import { interactionHeading, summaryParts } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
-import { useCanArchive, useSignedInUser } from "../signedInUser.ts";
+import { useMayArchiveAt, useSignedInUser } from "../signedInUser.ts";
 import { ArchiveDialog } from "./ArchiveDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryList } from "./HistoryList.tsx";
@@ -18,7 +18,7 @@ import { noteBody } from "./NoteField.tsx";
  * first. On a Company's or Contact person's page there is a button to log one: from a Contact
  * person's page, the new Interaction is with their Company and they are ticked. Each Interaction
  * shows its History on request, and offers to edit it, or mark it answered, to the Users who took
- * part, and to archive it to an Admin.
+ * part, and to archive it to an Admin or an Owner of its Company.
  */
 export function InteractionList(props: ListOf): ReactElement {
   const [logging, setLogging] = useState(false);
@@ -159,7 +159,7 @@ function InteractionItem({ interaction }: { interaction: Interaction }): ReactEl
         queryClient.invalidateQueries({ queryKey: ["history", "interaction"] }),
       ]),
   });
-  const canArchive = useCanArchive();
+  const canArchive = useMayArchiveAt(interaction.company.id);
   const archive = useMutation({
     mutationFn: (note: string) =>
       api.archiveInteraction(interaction.id, { version: interaction.version, ...noteBody(note) }),
@@ -268,7 +268,10 @@ function InteractionItem({ interaction }: { interaction: Interaction }): ReactEl
             {heading.lead} · {heading.moment}
             {heading.tail}
           </p>
-          <p>It disappears from every list. An Admin can restore it from the Archived view.</p>
+          <p>
+            It disappears from every list. An Admin or an Owner of its Company can restore it from
+            the Archived view.
+          </p>
         </ArchiveDialog>
       ) : null}
       {editing ? (

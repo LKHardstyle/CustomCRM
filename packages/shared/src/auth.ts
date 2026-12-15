@@ -19,8 +19,9 @@ export function roleIncludes(role: Role, required: Role): boolean {
 }
 
 /**
- * Archiving can't easily be undone, so it needs the Admin Role. So do the Archived view and
- * restoring archived records.
+ * Archiving can't easily be undone, so it needs the Admin Role at every Company. So do the
+ * Archived view and restoring archived records. A Company's Owners may do the same for it
+ * (ADR 0006), whatever their Role.
  */
 export const ARCHIVE_ROLE: Role = "admin";
 
@@ -63,6 +64,13 @@ export const sessionStatusSchema = z.object({
   idleExpiresInSeconds: z.number().int().nonnegative(),
 });
 export type SessionStatus = z.infer<typeof sessionStatusSchema>;
+
+/**
+ * Answer of "who am I": the Session, and the Companies the User owns, archived or not, so the web
+ * app knows where they may archive and restore and whether to offer the Archived view (ADR 0006).
+ */
+export const meSchema = sessionStatusSchema.extend({ ownedCompanyIds: z.array(idSchema) });
+export type Me = z.infer<typeof meSchema>;
 
 /** Development sign-in: act as a chosen fake User with a chosen Role. */
 export const devSignInSchema = z.strictObject({
