@@ -26,6 +26,7 @@ import {
   staleVersion,
 } from "../http/errors.ts";
 import { archiveAlongWithCompany, restoreAlongWithCompany } from "../interactions/repository.ts";
+import { changeOwners, ownersOf, type Actor } from "./owners.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
@@ -43,7 +44,10 @@ function likePattern(search: string): string {
 
 // ---------- Mapping ----------
 
-type CompanyRow = Selectable<CompaniesTable> & { contact_person_count: number };
+type CompanyRow = Selectable<CompaniesTable> & {
+  contact_person_count: number;
+  owners: Company["owners"];
+};
 
 function toCompany(row: CompanyRow): Company {
   return {
@@ -57,6 +61,7 @@ function toCompany(row: CompanyRow): Company {
     city: row.city,
     countryCode: row.country_code,
     contactPersonCount: row.contact_person_count,
+    owners: row.owners,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     version: row.version,
@@ -179,7 +184,12 @@ function companyQuery(db: Db | Transaction<Database>) {
 async function findCompany(db: Db | Transaction<Database>, id: string): Promise<Company> {
   const row = await companyQuery(db).where("c.id", "=", id).executeTakeFirst();
   if (row === undefined) throw notFound("The company");
-  return toCompany({ ...row, contact_person_count: row.contact_person_count ?? 0 });
+  const owners = await ownersOf(db, [id]);
+  return toCompany({
+    ...row,
+    contact_person_count: row.contact_person_count ?? 0,
+    owners: owners.get(id) ?? [],
+  });
 }
 
 /** Locks an active company row so it cannot be archived while we attach Contact persons to it. */
@@ -220,9 +230,17 @@ export async function listCompanies(db: Db, options: ListOptions): Promise<Page<
       .executeTakeFirstOrThrow(),
   ]);
 
+  const owners = await ownersOf(
+    db,
+    rows.map((row) => row.id),
+  );
   return {
     items: rows.map((row) =>
-      toCompany({ ...row, contact_person_count: row.contact_person_count ?? 0 }),
+      toCompany({
+        ...row,
+        contact_person_count: row.contact_person_count ?? 0,
+        owners: owners.get(row.id) ?? [],
+      }),
     ),
     total: count.total,
   };
@@ -268,9 +286,9 @@ export function companyHistory(
 export async function createCompany(
   db: Db,
   input: CompanyCreateData,
-  userId: string,
+  actor: Actor,
 ): Promise<Company> {
-  const { name, ...rest } = input;
+  const { name, ownerIds = [], ...rest } = input;
   return db.transaction().execute(async (trx) => {
     const row = await trx
       .insertInto("companies")
@@ -278,12 +296,13 @@ export async function createCompany(
       .returningAll()
       .executeTakeFirstOrThrow()
       .catch(mapUniqueViolation);
-    const company = toCompany({ ...row, contact_person_count: 0 });
+    const ownerChanges = await changeOwners(trx, { id: row.id, isNew: true }, ownerIds, actor);
+    const company = await findCompany(trx, row.id);
     await recordChange(trx, {
       record: { companyId: company.id },
       kind: "created",
-      userId,
-      changes: changedFields(COMPANY_FIELDS, null, company),
+      userId: actor.id,
+      changes: [...changedFields(COMPANY_FIELDS, null, company), ...ownerChanges],
     });
     return company;
   });
@@ -314,11 +333,13 @@ export async function updateCompany(
   db: Db,
   id: string,
   input: CompanyUpdateData,
-  userId: string,
+  actor: Actor,
 ): Promise<Company> {
-  const { version, ...fields } = input;
+  const { version, ownerIds, ...fields } = input;
   return db.transaction().execute(async (trx) => {
     const before = await lockCompanyForChange(trx, id, version);
+    const ownerChanges =
+      ownerIds === undefined ? [] : await changeOwners(trx, { id, isNew: false }, ownerIds, actor);
     await trx
       .updateTable("companies")
       .set({
@@ -330,9 +351,14 @@ export async function updateCompany(
       .execute()
       .catch(mapUniqueViolation);
     const after = await findCompany(trx, id);
-    const changes = changedFields(COMPANY_FIELDS, before, after);
+    const changes = [...changedFields(COMPANY_FIELDS, before, after), ...ownerChanges];
     if (changes.length > 0) {
-      await recordChange(trx, { record: { companyId: id }, kind: "edited", userId, changes });
+      await recordChange(trx, {
+        record: { companyId: id },
+        kind: "edited",
+        userId: actor.id,
+        changes,
+      });
     }
     return after;
   });

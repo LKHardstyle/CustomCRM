@@ -13,6 +13,7 @@ import { InteractionList } from "../components/InteractionList.tsx";
 import { noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
 import { toFailure } from "../forms.ts";
+import { ownerNames } from "../owners.ts";
 import { useCanArchive } from "../signedInUser.ts";
 
 export function CompanyPage({ companyId }: { companyId: string }): ReactElement {
@@ -173,6 +174,8 @@ function CompanyFacts({
     </div>
   ) : (
     <dl className="card details">
+      <dt>Owners</dt>
+      <dd>{company.owners.length === 0 ? "None" : ownerNames(company.owners)}</dd>
       <dt>Legal name</dt>
       <dd>{company.legalName ?? "–"}</dd>
       <dt>VAT ID</dt>

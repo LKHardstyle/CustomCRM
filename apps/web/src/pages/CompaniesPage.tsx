@@ -4,6 +4,7 @@ import { useState, type ReactElement } from "react";
 import { api } from "../api.ts";
 import { CompanyForm } from "../components/CompanyForm.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
+import { ownerNames } from "../owners.ts";
 import { useDebounced } from "../useDebounced.ts";
 
 const PAGE_SIZE = 25;
@@ -82,6 +83,7 @@ export function CompaniesPage(): ReactElement {
           <tr>
             <th scope="col">Name</th>
             <th scope="col">City</th>
+            <th scope="col">Owners</th>
             <th scope="col" className="num">
               Contact persons
             </th>
@@ -96,12 +98,13 @@ export function CompaniesPage(): ReactElement {
                 </Link>
               </td>
               <td>{company.city ?? ""}</td>
+              <td>{ownerNames(company.owners)}</td>
               <td className="num">{company.contactPersonCount}</td>
             </tr>
           ))}
           {companies.data?.items.length === 0 ? (
             <tr>
-              <td colSpan={3}>No companies found.</td>
+              <td colSpan={4}>No companies found.</td>
             </tr>
           ) : null}
         </tbody>

@@ -66,6 +66,15 @@ export const notAParticipant = (): HttpProblem =>
     detail: "Only a User who took part in this Interaction can change it.",
   });
 
+/** Only an Admin or a current Owner may change a Company's Owners; `detail` says which rule. */
+export const cannotChangeOwners = (detail: string): HttpProblem =>
+  new HttpProblem({
+    type: problemType("cannot-change-owners"),
+    title: "Forbidden",
+    status: 403,
+    detail,
+  });
+
 export const notFound = (what: string): HttpProblem =>
   new HttpProblem({
     type: problemType("not-found"),

@@ -19,7 +19,7 @@ import {
 } from "@customcrm/shared";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { archiver, canSeeArchived, member, userId } from "../auth/route-access.ts";
+import { actor, archiver, canSeeArchived, member, userId } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
 import * as repo from "./repository.ts";
 
@@ -39,11 +39,11 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.post(
       "/companies",
       {
-        config: member("duplicate"),
+        config: member("duplicate", "cannot-change-owners"),
         schema: { body: companyCreateSchema, response: { 201: companySchema } },
       },
       async (request, reply) =>
-        reply.code(201).send(await repo.createCompany(db, request.body, userId(request))),
+        reply.code(201).send(await repo.createCompany(db, request.body, actor(request))),
     );
 
     app.get(
@@ -58,14 +58,14 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
     app.patch(
       "/companies/:id",
       {
-        config: member("not-found", "stale-version", "duplicate"),
+        config: member("not-found", "stale-version", "duplicate", "cannot-change-owners"),
         schema: {
           params: idParamsSchema,
           body: companyUpdateSchema,
           response: { 200: companySchema },
         },
       },
-      (request) => repo.updateCompany(db, request.params.id, request.body, userId(request)),
+      (request) => repo.updateCompany(db, request.params.id, request.body, actor(request)),
     );
 
     app.post(

@@ -44,8 +44,16 @@ const companyFields = {
     .nullable(),
 };
 
+/**
+ * The Owners of a Company (see GLOSSARY.md, Owner): the Users who look after it, all equal. Any
+ * number, none included; each named once. Only active Users can be added. Only an Admin or a
+ * current Owner may change them, and a Member can never add themselves (ADR 0006).
+ */
+const ownerIdsSchema = z.array(idSchema).transform((values) => [...new Set(values)]);
+
 export const companyCreateSchema = z.strictObject({
   name: companyFields.name,
+  ownerIds: ownerIdsSchema.optional(),
   legalName: companyFields.legalName.optional(),
   vatId: companyFields.vatId.optional(),
   website: companyFields.website.optional(),
@@ -65,6 +73,14 @@ export type CompanyUpdate = z.input<typeof companyUpdateSchema>;
 /** What the server works with after validation and normalisation. */
 export type CompanyUpdateData = z.output<typeof companyUpdateSchema>;
 
+/** An Owner of a Company. A Deactivated one stays an Owner, marked as such, until removed. */
+export const companyOwnerSchema = z.object({
+  id: idSchema,
+  displayName: z.string(),
+  deactivated: z.boolean(),
+});
+export type CompanyOwner = z.infer<typeof companyOwnerSchema>;
+
 export const companySchema = z.object({
   id: idSchema,
   name: z.string(),
@@ -76,6 +92,8 @@ export const companySchema = z.object({
   city: z.string().nullable(),
   countryCode: z.string().nullable(),
   contactPersonCount: z.number().int().min(0),
+  /** Its Owners, by name. */
+  owners: z.array(companyOwnerSchema),
   createdAt: z.iso.datetime({ offset: true }),
   updatedAt: z.iso.datetime({ offset: true }),
   version: versionSchema,

@@ -1,4 +1,4 @@
-import { ARCHIVE_ROLE, roleIncludes, type ProblemName } from "@customcrm/shared";
+import { ARCHIVE_ROLE, roleIncludes, type ProblemName, type Role } from "@customcrm/shared";
 import type { FastifyRequest } from "fastify";
 import { signedInSession, type Access } from "./guard.ts";
 
@@ -20,6 +20,12 @@ export const archiver = (...problems: ProblemName[]): RouteAccess => ({
 
 /** The signed-in User, who is the author of any change the request makes. */
 export const userId = (request: FastifyRequest): string => signedInSession(request).user.id;
+
+/** The signed-in User and their Role, for checks that depend on both, such as changing Owners. */
+export const actor = (request: FastifyRequest): { id: string; role: Role } => {
+  const { user } = signedInSession(request);
+  return { id: user.id, role: user.role };
+};
 
 /** Archived records stay with the Role that can archive them: others are told they're gone. */
 export const canSeeArchived = (request: FastifyRequest): boolean =>

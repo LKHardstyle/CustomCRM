@@ -13,6 +13,21 @@
 - Contact persons can only be added to, or moved to, an active company. The company row is locked during this, so it cannot be archived at the same moment.
 - The team's calls, meetings, emails and other contact with Contact persons are logged as **Interactions**: see [interactions.md](interactions.md). An Interaction stays with its company when a Contact person moves. A Contact person archived on their own leaves their Interactions in place, named on them as archived.
 
+## Owners
+
+A company's **Owners** are the Users who look after it (see `GLOSSARY.md`, Owner; ADR 0006). A company may have none, one or several, all equal: none of them is "main". Contact persons have no Owners of their own.
+
+- Every company response lists its `owners` by name: `{ id, displayName, deactivated }`, sorted by name. The web app shows them on the company page and as a column in the Companies list, with no filter or sorting by Owner.
+- Owners are chosen with `ownerIds` (a list of User ids, each named once) on `POST /api/companies` and `PATCH /api/companies/:id`. On a `PATCH` it is the full new list: leave it out to keep the Owners as they are. Changing them is an update, so it sends `version` (`409` if stale).
+- Only an **Admin**, or a **Member** who is a current Owner of that company, may change its Owners, checked in the same transaction as the change. Anyone else gets `403` (`cannot-change-owners`). Sending exactly the Owners it already has changes nothing, so a Member who isn't an Owner can still edit the rest of the company.
+- A Member can never make themselves an Owner (`403`, `cannot-change-owners`), on creation or later; an Admin can. A Member who is an Owner may remove themselves, and any Owner or Admin may remove the last Owner.
+- The User who creates a company is not made an Owner. They may name others, or none.
+- Only active Users can be added: a Deactivated User, or an id that is no User, is refused with `400`, naming each at `/ownerIds/<n>`. An Owner who is Deactivated later stays an Owner, marked as no longer having access, until someone allowed to change the Owners removes them.
+- Each Owner added or removed is listed in the company's History, one change each (`field: "owners"`), by name as it was then: a removed one as `old`, an added one as `new`. A company's creation lists the Owners it was created with.
+- Owners can't be changed while the company is archived: it can't be edited then (`404`).
+- The web app shows the Owner picker only to Users who may change the Owners, and never offers a Member themselves unless they already are an Owner. Everyone else sees the Owners read-only.
+- Migration 0011 added Owners. Companies created before it started with none, and no History was written for them.
+
 ## Restoring
 
 Archived records can be **restored**: brought back into use. Only an Admin may restore; a Member gets `403 Forbidden`, and the web app shows them neither the Archived view nor Restore buttons.
@@ -49,9 +64,9 @@ Every route needs a signed-in User. The Role column is the lowest Role allowed; 
 | Method | Path                                 | Role   | Purpose                                                                                                        |
 | ------ | ------------------------------------ | ------ | -------------------------------------------------------------------------------------------------------------- |
 | GET    | `/api/companies`                     | Member | List active companies (`search`, `limit`, `offset`)                                                            |
-| POST   | `/api/companies`                     | Member | Create a company                                                                                               |
+| POST   | `/api/companies`                     | Member | Create a company (optional `ownerIds`)                                                                         |
 | GET    | `/api/companies/:id`                 | Member | Read a company (with `contactPersonCount`)                                                                     |
-| PATCH  | `/api/companies/:id`                 | Member | Update a company (`version` required)                                                                          |
+| PATCH  | `/api/companies/:id`                 | Member | Update a company, its Owners too (`version` required, optional `ownerIds`)                                     |
 | POST   | `/api/companies/:id/archive`         | Admin  | Archive a company, its Contact persons and Interactions (`version`, optional `note`)                           |
 | GET    | `/api/companies/:id/history`         | Member | A company's History (`limit`, `offset`), newest first                                                          |
 | GET    | `/api/companies/:id/contact-persons` | Member | List a company's Contact persons                                                                               |
