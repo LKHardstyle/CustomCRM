@@ -7,9 +7,11 @@ import { failureMessage } from "../forms.ts";
 import { summaryParts } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
 import { useMayArchiveAt, useSignedInUser } from "../signedInUser.ts";
+import { ArchiveDialog } from "./ArchiveDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { FollowUpDialog } from "./FollowUpDialog.tsx";
 import { HistoryList } from "./HistoryList.tsx";
+import { noteBody } from "./NoteField.tsx";
 import type { ContactPersonName } from "./InteractionDialog.tsx";
 
 /** Which Follow-ups a list shows. */
@@ -170,7 +172,7 @@ function useMarkDone(followUp: FollowUp) {
 }
 
 /** Who and what a Follow-up is about: its Users, then its Contact persons with their Company. */
-function followUpPeople(followUp: FollowUp): string {
+export function followUpPeople(followUp: FollowUp): string {
   const users = followUp.users
     .map((user) =>
       user.deactivated ? `${user.displayName} (no longer has access)` : user.displayName,
@@ -189,17 +191,45 @@ function followUpPeople(followUp: FollowUp): string {
   return `${users} → ${them}`;
 }
 
+/** Archives a Follow-up on its own, with the version it was loaded at and an optional Note. */
+function useArchive(followUp: FollowUp, onArchived: () => void) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (note: string) =>
+      api.archiveFollowUp(followUp.id, { version: followUp.version, ...noteBody(note) }),
+    // It leaves every list and the count, and joins the Archived view.
+    onSuccess: async () => {
+      onArchived();
+      await Promise.all(
+        ["follow-ups", "archived"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
+      );
+    },
+    onError: async (err) => {
+      // Someone else changed or archived it meanwhile: show the lists as they are now.
+      if (isApiProblem(err, "stale-version") || isApiProblem(err, "not-found")) {
+        await queryClient.invalidateQueries({ queryKey: ["follow-ups"] });
+      }
+    },
+  });
+}
+
 /**
  * One Follow-up: what to do, when it is due (highlighted if overdue), who it is for and with, and
  * whether it is Done. Those who may change it get Edit and Mark done (or Undo); everyone else
- * sees it read-only. Its History is shown on request.
+ * sees it read-only. Admins and its Company's Owners may archive it. Its History is shown on
+ * request.
  */
 export function FollowUpItem({ followUp }: { followUp: FollowUp }): ReactElement {
   const [editing, setEditing] = useState(false);
+  const [archiving, setArchiving] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const historyId = useId();
   const mayChange = useMayChange(followUp);
+  const mayArchive = useMayArchiveAt(followUp.company.id);
   const markDone = useMarkDone(followUp);
+  const archive = useArchive(followUp, () => {
+    setArchiving(false);
+  });
   const today = localDate(new Date());
   const overdue = isOverdue(followUp, today);
 
@@ -260,12 +290,39 @@ export function FollowUpItem({ followUp }: { followUp: FollowUp }): ReactElement
         >
           History
         </button>
+        {mayArchive ? (
+          <button
+            type="button"
+            className="danger"
+            onClick={() => {
+              archive.reset();
+              setArchiving(true);
+            }}
+          >
+            Archive
+          </button>
+        ) : null}
       </div>
       <ErrorMessage message={failureMessage(markDone.error)} />
       {showHistory ? (
         <div id={historyId}>
           <HistoryList followUpId={followUp.id} />
         </div>
+      ) : null}
+      {archiving ? (
+        <ArchiveDialog
+          title="Archive this Follow-up?"
+          archive={archive}
+          onClose={() => {
+            setArchiving(false);
+          }}
+        >
+          <p>{followUp.description}</p>
+          <p>
+            It disappears from every list. An Admin or an Owner of its Company can restore it from
+            the Archived view.
+          </p>
+        </ArchiveDialog>
       ) : null}
       {editing ? (
         <FollowUpDialog

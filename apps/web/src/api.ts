@@ -4,6 +4,7 @@ import {
   IDLE_EXPIRES_IN_HEADER,
   archivedCompanyPageSchema,
   archivedContactPersonPageSchema,
+  archivedFollowUpPageSchema,
   archivedInteractionPageSchema,
   companyPageSchema,
   companySchema,
@@ -25,6 +26,8 @@ import {
   type Archive,
   type ArchivedCompanyPage,
   type ArchivedContactPersonPage,
+  type ArchivedFollowUpPage,
+  type ArchivedFollowUpQuery,
   type ArchivedInteractionPage,
   type Company,
   type CompanyCreate,
@@ -38,6 +41,7 @@ import {
   type ContactPersonRestore,
   type ContactPersonUpdate,
   type FollowUp,
+  type FollowUpArchive,
   type FollowUpCount,
   type FollowUpCountQuery,
   type FollowUpCreate,
@@ -403,6 +407,22 @@ export const api = {
   /** Refused (`company-archived`) while its Company is archived. */
   restoreInteraction: (id: string, body: InteractionArchive): Promise<Interaction> =>
     request(interactionSchema, `/interactions/${encodeURIComponent(id)}/restore`, {
+      method: "POST",
+      body,
+    }),
+  listArchivedFollowUps: (
+    params: ArchivedFollowUpQuery,
+    signal?: AbortSignal,
+  ): Promise<ArchivedFollowUpPage> =>
+    request(archivedFollowUpPageSchema, `/archived/follow-ups${query(params)}`, { signal }),
+  archiveFollowUp: (id: string, body: FollowUpArchive): Promise<null> =>
+    request(noContent, `/follow-ups/${encodeURIComponent(id)}/archive`, {
+      method: "POST",
+      body,
+    }),
+  /** Refused (`company-archived`) while its Company is archived. */
+  restoreFollowUp: (id: string, body: FollowUpArchive): Promise<FollowUp> =>
+    request(followUpSchema, `/follow-ups/${encodeURIComponent(id)}/restore`, {
       method: "POST",
       body,
     }),

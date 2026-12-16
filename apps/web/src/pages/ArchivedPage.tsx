@@ -1,6 +1,7 @@
 import type {
   ArchivedCompany,
   ArchivedContactPerson,
+  ArchivedFollowUp,
   ArchivedInteraction,
 } from "@customcrm/shared";
 import { isProblem } from "@customcrm/shared";
@@ -11,9 +12,11 @@ import { api, ApiError, isApiProblem } from "../api.ts";
 import { CompanyPicker } from "../components/CompanyPicker.tsx";
 import { Dialog } from "../components/Dialog.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
+import { followUpPeople } from "../components/FollowUpList.tsx";
 import { HistoryList } from "../components/HistoryList.tsx";
 import { NoteField, noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
+import { formatDueDate } from "../follow-ups.ts";
 import { failureMessage } from "../forms.ts";
 import { interactionHeading } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
@@ -23,12 +26,12 @@ import { useDebounced } from "../useDebounced.ts";
 
 const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
-/** What was just restored, with a link to it (for an Interaction, to its Company). */
+/** What was just restored, with a link to it (for an Interaction or a Follow-up, to its Company). */
 type Restored = { name: string } & (
   | { companyId: string }
   | { contactPersonId: string }
-  /** For an Interaction, its Company, where it is listed again. */
-  | { interactionCompany: { id: string; name: string } }
+  /** For an Interaction or a Follow-up, its Company, where it is listed again. */
+  | { listedAt: { id: string; name: string } }
 );
 
 /**
@@ -61,9 +64,9 @@ export function ArchivedPage(): ReactElement {
             <Link to="/companies/$companyId" params={{ companyId: restored.companyId }}>
               Open it
             </Link>
-          ) : "interactionCompany" in restored ? (
-            <Link to="/companies/$companyId" params={{ companyId: restored.interactionCompany.id }}>
-              Open {restored.interactionCompany.name}
+          ) : "listedAt" in restored ? (
+            <Link to="/companies/$companyId" params={{ companyId: restored.listedAt.id }}>
+              Open {restored.listedAt.name}
             </Link>
           ) : (
             <Link
@@ -88,6 +91,10 @@ export function ArchivedPage(): ReactElement {
           {
             label: "Interactions",
             content: () => <ArchivedInteractions onRestored={setRestored} />,
+          },
+          {
+            label: "Follow-ups",
+            content: () => <ArchivedFollowUps onRestored={setRestored} />,
           },
         ]}
       />
@@ -315,6 +322,78 @@ function InteractionSummary({ interaction }: { interaction: ArchivedInteraction 
   );
 }
 
+function ArchivedFollowUps({
+  onRestored,
+}: {
+  onRestored: (restored: Restored) => void;
+}): ReactElement {
+  // Not searchable, so every one is reachable page by page, most recently archived first.
+  const followUps = useInfiniteQuery({
+    queryKey: ["archived", "follow-ups"],
+    queryFn: ({ pageParam, signal }) =>
+      api.listArchivedFollowUps({ limit: PAGE_SIZE, offset: pageParam }, signal),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
+  });
+
+  return (
+    <>
+      <ErrorMessage
+        message={followUps.isError ? "Could not load archived Follow-ups." : undefined}
+      />
+      <ul className="archived">
+        {followUps.data?.pages
+          .flatMap((page) => page.items)
+          .map((followUp) => (
+            <ArchivedItem
+              key={followUp.id}
+              name={followUp.description}
+              summary={<FollowUpSummary followUp={followUp} />}
+              history={() => <HistoryList followUpId={followUp.id} />}
+              dialog={(close) => (
+                <RestoreFollowUpDialog
+                  followUp={followUp}
+                  onClose={close}
+                  onRestored={onRestored}
+                />
+              )}
+            />
+          ))}
+      </ul>
+      {followUps.data?.pages[0]?.total === 0 ? <p>No archived Follow-ups found.</p> : null}
+      {followUps.hasNextPage ? (
+        <button
+          type="button"
+          className="secondary"
+          disabled={followUps.isFetchingNextPage}
+          onClick={() => {
+            void followUps.fetchNextPage();
+          }}
+        >
+          Show more
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+function FollowUpSummary({ followUp }: { followUp: ArchivedFollowUp }): ReactElement {
+  const { company } = followUp;
+  const archived = moment.format(new Date(followUp.archivedAt));
+  return (
+    <>
+      <div className="muted">
+        Due {formatDueDate(followUp.dueDate)} · {followUpPeople(followUp)}
+      </div>
+      <div className="muted">
+        {followUp.archivedAlongWithCompany
+          ? `archived along with ${company.name} ${archived}`
+          : `archived ${archived}${company.archived ? ` · ${company.name} is archived too` : ""}`}
+      </div>
+    </>
+  );
+}
+
 /** Says when a list is empty, or shows only the most recent records. */
 function ListNotice({
   page,
@@ -411,6 +490,7 @@ function useRestore<T>(
           "company",
           "contact-persons",
           "contact-person",
+          "follow-ups",
           "history",
           "interactions",
         ].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
@@ -590,7 +670,7 @@ function RestoreInteractionDialog({
       onClose();
       onRestored({
         name: "The Interaction",
-        interactionCompany: { id: company.id, name: company.name },
+        listedAt: { id: company.id, name: company.name },
       });
     },
   );
@@ -616,6 +696,61 @@ function RestoreInteractionDialog({
   return (
     <Dialog title="Restore this Interaction?">
       <p>{headingText(interaction)}</p>
+      <p>It comes back at {company.name}, in every list.</p>
+      <NoteField value={note} onChange={setNote} />
+      <RestoreFailure error={restore.error} />
+      <div className="actions">
+        <button type="button" disabled={restore.isPending} onClick={restore.mutate}>
+          Restore
+        </button>
+        <button type="button" className="secondary" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+function RestoreFollowUpDialog({
+  followUp,
+  onClose,
+  onRestored,
+}: {
+  followUp: ArchivedFollowUp;
+  onClose: () => void;
+  onRestored: (restored: Restored) => void;
+}): ReactElement {
+  const { company } = followUp;
+  const [note, setNote] = useState("");
+  const restore = useRestore(
+    () => api.restoreFollowUp(followUp.id, { version: followUp.version, ...noteBody(note) }),
+    () => {
+      onClose();
+      onRestored({ name: "The Follow-up", listedAt: { id: company.id, name: company.name } });
+    },
+  );
+
+  // The API refuses to restore it on its own while its Company is archived.
+  if (company.archived) {
+    return (
+      <Dialog title="Restore this Follow-up">
+        <p>{followUp.description}</p>
+        <p>
+          {company.name} is archived. Restore {company.name} first: the Follow-ups archived along
+          with it come back with it.
+        </p>
+        <div className="actions">
+          <button type="button" className="secondary" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog title="Restore this Follow-up?">
+      <p>{followUp.description}</p>
       <p>It comes back at {company.name}, in every list.</p>
       <NoteField value={note} onChange={setNote} />
       <RestoreFailure error={restore.error} />
