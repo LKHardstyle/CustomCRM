@@ -8,6 +8,7 @@ import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import type { Access } from "../src/auth/guard.ts";
 import { contactsRoutes } from "../src/contacts/routes.ts";
 import { createDb, type Db } from "../src/db/database.ts";
+import { followUpsRoutes } from "../src/follow-ups/routes.ts";
 import { interactionsRoutes } from "../src/interactions/routes.ts";
 
 const DOMAIN_DOCS = join(import.meta.dirname, "../../../docs/domain");
@@ -55,6 +56,7 @@ async function servedRoutes(routes: (db: Db) => FastifyPluginCallbackZod): Promi
 it.each([
   { file: "contacts.md", routes: contactsRoutes },
   { file: "interactions.md", routes: (db: Db) => interactionsRoutes(db, () => new Date()) },
+  { file: "follow-ups.md", routes: (db: Db) => followUpsRoutes(db, () => new Date()) },
 ])(
   "lists every route, with its Role, in the API table of docs/domain/$file",
   async ({ file, routes }) => {

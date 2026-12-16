@@ -1,6 +1,6 @@
 # Interactions
 
-An **Interaction** is a call, meeting, email or other contact the team had with one or more **Contact persons** of a **Company**, including an attempt that reached nobody. It is logged once and counts for every **User** who took part. See [contacts.md](contacts.md) for Companies and Contact persons.
+An **Interaction** is a call, meeting, email or other contact the team had with one or more **Contact persons** of a **Company**, including an attempt that reached nobody. It is logged once and counts for every **User** who took part. See [contacts.md](contacts.md) for Companies and Contact persons, and [follow-ups.md](follow-ups.md) for the **Follow-ups** planned after an Interaction.
 
 ## Rules
 

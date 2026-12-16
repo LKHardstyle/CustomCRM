@@ -12,6 +12,7 @@
 - Active email addresses are unique across all Contact persons.
 - Contact persons can only be added to, or moved to, an active company. The company row is locked during this, so it cannot be archived at the same moment.
 - The team's calls, meetings, emails and other contact with Contact persons are logged as **Interactions**: see [interactions.md](interactions.md). An Interaction stays with its company when a Contact person moves. A Contact person archived on their own leaves their Interactions in place, named on them as archived.
+- The next contact the team plans with a company is a **Follow-up**: see [follow-ups.md](follow-ups.md). A Contact person who moves or is archived stays named on their Follow-ups, marked as such, and so does a Deactivated User.
 
 ## Owners
 

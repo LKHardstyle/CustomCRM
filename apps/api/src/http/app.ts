@@ -16,6 +16,7 @@ import { companiesOwnedBy } from "../contacts/owners.ts";
 import { contactsRoutes } from "../contacts/routes.ts";
 import type { Env } from "../config/env.ts";
 import type { Db } from "../db/database.ts";
+import { followUpsRoutes } from "../follow-ups/routes.ts";
 import { interactionsRoutes } from "../interactions/routes.ts";
 import { rateLimited } from "./errors.ts";
 import { healthRoutes } from "./health.ts";
@@ -119,6 +120,7 @@ export async function buildApp({
   );
   await app.register(contactsRoutes(db), { prefix: "/api" });
   await app.register(interactionsRoutes(db, clock), { prefix: "/api" });
+  await app.register(followUpsRoutes(db, clock), { prefix: "/api" });
 
   return app;
 }

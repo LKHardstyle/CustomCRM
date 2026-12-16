@@ -52,7 +52,8 @@ export interface ContactPersonsTable {
 }
 
 /**
- * Mirrors migrations/0004_history.sql, 0006_history_notes.sql and 0008_interaction_history.sql.
+ * Mirrors migrations/0004_history.sql, 0006_history_notes.sql, 0008_interaction_history.sql and
+ * 0013_follow_ups.sql.
  * Rows are never updated or deleted (ADR 0005). Exactly one of the record ids is set.
  */
 export interface HistoryEntriesTable {
@@ -60,6 +61,7 @@ export interface HistoryEntriesTable {
   company_id: string | null;
   contact_person_id: string | null;
   interaction_id: string | null;
+  follow_up_id: string | null;
   kind: HistoryKind;
   user_id: string;
   seq: Generated<string>;
@@ -98,6 +100,36 @@ export interface InteractionContactPersonsTable {
 
 export interface InteractionUsersTable {
   interaction_id: string;
+  user_id: string;
+}
+
+/** Mirrors migrations/0013_follow_ups.sql. */
+export interface FollowUpsTable {
+  id: Generated<string>;
+  company_id: string;
+  description: string;
+  /** A calendar day; read back as `YYYY-MM-DD` text (see `followUpRows`), never as a Date. */
+  due_on: ColumnType<string, string, string>;
+  interaction_id: string | null;
+  created_by: string;
+  /** Who marked it Done and when: both set or both null. */
+  done_at: Date | null;
+  done_by: string | null;
+  archived_at: Date | null;
+  /** Set when archived: on its own (false) or along with its Company (true). */
+  archived_along_with_company: boolean | null;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+  version: Generated<number>;
+}
+
+export interface FollowUpContactPersonsTable {
+  follow_up_id: string;
+  contact_person_id: string;
+}
+
+export interface FollowUpUsersTable {
+  follow_up_id: string;
   user_id: string;
 }
 
@@ -143,6 +175,9 @@ export interface Database {
   company_owners: CompanyOwnersTable;
   company_relationships: CompanyRelationshipsTable;
   contact_persons: ContactPersonsTable;
+  follow_ups: FollowUpsTable;
+  follow_up_contact_persons: FollowUpContactPersonsTable;
+  follow_up_users: FollowUpUsersTable;
   history_entries: HistoryEntriesTable;
   interactions: InteractionsTable;
   interaction_contact_persons: InteractionContactPersonsTable;

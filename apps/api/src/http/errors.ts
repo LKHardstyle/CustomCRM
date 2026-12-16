@@ -78,6 +78,19 @@ export const notAParticipant = (): HttpProblem =>
     detail: "Only a User who took part in this Interaction can change it.",
   });
 
+/**
+ * Only the Users a Follow-up is for, its Company's current Owners and Admins may edit it or mark
+ * it Done (ADR 0006, as amended): not its creator for being that.
+ */
+export const cannotChangeFollowUp = (): HttpProblem =>
+  new HttpProblem({
+    type: problemType("cannot-change-follow-up"),
+    title: "Forbidden",
+    status: 403,
+    detail:
+      "Only the Users this Follow-up is for, an Owner of its Company or an Admin can change it.",
+  });
+
 /** Only an Admin or a current Owner may change a Company's Owners; `detail` says which rule. */
 export const cannotChangeOwners = (detail: string): HttpProblem =>
   new HttpProblem({
