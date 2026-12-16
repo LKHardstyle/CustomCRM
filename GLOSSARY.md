@@ -21,11 +21,11 @@ A **User** who looks after a **Company** for the **Team**. A Company may have no
 _Avoid_: Account manager, Responsible, Assignee
 
 **Archived**:
-The state of a **Company**, **Contact person** or **Interaction** that has been removed from use but whose data is kept. Archiving a **Company** also archives its **Contact persons** and **Interactions** that are not yet **Archived**. A **Contact person** is therefore archived either on their own or along with their **Company**.
+The state of a **Company**, **Contact person**, **Interaction** or **Follow-up** that has been removed from use but whose data is kept. Archiving a **Company** also archives its **Contact persons**, **Interactions** and **Follow-ups** that are not yet **Archived**. A **Contact person** is therefore archived either on their own or along with their **Company**.
 _Avoid_: Deleted
 
 **Restored**:
-The state of an **Archived** **Company**, **Contact person** or **Interaction** that has been brought back into use. Restoring a **Company** also restores the **Contact persons** and **Interactions** archived along with it, but not those archived on their own. A **Contact person** is always restored into an active **Company**.
+The state of an **Archived** **Company**, **Contact person**, **Interaction** or **Follow-up** that has been brought back into use. Restoring a **Company** also restores the **Contact persons**, **Interactions** and **Follow-ups** archived along with it, but not those archived on their own. A **Contact person** is always restored into an active **Company**.
 _Avoid_: Unarchived, Undeleted
 
 ## Interactions
@@ -41,17 +41,17 @@ _Avoid_: Pending, Open, Awaiting reply
 ## Follow-ups
 
 **Follow-up**:
-The next contact the **Team** plans with exactly one **Company**, and with none, one or several of its **Contact persons**, due on a given day, for one or more **Users**. Any of them may mark it **Done** by hand, which can be undone, and it remembers who did; logging an **Interaction** never marks it Done. A Follow-up is either Done or not, and is **overdue** once its day has passed and it is not Done. A Follow-up is what is planned; the Interaction is what then happened. It has nothing to do with whether an Interaction is **Unanswered**.
+The next contact the **Team** plans with exactly one **Company**, and with none, one or several of its **Contact persons**, due on a given day, for one or more **Users**. Its Users, the Company's **Owners** and **Admins** may mark it **Done** by hand, which can be undone, and it remembers who did; logging an **Interaction** never marks it Done. A Follow-up is either Done or not, and is **overdue** once its day has passed and it is not Done. A Follow-up is what is planned; the Interaction is what then happened. It has nothing to do with whether an Interaction is **Unanswered**.
 _Avoid_: Task, To-do, Reminder, Next step, Planned interaction
 
 ## History
 
 **History**:
-The record of every change made to a **Company**, **Contact person** or **Interaction**: who made it, when, and what changed. Logging an Interaction is not a change to its Company, so it does not appear in the Company's History. Nobody can change or remove an entry once it is written.
+The record of every change made to a **Company**, **Contact person**, **Interaction** or **Follow-up**: who made it, when, and what changed. Logging an Interaction is not a change to its Company, so it does not appear in the Company's History. Nobody can change or remove an entry once it is written.
 _Avoid_: Audit trail, Log, Changelog
 
 **Note**:
-The optional explanation, by the **User** who did it, of why a **Company**, **Contact person** or **Interaction** was **Archived** or **Restored**, kept in its **History** entry for every **User** to read. A Contact person archived or restored along with their Company shows the Company's Note.
+The optional explanation, by the **User** who did it, of why a **Company**, **Contact person**, **Interaction** or **Follow-up** was **Archived** or **Restored**, kept in its **History** entry for every **User** to read. A Contact person, Interaction or Follow-up archived or restored along with its Company shows the Company's Note.
 _Avoid_: Comment, Reason, Remark
 
 ## Access
