@@ -53,8 +53,14 @@ describe.runIf(url)("Editing Interactions", () => {
         { contactPersonIds: [tom.id, maria.id] },
         {
           contactPersons: [
-            { id: tom.id, firstName: "Tom", lastName: "Meier", archived: false },
-            { id: maria.id, firstName: "Maria", lastName: "Schmidt", archived: false },
+            { id: tom.id, firstName: "Tom", lastName: "Meier", archived: false, movedAway: false },
+            {
+              id: maria.id,
+              firstName: "Maria",
+              lastName: "Schmidt",
+              archived: false,
+              movedAway: false,
+            },
           ],
         },
       ],

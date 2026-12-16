@@ -913,7 +913,14 @@ async function withParticipants(
     db
       .selectFrom("interaction_contact_persons as icp")
       .innerJoin("contact_persons as cp", "cp.id", "icp.contact_person_id")
-      .select(["icp.interaction_id", "cp.id", "cp.first_name", "cp.last_name", "cp.archived_at"])
+      .select([
+        "icp.interaction_id",
+        "cp.id",
+        "cp.first_name",
+        "cp.last_name",
+        "cp.archived_at",
+        "cp.company_id",
+      ])
       .where("icp.interaction_id", "in", ids)
       .orderBy(sql`lower(cp.last_name)`)
       .orderBy(sql`lower(cp.first_name)`)
@@ -939,6 +946,7 @@ async function withParticipants(
         firstName: cp.first_name,
         lastName: cp.last_name,
         archived: cp.archived_at !== null,
+        movedAway: cp.company_id !== row.company_id,
       })),
     users: users
       .filter((user) => user.interaction_id === row.id)

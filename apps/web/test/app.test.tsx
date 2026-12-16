@@ -991,7 +991,13 @@ describe("Interactions", () => {
     id: crypto.randomUUID(),
     company: { id: COMPANY.id, name: COMPANY.name },
     contactPersons: [
-      { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+      {
+        id: CONTACT_PERSON.id,
+        firstName: "Ada",
+        lastName: "Lovelace",
+        archived: false,
+        movedAway: false,
+      },
     ],
     users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
     kind: "call",
@@ -1027,8 +1033,14 @@ describe("Interactions", () => {
               kind: "meeting",
               direction: "incoming",
               contactPersons: [
-                { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
-                { ...TOM, archived: true },
+                {
+                  id: CONTACT_PERSON.id,
+                  firstName: "Ada",
+                  lastName: "Lovelace",
+                  archived: false,
+                  movedAway: false,
+                },
+                { ...TOM, archived: true, movedAway: false },
               ],
               users: [
                 { id: ADA.id, displayName: ADA.displayName, deactivated: false },
@@ -1340,8 +1352,14 @@ describe("Interactions", () => {
     const ours = interaction({
       id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       contactPersons: [
-        { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
-        { ...TOM, archived: true },
+        {
+          id: CONTACT_PERSON.id,
+          firstName: "Ada",
+          lastName: "Lovelace",
+          archived: false,
+          movedAway: false,
+        },
+        { ...TOM, archived: true, movedAway: false },
       ],
       users: [
         { id: ADA.id, displayName: ADA.displayName, deactivated: false },
@@ -1714,7 +1732,13 @@ describe("Unanswered page", () => {
     id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
     company: { id: COMPANY.id, name: COMPANY.name },
     contactPersons: [
-      { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+      {
+        id: CONTACT_PERSON.id,
+        firstName: "Ada",
+        lastName: "Lovelace",
+        archived: false,
+        movedAway: false,
+      },
     ],
     users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
     kind: "email",
@@ -1792,7 +1816,13 @@ describe("My Interactions", () => {
     id: crypto.randomUUID(),
     company: { id: COMPANY.id, name: COMPANY.name },
     contactPersons: [
-      { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+      {
+        id: CONTACT_PERSON.id,
+        firstName: "Ada",
+        lastName: "Lovelace",
+        archived: false,
+        movedAway: false,
+      },
     ],
     users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
     kind: "call",
@@ -2099,7 +2129,13 @@ describe("Archived view", () => {
       id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
       company: { id: COMPANY.id, name: "Acme GmbH", archived: false },
       contactPersons: [
-        { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+        {
+          id: CONTACT_PERSON.id,
+          firstName: "Ada",
+          lastName: "Lovelace",
+          archived: false,
+          movedAway: false,
+        },
       ],
       users: [{ id: ADA.id, displayName: "Ben Bauer", deactivated: false }],
       kind: "call",
@@ -2561,7 +2597,13 @@ describe("Follow-ups", () => {
       id: INTERACTION_ID,
       company: { id: COMPANY.id, name: COMPANY.name },
       contactPersons: [
-        { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+        {
+          id: CONTACT_PERSON.id,
+          firstName: "Ada",
+          lastName: "Lovelace",
+          archived: false,
+          movedAway: false,
+        },
       ],
       users: [
         { id: ADA.id, displayName: ADA.displayName, deactivated: false },
@@ -2636,12 +2678,107 @@ describe("Follow-ups", () => {
     });
   });
 
+  describe("planned from an Interaction", () => {
+    const TOM = { id: "88888888-8888-4888-8888-888888888888", firstName: "Tom", lastName: "Meier" };
+    const after = (overrides: Partial<Interaction>): Interaction => ({
+      id: INTERACTION_ID,
+      company: { id: COMPANY.id, name: COMPANY.name },
+      contactPersons: [
+        {
+          id: CONTACT_PERSON.id,
+          firstName: "Ada",
+          lastName: "Lovelace",
+          archived: false,
+          movedAway: false,
+        },
+      ],
+      users: [{ ...BEN, deactivated: false }],
+      kind: "call",
+      direction: "outgoing",
+      outcome: "reached",
+      happenedAt: "2026-12-08T09:00:00.000Z",
+      summary: null,
+      unanswered: false,
+      markedAnswered: false,
+      createdAt: "2026-12-08T09:05:00.000Z",
+      updatedAt: "2026-12-08T09:05:00.000Z",
+      version: 1,
+      ...overrides,
+    });
+
+    const planFrom = async (
+      interaction: Interaction,
+      more: Record<string, Handler> = {},
+    ): Promise<HTMLElement> => {
+      mockApi({
+        ...USERS,
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [CONTACT_PERSON], total: 1 }),
+        [`GET /api/companies/${COMPANY.id}/interactions`]: () =>
+          Response.json({ items: [interaction], total: 1 }),
+        ...more,
+      });
+      renderAt(`/companies/${COMPANY.id}`);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("tab", { name: "Interactions" }));
+      await user.click(await screen.findByRole("button", { name: "Plan follow-up" }));
+      return screen.getByRole("dialog", { name: "Plan follow-up" });
+    };
+
+    it("starts with the planner when none of its Users is active any more", async () => {
+      // Ben has lost access, so he isn't offered.
+      const dialog = await planFrom(after({ users: [{ ...BEN, deactivated: true }] }), {
+        "GET /api/users": () =>
+          Response.json({
+            items: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+          }),
+      });
+
+      const users = within(dialog).getByRole("group", { name: "Users it is for *" });
+      expect(await within(users).findByRole("checkbox", { name: "Ada Lovelace" })).toHaveProperty(
+        "checked",
+        true,
+      );
+      expect(within(users).queryByRole("checkbox", { name: /Ben Bauer/ })).toBeNull();
+    });
+
+    it("leaves out Contact persons who have moved to another Company", async () => {
+      const dialog = await planFrom(
+        after({
+          contactPersons: [
+            {
+              id: CONTACT_PERSON.id,
+              firstName: "Ada",
+              lastName: "Lovelace",
+              archived: false,
+              movedAway: false,
+            },
+            { ...TOM, archived: false, movedAway: true },
+          ],
+        }),
+      );
+
+      const contactPersons = within(dialog).getByRole("group", { name: "Contact persons" });
+      expect(
+        await within(contactPersons).findByRole("checkbox", { name: "Ada Lovelace" }),
+      ).toHaveProperty("checked", true);
+      expect(within(contactPersons).queryByRole("checkbox", { name: /Tom Meier/ })).toBeNull();
+    });
+  });
+
   describe("the Mark done offer", () => {
     const LOGGED: Interaction = {
       id: INTERACTION_ID,
       company: { id: COMPANY.id, name: COMPANY.name },
       contactPersons: [
-        { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+        {
+          id: CONTACT_PERSON.id,
+          firstName: "Ada",
+          lastName: "Lovelace",
+          archived: false,
+          movedAway: false,
+        },
       ],
       users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
       kind: "call",
