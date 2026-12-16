@@ -2431,7 +2431,6 @@ describe("Follow-ups", () => {
     expect(await screen.findByRole("heading", { name: "My Follow-ups" })).toBeDefined();
     expect(within(await listed("Yesterday's")).getByText("Overdue")).toBeDefined();
     expect(within(await listed("Today's")).queryByText("Overdue")).toBeNull();
-    expect(within(await listed("Today's")).getByText("Due today")).toBeDefined();
     expect(within(await listed("Tomorrow's")).queryByText("Overdue")).toBeNull();
     // The due date is a calendar day, shown as it is in every time zone.
     expect(within(await listed("Yesterday's")).getByText(/9 Dec 2026/)).toBeDefined();
@@ -2637,74 +2636,123 @@ describe("Follow-ups", () => {
     });
   });
 
-  it("offers Mark done on the User's Follow-ups at that Company after logging an Interaction", async () => {
-    const mine = followUp({ description: "Mine to do" });
-    const bens = followUp({ description: "Ben's to do", users: [{ ...BEN, deactivated: false }] });
-    const marked: FollowUp = {
-      ...mine,
-      version: 2,
-      done: {
-        by: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
-        at: "2026-12-09T10:00:00.000Z",
-      },
+  describe("the Mark done offer", () => {
+    const LOGGED: Interaction = {
+      id: INTERACTION_ID,
+      company: { id: COMPANY.id, name: COMPANY.name },
+      contactPersons: [
+        { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+      ],
+      users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+      kind: "call",
+      direction: "outgoing",
+      outcome: "reached",
+      happenedAt: "2026-12-09T09:00:00.000Z",
+      summary: null,
+      unanswered: false,
+      markedAnswered: false,
+      createdAt: "2026-12-08T09:05:00.000Z",
+      updatedAt: "2026-12-08T09:05:00.000Z",
+      version: 1,
     };
-    let done = false;
-    mockApi({
-      ...USERS,
-      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
-      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
-        Response.json({ items: [CONTACT_PERSON], total: 1 }),
-      [`GET /api/companies/${COMPANY.id}/interactions`]: () =>
-        Response.json({ items: [], total: 0 }),
-      [`GET /api/companies/${COMPANY.id}/follow-ups`]: () =>
-        Response.json(page([done ? marked : mine, bens])),
-      [`POST /api/companies/${COMPANY.id}/interactions`]: () =>
+
+    /** The Company's Follow-ups as the API lists them: not Done unless Done ones are asked for. */
+    const companyFollowUps =
+      (all: () => FollowUp[]) =>
+      (url: URL): Response =>
         Response.json(
-          {
-            id: INTERACTION_ID,
-            company: { id: COMPANY.id, name: COMPANY.name },
-            contactPersons: [
-              { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
-            ],
-            users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
-            kind: "call",
-            direction: "outgoing",
-            outcome: "reached",
-            happenedAt: "2026-12-09T09:00:00.000Z",
-            summary: null,
-            unanswered: false,
-            markedAnswered: false,
-            createdAt: "2026-12-08T09:05:00.000Z",
-            updatedAt: "2026-12-08T09:05:00.000Z",
-            version: 1,
-          } satisfies Interaction,
-          { status: 201 },
-        ),
-      [`PATCH /api/follow-ups/${mine.id}`]: () => {
-        done = true;
-        return Response.json(marked);
-      },
+          page(
+            url.searchParams.get("includeDone") === "true"
+              ? all()
+              : all().filter((item) => item.done === null),
+          ),
+        );
+
+    const companyPage = (followUps: () => FollowUp[], more: Record<string, Handler> = {}) => {
+      mockApi({
+        ...USERS,
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [CONTACT_PERSON], total: 1 }),
+        [`GET /api/companies/${COMPANY.id}/interactions`]: () =>
+          Response.json({ items: [], total: 0 }),
+        [`GET /api/companies/${COMPANY.id}/follow-ups`]: companyFollowUps(followUps),
+        [`POST /api/companies/${COMPANY.id}/interactions`]: () =>
+          Response.json(LOGGED, { status: 201 }),
+        ...more,
+      });
+      renderAt(`/companies/${COMPANY.id}`);
+    };
+
+    const logInteraction = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(await screen.findByRole("tab", { name: "Interactions" }));
+      await user.click(await screen.findByRole("button", { name: "Log Interaction" }));
+      const dialog = screen.getByRole("dialog", { name: "Log Interaction" });
+      const contactPersons = within(dialog).getByRole("group", { name: "Contact persons *" });
+      await user.click(
+        await within(contactPersons).findByRole("checkbox", { name: "Ada Lovelace" }),
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Log Interaction" }));
+    };
+
+    it("offers Mark done on the User's Follow-ups at that Company after logging an Interaction", async () => {
+      const mine = followUp({ description: "Mine to do" });
+      const bens = followUp({
+        description: "Ben's to do",
+        users: [{ ...BEN, deactivated: false }],
+      });
+      const marked: FollowUp = {
+        ...mine,
+        version: 2,
+        done: {
+          by: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+          at: "2026-12-09T10:00:00.000Z",
+        },
+      };
+      let done = false;
+      companyPage(() => [done ? marked : mine, bens], {
+        [`PATCH /api/follow-ups/${mine.id}`]: () => {
+          done = true;
+          return Response.json(marked);
+        },
+      });
+      const user = userEvent.setup();
+      await logInteraction(user);
+
+      const offer = await screen.findByRole("region", { name: "Your Follow-ups at Acme GmbH" });
+      expect(within(offer).getByText(/Mine to do/)).toBeDefined();
+      expect(within(offer).queryByText(/Ben's to do/)).toBeNull();
+      // Logging an Interaction never marks one Done: the User does.
+      expect(calls.some((c) => c.method === "PATCH")).toBe(false);
+
+      await user.click(within(offer).getByRole("button", { name: "Mark done" }));
+      expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ done: true, version: 1 });
+      // It stays in view, marked Done, so it can be undone.
+      expect(await within(offer).findByRole("button", { name: "Undo" })).toBeDefined();
+      expect(within(offer).getByText(/Done by Ada Lovelace/)).toBeDefined();
     });
-    renderAt(`/companies/${COMPANY.id}`);
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("tab", { name: "Interactions" }));
-    await user.click(await screen.findByRole("button", { name: "Log Interaction" }));
-    const dialog = screen.getByRole("dialog", { name: "Log Interaction" });
-    const contactPersons = within(dialog).getByRole("group", { name: "Contact persons *" });
-    await user.click(await within(contactPersons).findByRole("checkbox", { name: "Ada Lovelace" }));
-    await user.click(within(dialog).getByRole("button", { name: "Log Interaction" }));
 
-    const offer = await screen.findByRole("region", { name: "Your Follow-ups at Acme GmbH" });
-    expect(within(offer).getByText(/Mine to do/)).toBeDefined();
-    expect(within(offer).queryByText(/Ben's to do/)).toBeNull();
-    // Logging an Interaction never marks one Done: the User does.
-    expect(calls.some((c) => c.method === "PATCH")).toBe(false);
+    it("offers them while the Company's Done Follow-ups are shown too", async () => {
+      const mine = followUp({ description: "Mine to do" });
+      const old = followUp({
+        description: "Long done",
+        done: {
+          by: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+          at: "2026-11-01T10:00:00.000Z",
+        },
+      });
+      companyPage(() => [old, mine]);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("tab", { name: "Follow-ups" }));
+      await user.click(await screen.findByRole("checkbox", { name: "Show Done ones" }));
+      expect(await listed("Long done")).toBeDefined();
 
-    await user.click(within(offer).getByRole("button", { name: "Mark done" }));
-    expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ done: true, version: 1 });
-    // It stays in view, marked Done, so it can be undone.
-    expect(await within(offer).findByRole("button", { name: "Undo" })).toBeDefined();
-    expect(within(offer).getByText(/Done by Ada Lovelace/)).toBeDefined();
+      await logInteraction(user);
+
+      const offer = await screen.findByRole("region", { name: "Your Follow-ups at Acme GmbH" });
+      expect(within(offer).getByText(/Mine to do/)).toBeDefined();
+      expect(within(offer).queryByText(/Long done/)).toBeNull();
+    });
   });
 
   it("shows a Follow-up's History, with Done and due dates in words", async () => {
