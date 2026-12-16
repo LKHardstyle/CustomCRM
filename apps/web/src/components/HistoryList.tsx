@@ -6,6 +6,7 @@ import {
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { api } from "../api.ts";
+import { followUpFieldValue } from "../follow-ups.ts";
 import { interactionFieldValue } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
 import { relationshipLabel } from "../relationships.ts";
@@ -40,6 +41,11 @@ const FIELD_LABELS: Record<string, string> = {
   contactPersons: "Contact person",
   users: "User",
   markedAnswered: "Marked answered",
+  // A Follow-up's; its Contact persons and Users are named as an Interaction's are.
+  description: "What to do",
+  dueDate: "Due date",
+  interactionId: "After Interaction",
+  done: "Done",
 };
 
 const KIND_LABELS: Record<HistoryKind, string> = {
@@ -54,11 +60,15 @@ const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long" });
 const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
 /**
- * The History of a Company, a Contact person or an Interaction, newest first, with older changes
- * on request.
+ * The History of a Company, a Contact person, an Interaction or a Follow-up, newest first, with
+ * older changes on request.
  */
 export function HistoryList(
-  props: { companyId: string } | { contactPersonId: string } | { interactionId: string },
+  props:
+    | { companyId: string }
+    | { contactPersonId: string }
+    | { interactionId: string }
+    | { followUpId: string },
 ): ReactElement {
   const history = useInfiniteQuery({
     queryKey:
@@ -66,14 +76,19 @@ export function HistoryList(
         ? ["history", "company", props.companyId]
         : "contactPersonId" in props
           ? ["history", "contact-person", props.contactPersonId]
-          : ["history", "interaction", props.interactionId],
+          : "interactionId" in props
+            ? ["history", "interaction", props.interactionId]
+            : ["history", "follow-up", props.followUpId],
     queryFn: ({ pageParam, signal }) => {
       const params = { limit: PAGE_SIZE, offset: pageParam };
       if ("companyId" in props) return api.companyHistory(props.companyId, params, signal);
       if ("contactPersonId" in props) {
         return api.contactPersonHistory(props.contactPersonId, params, signal);
       }
-      return api.interactionHistory(props.interactionId, params, signal);
+      if ("interactionId" in props) {
+        return api.interactionHistory(props.interactionId, params, signal);
+      }
+      return api.followUpHistory(props.followUpId, params, signal);
     },
     initialPageParam: 0,
     getNextPageParam: nextOffset,
@@ -127,7 +142,7 @@ function HistoryItem({
     if (field === "companyId") return companyName(text);
     if (text === null) return "–";
     if (field === RELATIONSHIPS_HISTORY_FIELD) return relationshipLabel(text) ?? text;
-    return interactionFieldValue(field, text) ?? text;
+    return interactionFieldValue(field, text) ?? followUpFieldValue(field, text) ?? text;
   };
 
   // A restore into another Company is one entry: "Restored, into Initech (was Globex)".

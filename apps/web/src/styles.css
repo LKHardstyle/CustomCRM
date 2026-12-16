@@ -261,3 +261,21 @@ td {
 .filter .checkbox {
   display: inline-block;
 }
+
+.follow-ups {
+  list-style: none;
+  padding: 0;
+}
+
+.follow-ups h3 {
+  margin: 0 0 0.25rem;
+}
+
+/* Overdue by the viewer's own date: its day has passed and it is not Done. */
+.follow-ups .overdue {
+  border-left: 4px solid #b42318;
+}
+
+.follow-ups .badge {
+  margin-left: 0.5rem;
+}

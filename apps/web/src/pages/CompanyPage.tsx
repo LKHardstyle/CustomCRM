@@ -8,6 +8,7 @@ import { CompanyForm } from "../components/CompanyForm.tsx";
 import { CompanyPicker } from "../components/CompanyPicker.tsx";
 import { ContactPersonForm } from "../components/ContactPersonForm.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
+import { FollowUpList } from "../components/FollowUpList.tsx";
 import { HistoryList } from "../components/HistoryList.tsx";
 import { InteractionList } from "../components/InteractionList.tsx";
 import { noteBody } from "../components/NoteField.tsx";
@@ -136,6 +137,12 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
             label: "Interactions",
             content: () => (
               <InteractionList of="company" company={{ id: company.id, name: company.name }} />
+            ),
+          },
+          {
+            label: "Follow-ups",
+            content: () => (
+              <FollowUpList of="company" company={{ id: company.id, name: company.name }} />
             ),
           },
           { label: "History", content: () => <HistoryList companyId={company.id} /> },

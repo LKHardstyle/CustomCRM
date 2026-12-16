@@ -16,24 +16,31 @@ import type { Database, Db } from "../db/database.ts";
 
 /** The record a History entry belongs to. */
 export type HistoryRecord =
-  { companyId: string } | { contactPersonId: string } | { interactionId: string };
+  | { companyId: string }
+  | { contactPersonId: string }
+  | { interactionId: string }
+  | { followUpId: string };
 
 /** The record's id in each of the History table's record columns: one set, the others null. */
 function recordColumns(record: HistoryRecord): {
   company_id: string | null;
   contact_person_id: string | null;
   interaction_id: string | null;
+  follow_up_id: string | null;
 } {
   return {
     company_id: "companyId" in record ? record.companyId : null,
     contact_person_id: "contactPersonId" in record ? record.contactPersonId : null,
     interaction_id: "interactionId" in record ? record.interactionId : null,
+    follow_up_id: "followUpId" in record ? record.followUpId : null,
   };
 }
 
 /** The migration that started each record's History; when it ran is when that History starts. */
 function historyMigration(record: HistoryRecord): string {
-  return "interactionId" in record ? "0008_interaction_history.sql" : "0004_history.sql";
+  if ("interactionId" in record) return "0008_interaction_history.sql";
+  if ("followUpId" in record) return "0013_follow_ups.sql";
+  return "0004_history.sql";
 }
 
 /**
@@ -119,7 +126,8 @@ export async function readHistory(
     if ("contactPersonId" in record) {
       return eb("h.contact_person_id", "=", record.contactPersonId);
     }
-    return eb("h.interaction_id", "=", record.interactionId);
+    if ("interactionId" in record) return eb("h.interaction_id", "=", record.interactionId);
+    return eb("h.follow_up_id", "=", record.followUpId);
   });
 
   const [rows, count, started] = await Promise.all([

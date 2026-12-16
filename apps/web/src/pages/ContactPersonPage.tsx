@@ -4,11 +4,15 @@ import { Link } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { api, isApiProblem } from "../api.ts";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
+import { FollowUpList } from "../components/FollowUpList.tsx";
 import { HistoryList } from "../components/HistoryList.tsx";
 import { InteractionList } from "../components/InteractionList.tsx";
 import { Tabs } from "../components/Tabs.tsx";
 
-/** A Contact person's own page: their details, their Interactions and their History. */
+/**
+ * A Contact person's own page: their details, their Interactions, their Follow-ups and their
+ * History.
+ */
 export function ContactPersonPage({ contactPersonId }: { contactPersonId: string }): ReactElement {
   const contactPerson = useQuery({
     queryKey: ["contact-person", contactPersonId],
@@ -80,6 +84,16 @@ function ContactPersonDetails({ contactPerson }: { contactPerson: ContactPerson 
             label: "Interactions",
             content: () => (
               <InteractionList
+                of="contact-person"
+                contactPerson={contactPerson}
+                company={{ id: contactPerson.companyId, name: company.data?.name }}
+              />
+            ),
+          },
+          {
+            label: "Follow-ups",
+            content: () => (
+              <FollowUpList
                 of="contact-person"
                 contactPerson={contactPerson}
                 company={{ id: contactPerson.companyId, name: company.data?.name }}
