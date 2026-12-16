@@ -1,4 +1,9 @@
-import { RELATIONSHIPS, type HistoryChange, type Relationship } from "@customcrm/shared";
+import {
+  RELATIONSHIPS,
+  RELATIONSHIPS_HISTORY_FIELD,
+  type HistoryChange,
+  type Relationship,
+} from "@customcrm/shared";
 import type { Transaction } from "kysely";
 import type { Database, Db } from "../db/database.ts";
 
@@ -24,6 +29,18 @@ export async function relationshipsOf(
   return new Map(
     [...found].map(([id, values]) => [id, RELATIONSHIPS.filter((value) => values.has(value))]),
   );
+}
+
+/** These Companies' rows, each with its Relationships (`relationshipsOf`), in one query. */
+export async function withRelationships<Row extends { id: string }>(
+  db: Db | Transaction<Database>,
+  rows: readonly Row[],
+): Promise<(Row & { relationships: Relationship[] })[]> {
+  const relationships = await relationshipsOf(
+    db,
+    rows.map((row) => row.id),
+  );
+  return rows.map((row) => ({ ...row, relationships: relationships.get(row.id) ?? [] }));
 }
 
 /**
@@ -53,7 +70,7 @@ export async function changeRelationships(
       .execute();
   }
   return [
-    ...removed.map((value) => ({ field: "relationships", old: value, new: null })),
-    ...added.map((value) => ({ field: "relationships", old: null, new: value })),
+    ...removed.map((value) => ({ field: RELATIONSHIPS_HISTORY_FIELD, old: value, new: null })),
+    ...added.map((value) => ({ field: RELATIONSHIPS_HISTORY_FIELD, old: null, new: value })),
   ];
 }
