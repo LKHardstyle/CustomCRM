@@ -22,6 +22,7 @@ import {
   type UpdateObject,
 } from "kysely";
 import type { Actor } from "../auth/actor.ts";
+import { contactPersonErrors, userErrors } from "../contacts/people.ts";
 import { hasAdminPowers, requireAdminPowers, readerHasAdminPowersAt } from "../contacts/owners.ts";
 import type { Database, Db } from "../db/database.ts";
 import {
@@ -363,7 +364,7 @@ export async function restoreInteraction(
     }
     await requireAdminPowers(trx, [company.id], actor);
     // Reloading wouldn't help while its Company is archived, so that is said first.
-    if (company.archived_at !== null) throw companyArchived(company.name);
+    if (company.archived_at !== null) throw companyArchived(company.name, "Interaction");
     if (interaction.version !== version) throw staleVersion();
 
     await trx.updateTable("interactions").set(RESTORED).where("id", "=", id).execute();
@@ -588,61 +589,6 @@ async function checkInput(
     });
   }
   if (errors.length > 0) throw invalidRequest(400, errors);
-}
-
-/**
- * Locks the Contact persons and names each one who is not active or doesn't work there, unless
- * they are among `named`.
- */
-async function contactPersonErrors(
-  trx: Transaction<Database>,
-  company: { id: string; name: string },
-  ids: readonly string[],
-  named: ReadonlySet<string>,
-): Promise<FieldError[]> {
-  const rows = await trx
-    .selectFrom("contact_persons")
-    .select(["id", "company_id", "first_name", "last_name", "archived_at"])
-    .where("id", "in", ids)
-    .forShare()
-    .execute();
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  return ids.flatMap((id, index): FieldError[] => {
-    const path = `/contactPersonIds/${String(index)}`;
-    const row = byId.get(id);
-    if (row === undefined) return [{ path, message: "There is no such Contact person." }];
-    if (named.has(id)) return [];
-    const name = `${row.first_name} ${row.last_name}`;
-    if (row.archived_at !== null) return [{ path, message: `${name} has been archived.` }];
-    if (row.company_id !== company.id) {
-      return [{ path, message: `${name} doesn't work for ${company.name}.` }];
-    }
-    return [];
-  });
-}
-
-/** Locks the Users and names each one who is not active, unless they are among `named`. */
-async function userErrors(
-  trx: Transaction<Database>,
-  ids: readonly string[],
-  named: ReadonlySet<string>,
-): Promise<FieldError[]> {
-  const rows = await trx
-    .selectFrom("users")
-    .select(["id", "display_name", "deactivated_at"])
-    .where("id", "in", ids)
-    .forShare()
-    .execute();
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  return ids.flatMap((id, index): FieldError[] => {
-    const path = `/userIds/${String(index)}`;
-    const row = byId.get(id);
-    if (row === undefined) return [{ path, message: "There is no such User." }];
-    if (row.deactivated_at !== null && !named.has(id)) {
-      return [{ path, message: `${row.display_name} no longer has access.` }];
-    }
-    return [];
-  });
 }
 
 /**
@@ -913,7 +859,14 @@ async function withParticipants(
     db
       .selectFrom("interaction_contact_persons as icp")
       .innerJoin("contact_persons as cp", "cp.id", "icp.contact_person_id")
-      .select(["icp.interaction_id", "cp.id", "cp.first_name", "cp.last_name", "cp.archived_at"])
+      .select([
+        "icp.interaction_id",
+        "cp.id",
+        "cp.first_name",
+        "cp.last_name",
+        "cp.archived_at",
+        "cp.company_id",
+      ])
       .where("icp.interaction_id", "in", ids)
       .orderBy(sql`lower(cp.last_name)`)
       .orderBy(sql`lower(cp.first_name)`)
@@ -939,6 +892,7 @@ async function withParticipants(
         firstName: cp.first_name,
         lastName: cp.last_name,
         archived: cp.archived_at !== null,
+        movedAway: cp.company_id !== row.company_id,
       })),
     users: users
       .filter((user) => user.interaction_id === row.id)

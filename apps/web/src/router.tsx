@@ -12,6 +12,7 @@ import { CompaniesPage } from "./pages/CompaniesPage.tsx";
 import { CompanyPage } from "./pages/CompanyPage.tsx";
 import { ContactPersonPage } from "./pages/ContactPersonPage.tsx";
 import { DevSignInPage } from "./pages/DevSignInPage.tsx";
+import { FollowUpsPage } from "./pages/FollowUpsPage.tsx";
 import { InteractionsPage } from "./pages/InteractionsPage.tsx";
 import { NoAccessPage } from "./pages/NoAccessPage.tsx";
 import { SignedOutPage } from "./pages/SignedOutPage.tsx";
@@ -114,6 +115,17 @@ const unansweredRoute = createRoute({
   },
 });
 
+/** "My Follow-ups": the signed-in User's, or with `user` another User's. */
+const followUpsRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/follow-ups",
+  validateSearch: userSearch,
+  component: function FollowUpsRouteComponent() {
+    const { user } = followUpsRoute.useSearch();
+    return <FollowUpsPage userId={user} />;
+  },
+});
+
 /** Pages that send the User back where they were keep that path in `returnTo`. */
 function returnToSearch(search: Record<string, unknown>): { returnTo?: string } {
   return typeof search["returnTo"] === "string" ? { returnTo: search["returnTo"] } : {};
@@ -165,6 +177,7 @@ const routeTree = rootRoute.addChildren([
     contactPersonRoute,
     interactionsRoute,
     unansweredRoute,
+    followUpsRoute,
     archivedRoute,
   ]),
   devSignInRoute,

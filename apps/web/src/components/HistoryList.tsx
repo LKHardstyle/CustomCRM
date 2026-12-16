@@ -6,40 +6,81 @@ import {
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { api } from "../api.ts";
+import { followUpFieldValue } from "../follow-ups.ts";
 import { interactionFieldValue } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
 import { relationshipLabel } from "../relationships.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 
-/** How History names each field, as the forms label them. */
-const FIELD_LABELS: Record<string, string> = {
-  name: "Name",
-  legalName: "Legal name",
-  vatId: "VAT ID",
-  website: "Website",
-  street: "Street",
-  postalCode: "Postal code",
-  city: "City",
-  countryCode: "Country",
-  // A Company's; each Owner added or removed is a change of its own.
-  owners: "Owner",
-  // A Company's; each Relationship added or removed is a change of its own.
-  [RELATIONSHIPS_HISTORY_FIELD]: "Relationship",
-  companyId: "Company",
-  firstName: "First name",
-  lastName: "Last name",
-  email: "Email",
-  phone: "Phone",
-  jobTitle: "Job title",
-  // An Interaction's; each Contact person or User added or removed is a change of its own.
-  kind: "Kind",
-  direction: "Direction",
-  outcome: "Outcome",
-  happenedAt: "When",
-  summary: "Summary",
-  contactPersons: "Contact person",
-  users: "User",
-  markedAnswered: "Marked answered",
+/** Whose History it is. */
+type RecordKind = "company" | "contact-person" | "interaction" | "follow-up";
+
+/**
+ * How History names and shows each field of each kind of record, as the forms label them. Kept
+ * per kind, so a field name two kinds share can't take the other's label or wording.
+ */
+const FIELDS: Record<
+  RecordKind,
+  {
+    labels: Readonly<Record<string, string>>;
+    value: (field: string, text: string) => string | undefined;
+  }
+> = {
+  company: {
+    labels: {
+      name: "Name",
+      legalName: "Legal name",
+      vatId: "VAT ID",
+      website: "Website",
+      street: "Street",
+      postalCode: "Postal code",
+      city: "City",
+      countryCode: "Country",
+      // Each Owner added or removed is a change of its own.
+      owners: "Owner",
+      // Each Relationship added or removed is a change of its own.
+      [RELATIONSHIPS_HISTORY_FIELD]: "Relationship",
+    },
+    value: (field, text) =>
+      field === RELATIONSHIPS_HISTORY_FIELD ? relationshipLabel(text) : undefined,
+  },
+  "contact-person": {
+    labels: {
+      companyId: "Company",
+      firstName: "First name",
+      lastName: "Last name",
+      email: "Email",
+      phone: "Phone",
+      jobTitle: "Job title",
+    },
+    value: () => undefined,
+  },
+  interaction: {
+    // Each Contact person or User added or removed is a change of its own.
+    labels: {
+      kind: "Kind",
+      direction: "Direction",
+      outcome: "Outcome",
+      happenedAt: "When",
+      summary: "Summary",
+      contactPersons: "Contact person",
+      users: "User",
+      markedAnswered: "Marked answered",
+    },
+    value: interactionFieldValue,
+  },
+  "follow-up": {
+    // Its Contact persons and Users are named as an Interaction's are.
+    labels: {
+      description: "What to do",
+      dueDate: "Due date",
+      contactPersons: "Contact person",
+      users: "User",
+      interactionId: "After Interaction",
+      done: "Done",
+    },
+    value: followUpFieldValue,
+  },
 };
 
 const KIND_LABELS: Record<HistoryKind, string> = {
@@ -54,26 +95,38 @@ const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long" });
 const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
 /**
- * The History of a Company, a Contact person or an Interaction, newest first, with older changes
- * on request.
+ * The History of a Company, a Contact person, an Interaction or a Follow-up, newest first, with
+ * older changes on request.
  */
 export function HistoryList(
-  props: { companyId: string } | { contactPersonId: string } | { interactionId: string },
+  props:
+    | { companyId: string }
+    | { contactPersonId: string }
+    | { interactionId: string }
+    | { followUpId: string },
 ): ReactElement {
+  const [of, id]: [RecordKind, string] =
+    "companyId" in props
+      ? ["company", props.companyId]
+      : "contactPersonId" in props
+        ? ["contact-person", props.contactPersonId]
+        : "interactionId" in props
+          ? ["interaction", props.interactionId]
+          : ["follow-up", props.followUpId];
   const history = useInfiniteQuery({
-    queryKey:
-      "companyId" in props
-        ? ["history", "company", props.companyId]
-        : "contactPersonId" in props
-          ? ["history", "contact-person", props.contactPersonId]
-          : ["history", "interaction", props.interactionId],
+    queryKey: ["history", of, id],
     queryFn: ({ pageParam, signal }) => {
       const params = { limit: PAGE_SIZE, offset: pageParam };
-      if ("companyId" in props) return api.companyHistory(props.companyId, params, signal);
-      if ("contactPersonId" in props) {
-        return api.contactPersonHistory(props.contactPersonId, params, signal);
+      switch (of) {
+        case "company":
+          return api.companyHistory(id, params, signal);
+        case "contact-person":
+          return api.contactPersonHistory(id, params, signal);
+        case "interaction":
+          return api.interactionHistory(id, params, signal);
+        case "follow-up":
+          return api.followUpHistory(id, params, signal);
       }
-      return api.interactionHistory(props.interactionId, params, signal);
     },
     initialPageParam: 0,
     getNextPageParam: nextOffset,
@@ -92,7 +145,7 @@ export function HistoryList(
         {pages
           .flatMap((page) => page.items)
           .map((entry) => (
-            <HistoryItem key={entry.id} entry={entry} companyNames={companyNames} />
+            <HistoryItem key={entry.id} of={of} entry={entry} companyNames={companyNames} />
           ))}
       </ol>
       {history.hasNextPage ? (
@@ -115,19 +168,21 @@ export function HistoryList(
 }
 
 function HistoryItem({
+  of,
   entry,
   companyNames,
 }: {
+  of: RecordKind;
   entry: HistoryEntry;
   companyNames: Readonly<Record<string, string>>;
 }): ReactElement {
   const companyName = (id: string | null): string =>
     id === null ? "–" : (companyNames[id] ?? "an unknown Company");
   const value = (field: string, text: string | null): string => {
+    // A Contact person's move, or a restore into another Company.
     if (field === "companyId") return companyName(text);
     if (text === null) return "–";
-    if (field === RELATIONSHIPS_HISTORY_FIELD) return relationshipLabel(text) ?? text;
-    return interactionFieldValue(field, text) ?? text;
+    return FIELDS[of].value(field, text) ?? text;
   };
 
   // A restore into another Company is one entry: "Restored, into Initech (was Globex)".
@@ -170,7 +225,7 @@ function HistoryItem({
             {entry.changes.map((change, index) => (
               // A field can change more than once in an entry: each person added or removed.
               <tr key={index}>
-                <th scope="row">{FIELD_LABELS[change.field] ?? change.field}</th>
+                <th scope="row">{FIELDS[of].labels[change.field] ?? change.field}</th>
                 <td>{value(change.field, change.old)}</td>
                 <td>{value(change.field, change.new)}</td>
               </tr>

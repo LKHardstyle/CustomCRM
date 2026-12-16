@@ -26,7 +26,7 @@ export interface ContactPersonName {
   lastName: string;
 }
 
-const fullName = (cp: ContactPersonName): string => `${cp.firstName} ${cp.lastName}`;
+export const fullName = (cp: ContactPersonName): string => `${cp.firstName} ${cp.lastName}`;
 
 /** A moment as a datetime-local field shows it: the viewer's local time, to the minute. */
 function localMinute(date: Date): string {
@@ -70,7 +70,7 @@ function check(values: Values, now: Date): FieldErrors {
 }
 
 /** How the dialog names a User who took part, marked if they have lost access since. */
-const userName = (user: { displayName: string; deactivated: boolean }): string =>
+export const userName = (user: { displayName: string; deactivated: boolean }): string =>
   user.deactivated ? `${user.displayName} (no longer has access)` : user.displayName;
 
 /** The values of an Interaction as the form holds them. */
@@ -95,15 +95,17 @@ function valuesOf(interaction: Interaction): Values {
  * Logs an Interaction with a Company, or edits one (`editing`). When logging, the signed-in User
  * is ticked as taking part, and so are `contactPersons` (the Contact person whose page it was
  * opened from). When editing, everything is filled in as it is, people archived or Deactivated
- * since included: they may stay. The Company never changes.
+ * since included: they may stay. The Company never changes. `onLogged` hears of a new one.
  */
 export function InteractionDialog({
   company,
   onClose,
+  onLogged,
   ...mode
 }: {
   company: { id: string; name: string | undefined };
   onClose: () => void;
+  onLogged?: (interaction: Interaction) => void;
 } & ({ contactPersons: readonly ContactPersonName[] } | { editing: Interaction })): ReactElement {
   const queryClient = useQueryClient();
   const me = useSignedInUser();
@@ -137,11 +139,12 @@ export function InteractionDialog({
       "log" in change
         ? api.logInteraction(company.id, change.log)
         : api.updateInteraction(change.id, change.edit),
-    onSuccess: async () => {
+    onSuccess: async (saved, change) => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["interactions"] }),
         queryClient.invalidateQueries({ queryKey: ["history", "interaction"] }),
       ]);
+      if ("log" in change) onLogged?.(saved);
       onClose();
     },
     onError: (error) => {
@@ -318,16 +321,18 @@ const CONTACT_PERSONS_LISTED = 100;
  * The Contact persons of the Company to tick, searchable, so any of them can be found however
  * many there are. Those ticked stay listed, ticked, whatever the search finds.
  */
-function ContactPersonChoice({
+export function ContactPersonChoice({
   companyId,
   ticked,
   onToggle,
   error,
+  legend = "Contact persons *",
 }: {
   companyId: string;
   ticked: ReadonlyMap<string, string>;
   onToggle: (id: string, name: string) => void;
   error: string | undefined;
+  legend?: string;
 }): ReactElement {
   const [search, setSearch] = useState("");
   const debounced = useDebounced(search.trim());
@@ -345,7 +350,7 @@ function ContactPersonChoice({
   const tickedNotFound = [...ticked].filter(([id]) => !foundIds.has(id));
 
   return (
-    <Checkboxes legend="Contact persons *" error={error}>
+    <Checkboxes legend={legend} error={error}>
       <input
         type="search"
         aria-label="Find a Contact person"
@@ -417,7 +422,7 @@ function Select({
   );
 }
 
-function Checkboxes({
+export function Checkboxes({
   legend,
   error,
   children,
@@ -440,7 +445,7 @@ function Checkboxes({
   );
 }
 
-function Checkbox({
+export function Checkbox({
   label,
   checked,
   onChange,

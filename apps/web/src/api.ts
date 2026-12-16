@@ -4,11 +4,15 @@ import {
   IDLE_EXPIRES_IN_HEADER,
   archivedCompanyPageSchema,
   archivedContactPersonPageSchema,
+  archivedFollowUpPageSchema,
   archivedInteractionPageSchema,
   companyPageSchema,
   companySchema,
   contactPersonPageSchema,
   contactPersonSchema,
+  followUpCountSchema,
+  followUpPageSchema,
+  followUpSchema,
   healthSchema,
   historyPageSchema,
   interactionPageSchema,
@@ -22,6 +26,8 @@ import {
   type Archive,
   type ArchivedCompanyPage,
   type ArchivedContactPersonPage,
+  type ArchivedFollowUpPage,
+  type ArchivedFollowUpQuery,
   type ArchivedInteractionPage,
   type Company,
   type CompanyCreate,
@@ -34,6 +40,14 @@ import {
   type ContactPersonPage,
   type ContactPersonRestore,
   type ContactPersonUpdate,
+  type FollowUp,
+  type FollowUpArchive,
+  type FollowUpCount,
+  type FollowUpCountQuery,
+  type FollowUpCreate,
+  type FollowUpPage,
+  type FollowUpQuery,
+  type FollowUpUpdate,
   type Health,
   type HistoryPage,
   type HistoryQuery,
@@ -165,7 +179,14 @@ async function request<T extends z.ZodType>(
  * is sent as the parameter repeated, once per item.
  */
 function query(
-  params: ListQuery | CompanyListQuery | HistoryQuery | UserChoiceQuery | UnansweredQuery,
+  params:
+    | ListQuery
+    | CompanyListQuery
+    | HistoryQuery
+    | UserChoiceQuery
+    | UnansweredQuery
+    | FollowUpQuery
+    | FollowUpCountQuery,
 ): string {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(params)) {
@@ -312,6 +333,58 @@ export const api = {
   listUsers: (params: UserChoiceQuery, signal?: AbortSignal): Promise<UserChoiceList> =>
     request(userChoiceListSchema, `/users${query(params)}`, { signal }),
 
+  planFollowUp: (companyId: string, body: FollowUpCreate): Promise<FollowUp> =>
+    request(followUpSchema, `/companies/${encodeURIComponent(companyId)}/follow-ups`, {
+      method: "POST",
+      body,
+    }),
+  /** Marks it Done (`done`) or undoes that, or edits it. */
+  updateFollowUp: (id: string, body: FollowUpUpdate): Promise<FollowUp> =>
+    request(followUpSchema, `/follow-ups/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+  companyFollowUps: (
+    id: string,
+    params: FollowUpQuery,
+    signal?: AbortSignal,
+  ): Promise<FollowUpPage> =>
+    request(followUpPageSchema, `/companies/${encodeURIComponent(id)}/follow-ups${query(params)}`, {
+      signal,
+    }),
+  contactPersonFollowUps: (
+    id: string,
+    params: FollowUpQuery,
+    signal?: AbortSignal,
+  ): Promise<FollowUpPage> =>
+    request(
+      followUpPageSchema,
+      `/contact-persons/${encodeURIComponent(id)}/follow-ups${query(params)}`,
+      { signal },
+    ),
+  interactionFollowUps: (
+    id: string,
+    params: FollowUpQuery,
+    signal?: AbortSignal,
+  ): Promise<FollowUpPage> =>
+    request(
+      followUpPageSchema,
+      `/interactions/${encodeURIComponent(id)}/follow-ups${query(params)}`,
+      { signal },
+    ),
+  userFollowUps: (
+    userId: string,
+    params: FollowUpQuery,
+    signal?: AbortSignal,
+  ): Promise<FollowUpPage> =>
+    request(followUpPageSchema, `/users/${encodeURIComponent(userId)}/follow-ups${query(params)}`, {
+      signal,
+    }),
+  /** The signed-in User's not Done and due on or before `today`, the browser's local date. */
+  followUpCount: (params: FollowUpCountQuery, signal?: AbortSignal): Promise<FollowUpCount> =>
+    request(followUpCountSchema, `/follow-ups/count${query(params)}`, { signal }),
+  followUpHistory: (id: string, params: HistoryQuery, signal?: AbortSignal): Promise<HistoryPage> =>
+    request(historyPageSchema, `/follow-ups/${encodeURIComponent(id)}/history${query(params)}`, {
+      signal,
+    }),
+
   listArchivedCompanies: (params: ListQuery, signal?: AbortSignal): Promise<ArchivedCompanyPage> =>
     request(archivedCompanyPageSchema, `/archived/companies${query(params)}`, { signal }),
   listArchivedContactPersons: (
@@ -334,6 +407,22 @@ export const api = {
   /** Refused (`company-archived`) while its Company is archived. */
   restoreInteraction: (id: string, body: InteractionArchive): Promise<Interaction> =>
     request(interactionSchema, `/interactions/${encodeURIComponent(id)}/restore`, {
+      method: "POST",
+      body,
+    }),
+  listArchivedFollowUps: (
+    params: ArchivedFollowUpQuery,
+    signal?: AbortSignal,
+  ): Promise<ArchivedFollowUpPage> =>
+    request(archivedFollowUpPageSchema, `/archived/follow-ups${query(params)}`, { signal }),
+  archiveFollowUp: (id: string, body: FollowUpArchive): Promise<null> =>
+    request(noContent, `/follow-ups/${encodeURIComponent(id)}/archive`, {
+      method: "POST",
+      body,
+    }),
+  /** Refused (`company-archived`) while its Company is archived. */
+  restoreFollowUp: (id: string, body: FollowUpArchive): Promise<FollowUp> =>
+    request(followUpSchema, `/follow-ups/${encodeURIComponent(id)}/restore`, {
       method: "POST",
       body,
     }),

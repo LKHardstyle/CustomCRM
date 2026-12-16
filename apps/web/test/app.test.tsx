@@ -3,9 +3,12 @@ import {
   problemType,
   type ArchivedCompany,
   type ArchivedContactPerson,
+  type ArchivedFollowUp,
   type ArchivedInteraction,
   type Company,
   type ContactPerson,
+  type FollowUp,
+  type FollowUpPage,
   type HistoryEntry,
   type HistoryPage,
   type Interaction,
@@ -90,6 +93,17 @@ function problem(
 let calls: { method: string; path: string; search: string; body: unknown; headers: Headers }[];
 let leave: ReturnType<typeof vi.fn<(url: string) => void>>;
 
+/**
+ * Unless a test says otherwise, there are no Follow-ups: every list of them is empty, and so is
+ * the navigation count.
+ */
+function noFollowUps(method: string, path: string): Handler | undefined {
+  if (method !== "GET") return undefined;
+  if (path === "/api/follow-ups/count") return () => Response.json({ count: 0 });
+  if (path.endsWith("/follow-ups")) return () => Response.json({ items: [], total: 0 });
+  return undefined;
+}
+
 /** Stubs the API. Unless a test says otherwise, Ada is signed in as an Admin. */
 function mockApi(handlers: Record<string, Handler>): void {
   const all: Record<string, Handler> = {
@@ -108,7 +122,7 @@ function mockApi(handlers: Record<string, Handler>): void {
         body: typeof init.body === "string" ? JSON.parse(init.body) : undefined,
         headers: new Headers(init.headers),
       });
-      const handler = all[`${method} ${url.pathname}`];
+      const handler = all[`${method} ${url.pathname}`] ?? noFollowUps(method, url.pathname);
       return Promise.resolve(handler === undefined ? problem("not-found") : handler(url, init));
     }),
   );
@@ -977,7 +991,13 @@ describe("Interactions", () => {
     id: crypto.randomUUID(),
     company: { id: COMPANY.id, name: COMPANY.name },
     contactPersons: [
-      { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+      {
+        id: CONTACT_PERSON.id,
+        firstName: "Ada",
+        lastName: "Lovelace",
+        archived: false,
+        movedAway: false,
+      },
     ],
     users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
     kind: "call",
@@ -1013,8 +1033,14 @@ describe("Interactions", () => {
               kind: "meeting",
               direction: "incoming",
               contactPersons: [
-                { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
-                { ...TOM, archived: true },
+                {
+                  id: CONTACT_PERSON.id,
+                  firstName: "Ada",
+                  lastName: "Lovelace",
+                  archived: false,
+                  movedAway: false,
+                },
+                { ...TOM, archived: true, movedAway: false },
               ],
               users: [
                 { id: ADA.id, displayName: ADA.displayName, deactivated: false },
@@ -1326,8 +1352,14 @@ describe("Interactions", () => {
     const ours = interaction({
       id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
       contactPersons: [
-        { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
-        { ...TOM, archived: true },
+        {
+          id: CONTACT_PERSON.id,
+          firstName: "Ada",
+          lastName: "Lovelace",
+          archived: false,
+          movedAway: false,
+        },
+        { ...TOM, archived: true, movedAway: false },
       ],
       users: [
         { id: ADA.id, displayName: ADA.displayName, deactivated: false },
@@ -1700,7 +1732,13 @@ describe("Unanswered page", () => {
     id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
     company: { id: COMPANY.id, name: COMPANY.name },
     contactPersons: [
-      { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+      {
+        id: CONTACT_PERSON.id,
+        firstName: "Ada",
+        lastName: "Lovelace",
+        archived: false,
+        movedAway: false,
+      },
     ],
     users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
     kind: "email",
@@ -1778,7 +1816,13 @@ describe("My Interactions", () => {
     id: crypto.randomUUID(),
     company: { id: COMPANY.id, name: COMPANY.name },
     contactPersons: [
-      { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+      {
+        id: CONTACT_PERSON.id,
+        firstName: "Ada",
+        lastName: "Lovelace",
+        archived: false,
+        movedAway: false,
+      },
     ],
     users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
     kind: "call",
@@ -2085,7 +2129,13 @@ describe("Archived view", () => {
       id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
       company: { id: COMPANY.id, name: "Acme GmbH", archived: false },
       contactPersons: [
-        { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace", archived: false },
+        {
+          id: CONTACT_PERSON.id,
+          firstName: "Ada",
+          lastName: "Lovelace",
+          archived: false,
+          movedAway: false,
+        },
       ],
       users: [{ id: ADA.id, displayName: "Ben Bauer", deactivated: false }],
       kind: "call",
@@ -2221,6 +2271,110 @@ describe("Archived view", () => {
     });
   });
 
+  describe("Follow-ups", () => {
+    const ARCHIVED_FOLLOW_UP: ArchivedFollowUp = {
+      id: "abababab-abab-4bab-8bab-abababababab",
+      company: { id: COMPANY.id, name: "Acme GmbH", archived: false },
+      contactPersons: [],
+      users: [{ id: ADA.id, displayName: "Ada Lovelace", deactivated: false }],
+      description: "Send the contract",
+      dueDate: "2026-12-10",
+      interaction: null,
+      createdBy: { id: ADA.id, displayName: "Ada Lovelace", deactivated: false },
+      done: null,
+      createdAt: "2026-12-02T09:05:00.000Z",
+      updatedAt: "2026-12-08T09:00:00.000Z",
+      version: 2,
+      archivedAt: "2026-12-08T09:00:00.000Z",
+      archivedAlongWithCompany: false,
+    };
+
+    async function archivedFollowUp(
+      user: ReturnType<typeof userEvent.setup>,
+    ): Promise<HTMLElement> {
+      await user.click(await screen.findByRole("tab", { name: "Follow-ups" }));
+      const panel = await screen.findByRole("tabpanel", { name: "Follow-ups" });
+      return nth(await within(panel).findAllByRole("listitem"), 0);
+    }
+
+    it("lists archived Follow-ups with their History, and restores one with a note", async () => {
+      mockArchived({
+        "GET /api/archived/follow-ups": () =>
+          Response.json({ items: [ARCHIVED_FOLLOW_UP], total: 1 }),
+        [`GET /api/follow-ups/${ARCHIVED_FOLLOW_UP.id}/history`]: () =>
+          Response.json({
+            startsAt: "2026-12-01T12:00:00.000Z",
+            items: [
+              {
+                id: crypto.randomUUID(),
+                kind: "archived",
+                at: "2026-12-08T09:00:00.000Z",
+                author: { id: ADA.id, displayName: "Grace Hopper", deactivated: false },
+                changes: [],
+                alongWithCompany: null,
+                note: "Planned by mistake.",
+                contactPersons: [],
+              },
+            ],
+            total: 1,
+            companyNames: {},
+          }),
+        [`POST /api/follow-ups/${ARCHIVED_FOLLOW_UP.id}/restore`]: () =>
+          Response.json({ ...ARCHIVED_FOLLOW_UP, version: 3 }),
+      });
+      renderAt("/archived");
+      const user = userEvent.setup();
+      const row = await archivedFollowUp(user);
+      expect(row.textContent).toContain("Send the contract");
+      expect(row.textContent).toContain("Due 10 Dec 2026 · Ada Lovelace → Acme GmbH");
+      expect(row.textContent).toContain("archived 8 Dec 2026, 10:00");
+
+      await user.click(within(row).getByRole("button", { name: "History" }));
+      expect(await within(row).findByText("Archived by Grace Hopper")).toBeDefined();
+      expect(within(row).getByText("Planned by mistake.")).toBeDefined();
+
+      await user.click(within(row).getByRole("button", { name: "Restore" }));
+      const dialog = screen.getByRole("dialog", { name: "Restore this Follow-up?" });
+      await user.type(within(dialog).getByRole("textbox", { name: "Note (optional)" }), "Needed.");
+      await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+
+      expect((await screen.findByRole("status")).textContent).toContain(
+        "The Follow-up was restored",
+      );
+      expect(calls.find((c) => c.method === "POST")).toMatchObject({
+        path: `/api/follow-ups/${ARCHIVED_FOLLOW_UP.id}/restore`,
+        body: { version: 2, note: "Needed." },
+      });
+    });
+
+    it("shows which went along with their Company, and sends to restore that first", async () => {
+      mockArchived({
+        "GET /api/archived/follow-ups": () =>
+          Response.json({
+            items: [
+              {
+                ...ARCHIVED_FOLLOW_UP,
+                company: { ...ARCHIVED_FOLLOW_UP.company, archived: true },
+                archivedAlongWithCompany: true,
+              },
+            ],
+            total: 1,
+          }),
+      });
+      renderAt("/archived");
+      const user = userEvent.setup();
+      const row = await archivedFollowUp(user);
+      expect(row.textContent).toContain("archived along with Acme GmbH");
+      await user.click(within(row).getByRole("button", { name: "Restore" }));
+
+      const dialog = screen.getByRole("dialog", { name: "Restore this Follow-up" });
+      expect(dialog.textContent).toContain(
+        "Acme GmbH is archived. Restore Acme GmbH first: the Follow-ups archived along with it come back with it.",
+      );
+      expect(within(dialog).queryByRole("button", { name: "Restore" })).toBeNull();
+    });
+  });
+
   it("is linked for a Member who owns a Company, even an archived one, with Restore buttons", async () => {
     mockArchived({
       "GET /api/auth/me": () =>
@@ -2252,6 +2406,588 @@ describe("Archived view", () => {
 });
 
 const unauthorized: Handler = () => problem("no-session");
+
+describe("Follow-ups", () => {
+  const BEN = { id: "77777777-7777-4777-8777-777777777777", displayName: "Ben Bauer" };
+  const INTERACTION_ID = "66666666-6666-4666-8666-666666666666";
+
+  const followUp = (overrides: Partial<FollowUp>): FollowUp => ({
+    id: crypto.randomUUID(),
+    company: { id: COMPANY.id, name: COMPANY.name },
+    contactPersons: [],
+    users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+    description: "Send the contract",
+    dueDate: "2026-12-10",
+    interaction: null,
+    createdBy: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+    done: null,
+    createdAt: "2026-12-02T09:05:00.000Z",
+    updatedAt: "2026-12-02T09:05:00.000Z",
+    version: 1,
+    ...overrides,
+  });
+
+  const page = (items: FollowUp[]): FollowUpPage => ({ items, total: items.length });
+
+  /** The listed Follow-up whose description this is. */
+  const listed = async (description: string): Promise<HTMLElement> => {
+    const heading = await screen.findByRole("heading", { name: new RegExp(description) });
+    const item = heading.closest("li");
+    if (item === null) throw new Error(`${description} is not listed`);
+    return item;
+  };
+
+  const USERS = {
+    "GET /api/users": () =>
+      Response.json({
+        items: [
+          { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+          { ...BEN, deactivated: false },
+        ],
+      }),
+  };
+
+  it("highlights overdue ones by the browser's date, and counts them in the navigation", async () => {
+    // 23:30 UTC on 9 December is already 10 December in Berlin, where the tests view from.
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-09T23:30:00Z"));
+    mockApi({
+      "GET /api/follow-ups/count": () => Response.json({ count: 2 }),
+      [`GET /api/users/${ADA.id}/follow-ups`]: () =>
+        Response.json(
+          page([
+            followUp({ description: "Yesterday's", dueDate: "2026-12-09" }),
+            followUp({ description: "Today's", dueDate: "2026-12-10" }),
+            followUp({ description: "Tomorrow's", dueDate: "2026-12-11" }),
+          ]),
+        ),
+    });
+    renderAt("/follow-ups");
+
+    expect(await screen.findByRole("heading", { name: "My Follow-ups" })).toBeDefined();
+    expect(within(await listed("Yesterday's")).getByText("Overdue")).toBeDefined();
+    expect(within(await listed("Today's")).queryByText("Overdue")).toBeNull();
+    expect(within(await listed("Tomorrow's")).queryByText("Overdue")).toBeNull();
+    // The due date is a calendar day, shown as it is in every time zone.
+    expect(within(await listed("Yesterday's")).getByText(/9 Dec 2026/)).toBeDefined();
+
+    const nav = screen.getByRole("link", { name: /My Follow-ups/ });
+    expect(nav.textContent).toContain("2");
+    expect(calls.find((c) => c.path === "/api/follow-ups/count")?.search).toBe("?today=2026-12-10");
+  });
+
+  it("lists Done ones on request, saying who marked them", async () => {
+    mockApi({
+      [`GET /api/users/${ADA.id}/follow-ups`]: (url) =>
+        Response.json(
+          page(
+            url.searchParams.get("includeDone") === "true"
+              ? [
+                  followUp({
+                    description: "Handled",
+                    dueDate: "2026-12-01",
+                    done: {
+                      by: { ...BEN, deactivated: false },
+                      at: "2026-12-02T10:00:00.000Z",
+                    },
+                  }),
+                ]
+              : [],
+          ),
+        ),
+    });
+    renderAt("/follow-ups");
+    const user = userEvent.setup();
+    expect(await screen.findByText("No Follow-ups to do.")).toBeDefined();
+
+    await user.click(screen.getByRole("checkbox", { name: "Show Done ones" }));
+    const handled = await listed("Handled");
+    expect(within(handled).getByText(/Done by Ben Bauer/)).toBeDefined();
+    expect(within(handled).queryByText("Overdue")).toBeNull();
+  });
+
+  describe("who may change one", () => {
+    const BENS = followUp({
+      description: "Ben's call",
+      users: [{ ...BEN, deactivated: false }],
+    });
+
+    function mockCompany(me: Response): void {
+      mockApi({
+        "GET /api/auth/me": () => me,
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [CONTACT_PERSON], total: 1 }),
+        [`GET /api/companies/${COMPANY.id}/follow-ups`]: () => Response.json(page([BENS])),
+      });
+    }
+
+    async function shown(): Promise<HTMLElement> {
+      await userEvent.setup().click(await screen.findByRole("tab", { name: "Follow-ups" }));
+      return listed("Ben's call");
+    }
+
+    it("shows it read-only to a Member who is not on it and doesn't own its Company", async () => {
+      mockCompany(Response.json(session({ ...ADA, role: "member" })));
+      renderAt(`/companies/${COMPANY.id}`);
+      const item = await shown();
+      expect(within(item).getByRole("button", { name: "History" })).toBeDefined();
+      expect(within(item).queryByRole("button", { name: "Edit" })).toBeNull();
+      expect(within(item).queryByRole("button", { name: "Mark done" })).toBeNull();
+    });
+
+    it("offers an Owner and an Admin to edit it and mark it Done", async () => {
+      mockCompany(Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])));
+      renderAt(`/companies/${COMPANY.id}`);
+      let item = await shown();
+      expect(within(item).getByRole("button", { name: "Edit" })).toBeDefined();
+      expect(within(item).getByRole("button", { name: "Mark done" })).toBeDefined();
+      cleanup();
+
+      mockCompany(Response.json(session()));
+      renderAt(`/companies/${COMPANY.id}`);
+      item = await shown();
+      expect(within(item).getByRole("button", { name: "Mark done" })).toBeDefined();
+    });
+
+    it("marks it Done with the loaded version, and offers to undo that", async () => {
+      let done = false;
+      mockApi({
+        "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/follow-ups`]: () =>
+          Response.json(
+            page([
+              followUp({
+                id: BENS.id,
+                description: "Mine",
+                version: done ? 2 : 1,
+                done: done
+                  ? {
+                      by: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+                      at: "2026-12-09T10:00:00.000Z",
+                    }
+                  : null,
+              }),
+            ]),
+          ),
+        [`PATCH /api/follow-ups/${BENS.id}`]: () => {
+          done = true;
+          return Response.json(followUp({ id: BENS.id, version: 2 }));
+        },
+      });
+      renderAt(`/companies/${COMPANY.id}`);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("tab", { name: "Follow-ups" }));
+      // Done ones are shown here once asked for.
+      await user.click(await screen.findByRole("checkbox", { name: "Show Done ones" }));
+      await user.click(within(await listed("Mine")).getByRole("button", { name: "Mark done" }));
+
+      expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ done: true, version: 1 });
+      expect(
+        await within(await listed("Mine")).findByRole("button", { name: "Undo" }),
+      ).toBeDefined();
+    });
+  });
+
+  it("plans one from an Interaction, with its Contact persons and Users filled in", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-09T10:00:00Z"));
+    const interaction: Interaction = {
+      id: INTERACTION_ID,
+      company: { id: COMPANY.id, name: COMPANY.name },
+      contactPersons: [
+        {
+          id: CONTACT_PERSON.id,
+          firstName: "Ada",
+          lastName: "Lovelace",
+          archived: false,
+          movedAway: false,
+        },
+      ],
+      users: [
+        { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+        { ...BEN, deactivated: false },
+      ],
+      kind: "call",
+      direction: "outgoing",
+      outcome: "reached",
+      happenedAt: "2026-12-08T09:00:00.000Z",
+      summary: null,
+      unanswered: false,
+      markedAnswered: false,
+      createdAt: "2026-12-08T09:05:00.000Z",
+      updatedAt: "2026-12-08T09:05:00.000Z",
+      version: 1,
+    };
+    mockApi({
+      ...USERS,
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
+      [`GET /api/companies/${COMPANY.id}/interactions`]: () =>
+        Response.json({ items: [interaction], total: 1 }),
+      [`POST /api/companies/${COMPANY.id}/follow-ups`]: () =>
+        Response.json(followUp({}), { status: 201 }),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Interactions" }));
+    await user.click(await screen.findByRole("button", { name: "Plan follow-up" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Plan follow-up" });
+    const users = within(dialog).getByRole("group", { name: "Users it is for *" });
+    expect(await within(users).findByRole("checkbox", { name: "Ben Bauer" })).toHaveProperty(
+      "checked",
+      true,
+    );
+    expect(within(users).getByRole("checkbox", { name: "Ada Lovelace" })).toHaveProperty(
+      "checked",
+      true,
+    );
+    const contactPersons = within(dialog).getByRole("group", { name: "Contact persons" });
+    expect(within(contactPersons).getByRole("checkbox", { name: "Ada Lovelace" })).toHaveProperty(
+      "checked",
+      true,
+    );
+    const due = within(dialog).getByLabelText("Due date *");
+    // The date picker starts at the browser's today.
+    expect(due.getAttribute("min")).toBe("2026-12-09");
+    expect(within(dialog).getByText(/After the Call on 8 Dec 2026/)).toBeDefined();
+
+    // The browser checks the description is there.
+    await user.click(within(dialog).getByRole("button", { name: "Plan follow-up" }));
+    expect(within(dialog).getByText("Say what to do.")).toBeDefined();
+
+    const description = within(dialog).getByRole("textbox", { name: "What to do *" });
+    expect(description.getAttribute("maxlength")).toBe("500");
+    await user.type(description, "  Send the offer  ");
+    fireEvent.change(due, { target: { value: "2026-12-12" } });
+    await user.click(within(users).getByRole("checkbox", { name: "Ben Bauer" }));
+    await user.click(within(dialog).getByRole("button", { name: "Plan follow-up" }));
+
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+      description: "Send the offer",
+      dueDate: "2026-12-12",
+      userIds: [ADA.id],
+      contactPersonIds: [CONTACT_PERSON.id],
+      interactionId: INTERACTION_ID,
+    });
+  });
+
+  describe("planned from an Interaction", () => {
+    const TOM = { id: "88888888-8888-4888-8888-888888888888", firstName: "Tom", lastName: "Meier" };
+    const after = (overrides: Partial<Interaction>): Interaction => ({
+      id: INTERACTION_ID,
+      company: { id: COMPANY.id, name: COMPANY.name },
+      contactPersons: [
+        {
+          id: CONTACT_PERSON.id,
+          firstName: "Ada",
+          lastName: "Lovelace",
+          archived: false,
+          movedAway: false,
+        },
+      ],
+      users: [{ ...BEN, deactivated: false }],
+      kind: "call",
+      direction: "outgoing",
+      outcome: "reached",
+      happenedAt: "2026-12-08T09:00:00.000Z",
+      summary: null,
+      unanswered: false,
+      markedAnswered: false,
+      createdAt: "2026-12-08T09:05:00.000Z",
+      updatedAt: "2026-12-08T09:05:00.000Z",
+      version: 1,
+      ...overrides,
+    });
+
+    const planFrom = async (
+      interaction: Interaction,
+      more: Record<string, Handler> = {},
+    ): Promise<HTMLElement> => {
+      mockApi({
+        ...USERS,
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [CONTACT_PERSON], total: 1 }),
+        [`GET /api/companies/${COMPANY.id}/interactions`]: () =>
+          Response.json({ items: [interaction], total: 1 }),
+        ...more,
+      });
+      renderAt(`/companies/${COMPANY.id}`);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("tab", { name: "Interactions" }));
+      await user.click(await screen.findByRole("button", { name: "Plan follow-up" }));
+      return screen.getByRole("dialog", { name: "Plan follow-up" });
+    };
+
+    it("starts with the planner when none of its Users is active any more", async () => {
+      // Ben has lost access, so he isn't offered.
+      const dialog = await planFrom(after({ users: [{ ...BEN, deactivated: true }] }), {
+        "GET /api/users": () =>
+          Response.json({
+            items: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+          }),
+      });
+
+      const users = within(dialog).getByRole("group", { name: "Users it is for *" });
+      expect(await within(users).findByRole("checkbox", { name: "Ada Lovelace" })).toHaveProperty(
+        "checked",
+        true,
+      );
+      expect(within(users).queryByRole("checkbox", { name: /Ben Bauer/ })).toBeNull();
+    });
+
+    it("leaves out Contact persons who have moved to another Company", async () => {
+      const dialog = await planFrom(
+        after({
+          contactPersons: [
+            {
+              id: CONTACT_PERSON.id,
+              firstName: "Ada",
+              lastName: "Lovelace",
+              archived: false,
+              movedAway: false,
+            },
+            { ...TOM, archived: false, movedAway: true },
+          ],
+        }),
+      );
+
+      const contactPersons = within(dialog).getByRole("group", { name: "Contact persons" });
+      expect(
+        await within(contactPersons).findByRole("checkbox", { name: "Ada Lovelace" }),
+      ).toHaveProperty("checked", true);
+      expect(within(contactPersons).queryByRole("checkbox", { name: /Tom Meier/ })).toBeNull();
+    });
+  });
+
+  describe("the Mark done offer", () => {
+    const LOGGED: Interaction = {
+      id: INTERACTION_ID,
+      company: { id: COMPANY.id, name: COMPANY.name },
+      contactPersons: [
+        {
+          id: CONTACT_PERSON.id,
+          firstName: "Ada",
+          lastName: "Lovelace",
+          archived: false,
+          movedAway: false,
+        },
+      ],
+      users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+      kind: "call",
+      direction: "outgoing",
+      outcome: "reached",
+      happenedAt: "2026-12-09T09:00:00.000Z",
+      summary: null,
+      unanswered: false,
+      markedAnswered: false,
+      createdAt: "2026-12-08T09:05:00.000Z",
+      updatedAt: "2026-12-08T09:05:00.000Z",
+      version: 1,
+    };
+
+    /** The Company's Follow-ups as the API lists them: not Done unless Done ones are asked for. */
+    const companyFollowUps =
+      (all: () => FollowUp[]) =>
+      (url: URL): Response =>
+        Response.json(
+          page(
+            url.searchParams.get("includeDone") === "true"
+              ? all()
+              : all().filter((item) => item.done === null),
+          ),
+        );
+
+    const companyPage = (followUps: () => FollowUp[], more: Record<string, Handler> = {}) => {
+      mockApi({
+        ...USERS,
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [CONTACT_PERSON], total: 1 }),
+        [`GET /api/companies/${COMPANY.id}/interactions`]: () =>
+          Response.json({ items: [], total: 0 }),
+        [`GET /api/companies/${COMPANY.id}/follow-ups`]: companyFollowUps(followUps),
+        [`POST /api/companies/${COMPANY.id}/interactions`]: () =>
+          Response.json(LOGGED, { status: 201 }),
+        ...more,
+      });
+      renderAt(`/companies/${COMPANY.id}`);
+    };
+
+    const logInteraction = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(await screen.findByRole("tab", { name: "Interactions" }));
+      await user.click(await screen.findByRole("button", { name: "Log Interaction" }));
+      const dialog = screen.getByRole("dialog", { name: "Log Interaction" });
+      const contactPersons = within(dialog).getByRole("group", { name: "Contact persons *" });
+      await user.click(
+        await within(contactPersons).findByRole("checkbox", { name: "Ada Lovelace" }),
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Log Interaction" }));
+    };
+
+    it("offers Mark done on the User's Follow-ups at that Company after logging an Interaction", async () => {
+      const mine = followUp({ description: "Mine to do" });
+      const bens = followUp({
+        description: "Ben's to do",
+        users: [{ ...BEN, deactivated: false }],
+      });
+      const marked: FollowUp = {
+        ...mine,
+        version: 2,
+        done: {
+          by: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+          at: "2026-12-09T10:00:00.000Z",
+        },
+      };
+      let done = false;
+      companyPage(() => [done ? marked : mine, bens], {
+        [`PATCH /api/follow-ups/${mine.id}`]: () => {
+          done = true;
+          return Response.json(marked);
+        },
+      });
+      const user = userEvent.setup();
+      await logInteraction(user);
+
+      const offer = await screen.findByRole("region", { name: "Your Follow-ups at Acme GmbH" });
+      expect(within(offer).getByText(/Mine to do/)).toBeDefined();
+      expect(within(offer).queryByText(/Ben's to do/)).toBeNull();
+      // Logging an Interaction never marks one Done: the User does.
+      expect(calls.some((c) => c.method === "PATCH")).toBe(false);
+
+      await user.click(within(offer).getByRole("button", { name: "Mark done" }));
+      expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ done: true, version: 1 });
+      // It stays in view, marked Done, so it can be undone.
+      expect(await within(offer).findByRole("button", { name: "Undo" })).toBeDefined();
+      expect(within(offer).getByText(/Done by Ada Lovelace/)).toBeDefined();
+    });
+
+    it("offers them while the Company's Done Follow-ups are shown too", async () => {
+      const mine = followUp({ description: "Mine to do" });
+      const old = followUp({
+        description: "Long done",
+        done: {
+          by: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+          at: "2026-11-01T10:00:00.000Z",
+        },
+      });
+      companyPage(() => [old, mine]);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("tab", { name: "Follow-ups" }));
+      await user.click(await screen.findByRole("checkbox", { name: "Show Done ones" }));
+      expect(await listed("Long done")).toBeDefined();
+
+      await logInteraction(user);
+
+      const offer = await screen.findByRole("region", { name: "Your Follow-ups at Acme GmbH" });
+      expect(within(offer).getByText(/Mine to do/)).toBeDefined();
+      expect(within(offer).queryByText(/Long done/)).toBeNull();
+    });
+  });
+
+  it("shows a Follow-up's History, with Done and due dates in words", async () => {
+    const item = followUp({ description: "Tracked" });
+    mockApi({
+      [`GET /api/users/${ADA.id}/follow-ups`]: () => Response.json(page([item])),
+      [`GET /api/follow-ups/${item.id}/history`]: () =>
+        Response.json({
+          startsAt: "2026-12-01T00:00:00.000Z",
+          total: 1,
+          companyNames: {},
+          items: [
+            {
+              id: crypto.randomUUID(),
+              kind: "edited",
+              at: "2026-12-09T10:00:00.000Z",
+              author: { ...BEN, deactivated: false },
+              changes: [
+                { field: "done", old: "false", new: "true" },
+                { field: "dueDate", old: "2026-12-10", new: "2026-12-12" },
+              ],
+              note: null,
+              alongWithCompany: null,
+              contactPersons: [],
+            },
+          ],
+        } satisfies HistoryPage),
+    });
+    renderAt("/follow-ups");
+    const user = userEvent.setup();
+    await user.click(within(await listed("Tracked")).getByRole("button", { name: "History" }));
+
+    const rows = (await screen.findAllByRole("row")).map((row) => row.textContent);
+    expect(rows).toContain("DoneNoYes");
+    expect(rows).toContain("Due date10 Dec 202612 Dec 2026");
+  });
+  describe("archiving", () => {
+    const MINE = followUp({ description: "Planned by mistake", version: 3 });
+
+    function mockCompany(me: Response, handlers: Record<string, Handler> = {}): void {
+      mockApi({
+        "GET /api/auth/me": () => me,
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [CONTACT_PERSON], total: 1 }),
+        [`GET /api/companies/${COMPANY.id}/follow-ups`]: () => Response.json(page([MINE])),
+        [`POST /api/follow-ups/${MINE.id}/archive`]: () => new Response(null, { status: 204 }),
+        ...handlers,
+      });
+    }
+
+    async function shown(): Promise<HTMLElement> {
+      await userEvent.setup().click(await screen.findByRole("tab", { name: "Follow-ups" }));
+      return listed("Planned by mistake");
+    }
+
+    it("offers an Admin Archive, with an optional note and the loaded version", async () => {
+      mockCompany(Response.json(session()));
+      renderAt(`/companies/${COMPANY.id}`);
+      const user = userEvent.setup();
+      await user.click(within(await shown()).getByRole("button", { name: "Archive" }));
+
+      const dialog = screen.getByRole("dialog", { name: "Archive this Follow-up?" });
+      expect(
+        within(dialog).getByText("Visible to everyone in History. Can't be changed later."),
+      ).toBeDefined();
+      await user.type(
+        within(dialog).getByRole("textbox", { name: "Note (optional)" }),
+        "Planned at the wrong Company.",
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Archive" }));
+
+      await vi.waitFor(() => {
+        expect(calls.find((c) => c.path.endsWith("/archive"))).toMatchObject({
+          path: `/api/follow-ups/${MINE.id}/archive`,
+          body: { version: 3, note: "Planned at the wrong Company." },
+        });
+      });
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+    });
+
+    it("offers an Owner who is a Member Archive on their Company's Follow-ups", async () => {
+      mockCompany(Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])));
+      renderAt(`/companies/${COMPANY.id}`);
+      expect(within(await shown()).getByRole("button", { name: "Archive" })).toBeDefined();
+    });
+
+    it("hides Archive from a Member who isn't an Owner, even one it is for", async () => {
+      mockCompany(Response.json(session({ ...ADA, role: "member" })));
+      renderAt(`/companies/${COMPANY.id}`);
+      const item = await shown();
+      expect(within(item).getByRole("button", { name: "Edit" })).toBeDefined();
+      expect(within(item).queryByRole("button", { name: "Archive" })).toBeNull();
+    });
+  });
+});
 
 describe("signing in", () => {
   it("sends a User without a session to sign in, returning to the page they asked for", async () => {

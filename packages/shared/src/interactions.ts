@@ -88,6 +88,8 @@ export const interactionSchema = z.object({
       firstName: z.string(),
       lastName: z.string(),
       archived: z.boolean(),
+      /** Whether they work for another Company now. */
+      movedAway: z.boolean(),
     }),
   ),
   /** The Users who took part. */

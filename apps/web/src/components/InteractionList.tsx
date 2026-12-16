@@ -8,6 +8,8 @@ import { nextOffset, PAGE_SIZE } from "../paging.ts";
 import { useMayArchiveAt, useSignedInUser } from "../signedInUser.ts";
 import { ArchiveDialog } from "./ArchiveDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
+import { FollowUpDialog } from "./FollowUpDialog.tsx";
+import { InteractionFollowUps, MarkDoneOffer } from "./FollowUpList.tsx";
 import { HistoryList } from "./HistoryList.tsx";
 import { InteractionDialog, type ContactPersonName } from "./InteractionDialog.tsx";
 import { noteBody } from "./NoteField.tsx";
@@ -18,10 +20,13 @@ import { noteBody } from "./NoteField.tsx";
  * first. On a Company's or Contact person's page there is a button to log one: from a Contact
  * person's page, the new Interaction is with their Company and they are ticked. Each Interaction
  * shows its History on request, and offers to edit it, or mark it answered, to the Users who took
- * part, and to archive it to an Admin or an Owner of its Company.
+ * part, and to archive it to an Admin or an Owner of its Company. Under each are the Follow-ups
+ * planned after it, and anyone may plan one from it. After logging one, the User is offered
+ * Mark done on their Follow-ups at that Company.
  */
 export function InteractionList(props: ListOf): ReactElement {
   const [logging, setLogging] = useState(false);
+  const [offering, setOffering] = useState(false);
   const source = sourceOf(props);
   const { empty, more } = WORDING[props.of];
   const interactions = useInfiniteQuery({
@@ -54,6 +59,17 @@ export function InteractionList(props: ListOf): ReactElement {
           contactPersons={props.of === "contact-person" ? [props.contactPerson] : []}
           onClose={() => {
             setLogging(false);
+          }}
+          onLogged={() => {
+            setOffering(true);
+          }}
+        />
+      ) : null}
+      {offering && ofCompany ? (
+        <MarkDoneOffer
+          company={props.company}
+          onDismiss={() => {
+            setOffering(false);
           }}
         />
       ) : null}
@@ -144,6 +160,7 @@ function InteractionItem({ interaction }: { interaction: Interaction }): ReactEl
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const [planning, setPlanning] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const historyId = useId();
   const heading = interactionHeading(interaction);
@@ -227,6 +244,15 @@ function InteractionItem({ interaction }: { interaction: Interaction }): ReactEl
         <button
           type="button"
           className="secondary"
+          onClick={() => {
+            setPlanning(true);
+          }}
+        >
+          Plan follow-up
+        </button>
+        <button
+          type="button"
+          className="secondary"
           aria-expanded={showHistory}
           aria-controls={historyId}
           onClick={() => {
@@ -255,6 +281,16 @@ function InteractionItem({ interaction }: { interaction: Interaction }): ReactEl
         <div id={historyId}>
           <HistoryList interactionId={interaction.id} />
         </div>
+      ) : null}
+      <InteractionFollowUps interactionId={interaction.id} />
+      {planning ? (
+        <FollowUpDialog
+          company={interaction.company}
+          from={{ interaction }}
+          onClose={() => {
+            setPlanning(false);
+          }}
+        />
       ) : null}
       {archiving ? (
         <ArchiveDialog

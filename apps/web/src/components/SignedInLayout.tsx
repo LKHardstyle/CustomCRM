@@ -1,8 +1,9 @@
 import { roleLabels } from "@customcrm/shared";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useId, type ReactElement } from "react";
 import { api } from "../api.ts";
+import { localDate } from "../follow-ups.ts";
 import { mayUseArchivedView, OwnedCompaniesContext, SignedInUserContext } from "../signedInUser.ts";
 import { useSession } from "../useSession.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
@@ -10,6 +11,30 @@ import { ErrorMessage } from "./ErrorMessage.tsx";
 /** Where sign-in starts; the API brings the User back to `returnTo` afterwards. */
 export function signInUrl(returnTo: string): string {
   return `/api/auth/sign-in?${new URLSearchParams({ returnTo }).toString()}`;
+}
+
+/**
+ * "My Follow-ups", with how many of the signed-in User's are due today or overdue by the browser's
+ * date. Only shown signed in, so it never asks the API without a session.
+ */
+function FollowUpsLink(): ReactElement {
+  const today = localDate(new Date());
+  const count = useQuery({
+    queryKey: ["follow-ups", "count", today],
+    queryFn: ({ signal }) => api.followUpCount({ today }, signal),
+  });
+  const due = count.data?.count ?? 0;
+  return (
+    <Link to="/follow-ups">
+      My Follow-ups
+      {due > 0 ? (
+        <span className="badge" aria-label={`${String(due)} due`}>
+          {" "}
+          {due}
+        </span>
+      ) : null}
+    </Link>
+  );
 }
 
 /** Shown over the page once any request answers 401 after the User was signed in. */
@@ -82,6 +107,7 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
         </Link>
         <Link to="/interactions">My Interactions</Link>
         <Link to="/unanswered">Unanswered</Link>
+        <FollowUpsLink />
         {mayUseArchivedView(user, ownedCompanyIds) ? <Link to="/archived">Archived</Link> : null}
         <span className="who">
           <span>{user.displayName}</span>
