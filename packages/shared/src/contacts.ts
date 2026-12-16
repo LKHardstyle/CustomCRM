@@ -78,6 +78,9 @@ export const relationshipLabels: Record<Relationship, string> = {
   "former-supplier": "Former supplier",
 };
 
+/** The History field a Company's Relationship changes are recorded under, one change per value. */
+export const RELATIONSHIPS_HISTORY_FIELD = "relationships";
+
 /** The Relationships a Company has at most one of, from each group. Partner is in none. */
 export const EXCLUSIVE_RELATIONSHIPS = [
   ["prospect", "customer", "former-customer"],
@@ -254,7 +257,7 @@ export const relationshipFilterSchema = z.union([
   relationshipSchema,
   z.literal(RELATIONSHIP_FILTER_NONE),
 ]);
-export type RelationshipFilter = z.infer<typeof relationshipFilterSchema>;
+export type RelationshipFilterValue = z.infer<typeof relationshipFilterSchema>;
 
 /**
  * The Companies list: a list query, plus `relationship`, repeatable. A Company matches if it has
@@ -269,7 +272,7 @@ export const companyListQuerySchema = listQuerySchema.extend({
 });
 /** What a client sends (as query-string parameters). */
 export interface CompanyListQuery extends ListQuery {
-  relationship?: RelationshipFilter[];
+  relationship?: RelationshipFilterValue[];
 }
 /** What the server works with after validation and normalisation. */
 export type CompanyListQueryData = z.output<typeof companyListQuerySchema>;

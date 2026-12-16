@@ -13,11 +13,36 @@ interface Props {
   error: string | undefined;
 }
 
-const [CUSTOMER_SIDE, SUPPLIER_SIDE] = EXCLUSIVE_RELATIONSHIPS;
+type Group = (typeof EXCLUSIVE_RELATIONSHIPS)[number];
+
+/** How the picker names each group a Company has at most one of, by the group's first value. */
+const GROUP_LABELS: Record<Group[0], string> = {
+  prospect: "As a customer",
+  supplier: "As a supplier",
+};
+
+/** A group shown as radio buttons, or a Relationship in no group shown as a checkbox. */
+type Item = { group: Group } | { single: Relationship };
+
+/** The Relationships in no group: each one is a checkbox of its own. */
+const FREE_STANDING: readonly Relationship[] = RELATIONSHIPS.filter(
+  (r) => !EXCLUSIVE_RELATIONSHIPS.some((group: readonly Relationship[]) => group.includes(r)),
+);
+
+/**
+ * What the picker shows, in the app's fixed order: each group where its first value falls, each
+ * free-standing Relationship where it falls.
+ */
+const ITEMS: readonly Item[] = RELATIONSHIPS.flatMap<Item>((r) => {
+  const group = EXCLUSIVE_RELATIONSHIPS.find((g) => g[0] === r);
+  if (group !== undefined) return [{ group }];
+  return FREE_STANDING.includes(r) ? [{ single: r }] : [];
+});
 
 /**
  * Chooses a Company's Relationships. Each group a Company has at most one of is a set of radio
- * buttons, with "None", so a forbidden combination can't be picked; Partner is a checkbox.
+ * buttons, with "None", so a forbidden combination can't be picked; a Relationship in no group is
+ * a checkbox.
  */
 export function RelationshipPicker({ value, onChange, error }: Props): ReactElement {
   const errorId = useId();
@@ -31,32 +56,35 @@ export function RelationshipPicker({ value, onChange, error }: Props): ReactElem
   return (
     <fieldset className="checkboxes" aria-describedby={error === undefined ? undefined : errorId}>
       <legend>Relationships</legend>
-      <OneOf
-        label="As a customer"
-        group={CUSTOMER_SIDE}
-        value={value}
-        onChange={(chosen) => {
-          onChange(withChoice(CUSTOMER_SIDE, chosen));
-        }}
-      />
-      <label className="checkbox">
-        <input
-          type="checkbox"
-          checked={value.includes("partner")}
-          onChange={(event) => {
-            onChange(withChoice(["partner"], event.target.checked ? "partner" : undefined));
-          }}
-        />{" "}
-        {relationshipLabels.partner}
-      </label>
-      <OneOf
-        label="As a supplier"
-        group={SUPPLIER_SIDE}
-        value={value}
-        onChange={(chosen) => {
-          onChange(withChoice(SUPPLIER_SIDE, chosen));
-        }}
-      />
+      {ITEMS.map((item) => {
+        if ("group" in item) {
+          const { group } = item;
+          return (
+            <OneOf
+              key={group[0]}
+              label={GROUP_LABELS[group[0]]}
+              group={group}
+              value={value}
+              onChange={(chosen) => {
+                onChange(withChoice(group, chosen));
+              }}
+            />
+          );
+        }
+        const { single } = item;
+        return (
+          <label key={single} className="checkbox">
+            <input
+              type="checkbox"
+              checked={value.includes(single)}
+              onChange={(event) => {
+                onChange(withChoice([single], event.target.checked ? single : undefined));
+              }}
+            />{" "}
+            {relationshipLabels[single]}
+          </label>
+        );
+      })}
       {error === undefined ? null : (
         <span id={errorId} className="field-error">
           {error}

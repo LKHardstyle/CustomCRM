@@ -1,4 +1,4 @@
-import type { RelationshipFilter as RelationshipChoice } from "@customcrm/shared";
+import type { RelationshipFilterValue } from "@customcrm/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactElement } from "react";
@@ -16,7 +16,7 @@ export function CompaniesPage(): ReactElement {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
-  const [relationship, setRelationship] = useState<RelationshipChoice[]>([]);
+  const [relationship, setRelationship] = useState<RelationshipFilterValue[]>([]);
   const [offset, setOffset] = useState(0);
   const [creating, setCreating] = useState(false);
   const debouncedSearch = useDebounced(search);

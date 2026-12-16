@@ -44,7 +44,7 @@ import {
   requireAdminPowers,
   readerHasAdminPowersAt,
 } from "./owners.ts";
-import { changeRelationships, relationshipsOf } from "./relationships.ts";
+import { changeRelationships, withRelationships } from "./relationships.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
@@ -210,13 +210,12 @@ async function asCompanies(
   rows: readonly (Selectable<CompaniesTable> & { contact_person_count: number | null })[],
 ): Promise<Company[]> {
   const ids = rows.map((row) => row.id);
-  const [owners, relationships] = await Promise.all([ownersOf(db, ids), relationshipsOf(db, ids)]);
-  return rows.map((row) =>
+  const [owners, related] = await Promise.all([ownersOf(db, ids), withRelationships(db, rows)]);
+  return related.map((row) =>
     toCompany({
       ...row,
       contact_person_count: row.contact_person_count ?? 0,
       owners: owners.get(row.id) ?? [],
-      relationships: relationships.get(row.id) ?? [],
     }),
   );
 }
@@ -886,14 +885,12 @@ export async function listArchivedCompanies(
       .orderBy("c.id")
       .limit(options.limit)
       .offset(options.offset)
-      .execute(),
+      .execute()
+      // Each page's Relationships load while the total is still being counted.
+      .then((page) => withRelationships(db, page)),
     query.select(sql<number>`count(*)::int`.as("total")).executeTakeFirstOrThrow(),
   ]);
 
-  const relationships = await relationshipsOf(
-    db,
-    rows.map((row) => row.id),
-  );
   return {
     items: rows.map((row) => ({
       id: row.id,
@@ -901,7 +898,7 @@ export async function listArchivedCompanies(
       city: row.city,
       archivedAt: archivedAt(row.archived_at),
       contactPersonsAlongWith: row.along_with ?? 0,
-      relationships: relationships.get(row.id) ?? [],
+      relationships: row.relationships,
       version: row.version,
     })),
     total: count.total,

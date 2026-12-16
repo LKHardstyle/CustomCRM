@@ -2,12 +2,12 @@ import {
   RELATIONSHIP_FILTER_NONE,
   RELATIONSHIPS,
   relationshipLabels,
-  type RelationshipFilter as Chosen,
+  type RelationshipFilterValue,
 } from "@customcrm/shared";
 import type { ReactElement } from "react";
 
 /** What the filter offers, in this order: each Relationship, then "Not set". */
-const OPTIONS: readonly { value: Chosen; label: string }[] = [
+const OPTIONS: readonly { value: RelationshipFilterValue; label: string }[] = [
   ...RELATIONSHIPS.map((value) => ({ value, label: relationshipLabels[value] })),
   { value: RELATIONSHIP_FILTER_NONE, label: "Not set" },
 ];
@@ -20,8 +20,8 @@ export function RelationshipFilter({
   value,
   onChange,
 }: {
-  value: readonly Chosen[];
-  onChange: (value: Chosen[]) => void;
+  value: readonly RelationshipFilterValue[];
+  onChange: (value: RelationshipFilterValue[]) => void;
 }): ReactElement {
   return (
     <fieldset className="filter">
