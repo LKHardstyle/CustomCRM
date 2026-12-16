@@ -148,7 +148,6 @@ export const restoreClash = (
     clash,
   });
 
-/** An Interaction can't be restored on its own while its Company is archived. */
 /** Restoring an Interaction or a Follow-up on its own while its Company is archived. */
 export const companyArchived = (
   companyName: string,

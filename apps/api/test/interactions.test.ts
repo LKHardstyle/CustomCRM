@@ -150,7 +150,15 @@ describe.runIf(url)("Interactions API", () => {
     );
     expect(interaction).toMatchObject({
       company: { id: globex.id, name: "Globex" },
-      contactPersons: [{ id: maria.id, firstName: "Maria", lastName: "Schmidt", archived: false }],
+      contactPersons: [
+        {
+          id: maria.id,
+          firstName: "Maria",
+          lastName: "Schmidt",
+          archived: false,
+          movedAway: false,
+        },
+      ],
       users: [{ id: ada.id, displayName: "Ada Lovelace", deactivated: false }],
       kind: "call",
       direction: "outgoing",
@@ -370,7 +378,21 @@ describe.runIf(url)("Interactions API", () => {
     });
     expect(moved.statusCode).toBe(200);
 
-    expect((await list(`/companies/${globex.id}/interactions`)).items).toEqual([before]);
+    // She is still named on it, marked as moved away.
+    expect((await list(`/companies/${globex.id}/interactions`)).items).toEqual([
+      {
+        ...before,
+        contactPersons: [
+          {
+            id: maria.id,
+            firstName: "Maria",
+            lastName: "Schmidt",
+            archived: false,
+            movedAway: true,
+          },
+        ],
+      },
+    ]);
     expect((await list(`/companies/${initech.id}/interactions`)).items).toEqual([]);
     expect((await list(`/contact-persons/${maria.id}/interactions`)).items).toEqual([
       expect.objectContaining({ id: before.id, company: { id: globex.id, name: "Globex" } }),
@@ -405,8 +427,8 @@ describe.runIf(url)("Interactions API", () => {
 
     const [interaction] = (await list(`/companies/${globex.id}/interactions`)).items;
     expect(interaction?.contactPersons).toEqual([
-      { id: tom.id, firstName: "Tom", lastName: "Meier", archived: true },
-      { id: maria.id, firstName: "Maria", lastName: "Schmidt", archived: false },
+      { id: tom.id, firstName: "Tom", lastName: "Meier", archived: true, movedAway: false },
+      { id: maria.id, firstName: "Maria", lastName: "Schmidt", archived: false, movedAway: false },
     ]);
     expect(interaction?.users).toEqual([
       { id: ada.id, displayName: "Ada Lovelace", deactivated: false },

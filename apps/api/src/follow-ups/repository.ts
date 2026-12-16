@@ -16,6 +16,7 @@ import {
 } from "@customcrm/shared";
 import { sql, type Transaction, type UpdateObject } from "kysely";
 import type { Actor } from "../auth/actor.ts";
+import { contactPersonErrors, userErrors } from "../contacts/people.ts";
 import { hasAdminPowers, readerHasAdminPowersAt, requireAdminPowers } from "../contacts/owners.ts";
 import type { Database, Db } from "../db/database.ts";
 import {
@@ -445,63 +446,6 @@ async function checkInput(
     });
   }
   if (errors.length > 0) throw invalidRequest(400, errors);
-}
-
-/**
- * Locks the Contact persons and names each one who is not active or doesn't work there, unless
- * they are kept.
- */
-async function contactPersonErrors(
-  trx: Transaction<Database>,
-  company: Company,
-  ids: readonly string[],
-  kept: ReadonlySet<string>,
-): Promise<FieldError[]> {
-  if (ids.length === 0) return [];
-  const rows = await trx
-    .selectFrom("contact_persons")
-    .select(["id", "company_id", "first_name", "last_name", "archived_at"])
-    .where("id", "in", ids)
-    .forShare()
-    .execute();
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  return ids.flatMap((id, index): FieldError[] => {
-    const path = `/contactPersonIds/${String(index)}`;
-    const row = byId.get(id);
-    if (row === undefined) return [{ path, message: "There is no such Contact person." }];
-    if (kept.has(id)) return [];
-    const name = `${row.first_name} ${row.last_name}`;
-    if (row.archived_at !== null) return [{ path, message: `${name} has been archived.` }];
-    if (row.company_id !== company.id) {
-      return [{ path, message: `${name} doesn't work for ${company.name}.` }];
-    }
-    return [];
-  });
-}
-
-/** Locks the Users and names each one who is not active, unless they are kept. */
-async function userErrors(
-  trx: Transaction<Database>,
-  ids: readonly string[],
-  kept: ReadonlySet<string>,
-): Promise<FieldError[]> {
-  if (ids.length === 0) return [];
-  const rows = await trx
-    .selectFrom("users")
-    .select(["id", "display_name", "deactivated_at"])
-    .where("id", "in", ids)
-    .forShare()
-    .execute();
-  const byId = new Map(rows.map((row) => [row.id, row]));
-  return ids.flatMap((id, index): FieldError[] => {
-    const path = `/userIds/${String(index)}`;
-    const row = byId.get(id);
-    if (row === undefined) return [{ path, message: "There is no such User." }];
-    if (row.deactivated_at !== null && !kept.has(id)) {
-      return [{ path, message: `${row.display_name} no longer has access.` }];
-    }
-    return [];
-  });
 }
 
 /** Locks the Interaction and names it unless it is active and at the Follow-up's Company. */

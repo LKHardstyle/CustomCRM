@@ -19,7 +19,7 @@ An **Interaction** is a call, meeting, email or other contact the team had with 
 - The User logging an Interaction need not be among those who took part. The web app ticks them by default.
 - The Company, its Contact persons and the Users are locked while an Interaction is logged, so none of them can be archived, moved or Deactivated at the same moment.
 - An Interaction stays with its Company when a Contact person moves to another Company, and still shows on that person's page. From then on they can only take part in their new Company's Interactions.
-- A Contact person archived later, or a User Deactivated later, stays named on their Interactions, marked as such (`archived`, `deactivated`).
+- A Contact person archived or moved to another Company later, or a User Deactivated later, stays named on their Interactions, marked as such (`archived`, `movedAway`, `deactivated`). **Plan follow-up** leaves such people out of what it copies, and starts with the planner when none of the Users is left.
 - Every User reads every active Interaction. Archived ones, and their History, are for Admins and the Owners of their Company (see [Archiving and restoring](#archiving-and-restoring)).
 - Logging an Interaction is not a change to its Company or Contact persons, so it doesn't appear in their History. It is the first entry of the Interaction's own History (see [History](#history)).
 

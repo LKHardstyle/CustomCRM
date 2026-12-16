@@ -70,20 +70,27 @@ function valuesOf(followUp: FollowUp): Values {
   };
 }
 
-/** What a new Follow-up starts with: the signed-in User, or a copy of an Interaction's people. */
+/**
+ * What a new Follow-up starts with: the signed-in User, or a copy of an Interaction's people who
+ * may still be added (Contact persons not archived and still at the Company, Users not
+ * Deactivated), with the signed-in User if none of its Users is left.
+ */
 function initialValues(from: PlanFrom, me: { id: string; displayName: string }): Values {
   if ("interaction" in from) {
     const { interaction } = from;
+    const users = interaction.users.filter((user) => !user.deactivated);
     return {
       description: "",
       dueDate: "",
       contactPersons: new Map(
-        interaction.contactPersons.filter((cp) => !cp.archived).map((cp) => [cp.id, fullName(cp)]),
+        interaction.contactPersons
+          .filter((cp) => !cp.archived && !cp.movedAway)
+          .map((cp) => [cp.id, fullName(cp)]),
       ),
       users: new Map(
-        interaction.users
-          .filter((user) => !user.deactivated)
-          .map((user) => [user.id, user.displayName]),
+        users.length === 0
+          ? [[me.id, me.displayName]]
+          : users.map((user) => [user.id, user.displayName]),
       ),
       interaction: {
         id: interaction.id,

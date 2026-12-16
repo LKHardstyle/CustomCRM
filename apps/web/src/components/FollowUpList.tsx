@@ -150,18 +150,23 @@ function useMayChange(followUp: FollowUp): boolean {
   return ownerOrAdmin || followUp.users.some((user) => user.id === me.id);
 }
 
-/** Marks a Follow-up Done, or undoes that, with the version it was loaded at. */
-function useMarkDone(followUp: FollowUp) {
+/**
+ * Marks a Follow-up Done, or undoes that, with the version it was loaded at. `onMarked` gets it
+ * as it is now.
+ */
+function useMarkDone(followUp: FollowUp, onMarked: (marked: FollowUp) => void) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (done: boolean) =>
       api.updateFollowUp(followUp.id, { done, version: followUp.version }),
     // It can leave or join lists, changes the count, and adds to its History.
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: (marked) => {
+      onMarked(marked);
+      return Promise.all([
         queryClient.invalidateQueries({ queryKey: ["follow-ups"] }),
         queryClient.invalidateQueries({ queryKey: ["history", "follow-up"] }),
-      ]),
+      ]);
+    },
     onError: async (err) => {
       // Someone else changed it meanwhile: show it as it is now.
       if (isApiProblem(err, "stale-version") || isApiProblem(err, "not-found")) {
@@ -219,14 +224,21 @@ function useArchive(followUp: FollowUp, onArchived: () => void) {
  * sees it read-only. Admins and its Company's Owners may archive it. Its History is shown on
  * request.
  */
-export function FollowUpItem({ followUp }: { followUp: FollowUp }): ReactElement {
+export function FollowUpItem({
+  followUp,
+  onMarked = () => undefined,
+}: {
+  followUp: FollowUp;
+  /** Told of it as it is after being marked Done or undone here. */
+  onMarked?: (marked: FollowUp) => void;
+}): ReactElement {
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const historyId = useId();
   const mayChange = useMayChange(followUp);
   const mayArchive = useMayArchiveAt(followUp.company.id);
-  const markDone = useMarkDone(followUp);
+  const markDone = useMarkDone(followUp, onMarked);
   const archive = useArchive(followUp, () => {
     setArchiving(false);
   });
@@ -241,9 +253,6 @@ export function FollowUpItem({ followUp }: { followUp: FollowUp }): ReactElement
       <p>
         Due <time dateTime={followUp.dueDate}>{formatDueDate(followUp.dueDate)}</time>
         {overdue ? <span className="badge">Overdue</span> : null}
-        {followUp.done === null && followUp.dueDate === today ? (
-          <span className="badge">Due today</span>
-        ) : null}
         {" · "}
         {followUpPeople(followUp)}
       </p>
@@ -379,7 +388,7 @@ export function InteractionFollowUps({ interactionId }: { interactionId: string 
   );
 }
 
-/** How many of a Company's Follow-ups the offer looks through; the API allows up to 100. */
+/** How many of a Company's Follow-ups that aren't Done the offer looks through; the API allows up to 100. */
 const OFFERED_FROM = 100;
 
 /**
@@ -395,19 +404,24 @@ export function MarkDoneOffer({
   onDismiss: () => void;
 }): ReactElement {
   const me = useSignedInUser();
-  // Kept as offered, so one marked Done stays in view with Undo rather than vanishing.
-  const [offered, setOffered] = useState<readonly string[] | undefined>(undefined);
+  // Those offered, as last seen: one marked Done here leaves the query's list but stays in view
+  // with Undo rather than vanishing.
+  const [offered, setOffered] = useState<readonly FollowUp[] | undefined>(undefined);
   const followUps = useQuery({
-    queryKey: ["follow-ups", "company", company.id, { includeDone: true }],
+    // Its own key: the Company's list keeps pages under ["follow-ups", "company", ...].
+    queryKey: ["follow-ups", "offer", company.id],
     queryFn: ({ signal }) =>
-      api.companyFollowUps(company.id, { includeDone: true, limit: OFFERED_FROM }, signal),
+      api.companyFollowUps(company.id, { includeDone: false, limit: OFFERED_FROM }, signal),
   });
-  const items = followUps.data?.items ?? [];
-  const mine = items.filter((followUp) => followUp.users.some((user) => user.id === me.id));
+  const notDone = followUps.data?.items ?? [];
   if (offered === undefined && followUps.data !== undefined) {
-    setOffered(mine.filter((followUp) => followUp.done === null).map((followUp) => followUp.id));
+    setOffered(notDone.filter((followUp) => followUp.users.some((user) => user.id === me.id)));
   }
-  const shown = mine.filter((followUp) => offered?.includes(followUp.id) === true);
+  // The newer of the two: the list may still hold one from before it was marked here.
+  const shown = (offered ?? []).map((seen) => {
+    const listed = notDone.find((followUp) => followUp.id === seen.id);
+    return listed !== undefined && listed.version >= seen.version ? listed : seen;
+  });
   if (shown.length === 0) return <></>;
   return (
     <section className="card offer" aria-label={`Your Follow-ups at ${company.name ?? "…"}`}>
@@ -415,7 +429,13 @@ export function MarkDoneOffer({
       <p className="muted">Is any of them done now?</p>
       <ol className="follow-ups">
         {shown.map((followUp) => (
-          <FollowUpItem key={followUp.id} followUp={followUp} />
+          <FollowUpItem
+            key={followUp.id}
+            followUp={followUp}
+            onMarked={(marked) => {
+              setOffered((seen) => seen?.map((item) => (item.id === marked.id ? marked : item)));
+            }}
+          />
         ))}
       </ol>
       <button type="button" className="secondary" onClick={onDismiss}>
