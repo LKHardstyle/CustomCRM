@@ -17,6 +17,7 @@ import { Tabs } from "../components/Tabs.tsx";
 import { failureMessage } from "../forms.ts";
 import { interactionHeading } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
+import { relationshipNames } from "../relationships.ts";
 import { useMayUseArchivedView } from "../signedInUser.ts";
 import { useDebounced } from "../useDebounced.ts";
 
@@ -161,6 +162,7 @@ function CompanySummary({ company }: { company: ArchivedCompany }): ReactElement
     <div className="muted">
       {[
         company.city,
+        `Relationships: ${relationshipNames(company.relationships)}`,
         `archived ${moment.format(new Date(company.archivedAt))}`,
         alongWith(company.contactPersonsAlongWith),
       ]

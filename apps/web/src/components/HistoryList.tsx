@@ -1,9 +1,14 @@
-import type { HistoryEntry, HistoryKind } from "@customcrm/shared";
+import {
+  RELATIONSHIPS_HISTORY_FIELD,
+  type HistoryEntry,
+  type HistoryKind,
+} from "@customcrm/shared";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { api } from "../api.ts";
 import { interactionFieldValue } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
+import { relationshipLabel } from "../relationships.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 
 /** How History names each field, as the forms label them. */
@@ -18,6 +23,8 @@ const FIELD_LABELS: Record<string, string> = {
   countryCode: "Country",
   // A Company's; each Owner added or removed is a change of its own.
   owners: "Owner",
+  // A Company's; each Relationship added or removed is a change of its own.
+  [RELATIONSHIPS_HISTORY_FIELD]: "Relationship",
   companyId: "Company",
   firstName: "First name",
   lastName: "Last name",
@@ -119,6 +126,7 @@ function HistoryItem({
   const value = (field: string, text: string | null): string => {
     if (field === "companyId") return companyName(text);
     if (text === null) return "–";
+    if (field === RELATIONSHIPS_HISTORY_FIELD) return relationshipLabel(text) ?? text;
     return interactionFieldValue(field, text) ?? text;
   };
 

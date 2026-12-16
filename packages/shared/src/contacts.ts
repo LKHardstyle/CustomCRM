@@ -52,9 +52,71 @@ const companyFields = {
  */
 const ownerIdsSchema = z.array(idSchema);
 
+// ---------- Relationships ----------
+
+/**
+ * What a Company is to the Team (see GLOSSARY.md, Relationship): a fixed list defined by the app,
+ * in the order the app lists them.
+ */
+export const RELATIONSHIPS = [
+  "prospect",
+  "customer",
+  "former-customer",
+  "partner",
+  "supplier",
+  "former-supplier",
+] as const;
+export const relationshipSchema = z.enum(RELATIONSHIPS);
+export type Relationship = z.infer<typeof relationshipSchema>;
+
+export const relationshipLabels: Record<Relationship, string> = {
+  prospect: "Prospect",
+  customer: "Customer",
+  "former-customer": "Former customer",
+  partner: "Partner",
+  supplier: "Supplier",
+  "former-supplier": "Former supplier",
+};
+
+/** The History field a Company's Relationship changes are recorded under, one change per value. */
+export const RELATIONSHIPS_HISTORY_FIELD = "relationships";
+
+/** The Relationships a Company has at most one of, from each group. Partner is in none. */
+export const EXCLUSIVE_RELATIONSHIPS = [
+  ["prospect", "customer", "former-customer"],
+  ["supplier", "former-supplier"],
+] as const satisfies readonly (readonly Relationship[])[];
+
+/** "A, B and C". */
+function listed(words: readonly string[]): string {
+  return words.length <= 1
+    ? words.join("")
+    : `${words.slice(0, -1).join(", ")} and ${words.at(-1) ?? ""}`;
+}
+
+/**
+ * A Company's Relationships: any number, none included, but at most one of each group in
+ * `EXCLUSIVE_RELATIONSHIPS` (refused otherwise). A repeated value counts once. Kept in the app's
+ * fixed order (`RELATIONSHIPS`), whatever order they were sent in.
+ */
+export const relationshipsSchema = z
+  .array(relationshipSchema)
+  .superRefine((values, ctx) => {
+    for (const group of EXCLUSIVE_RELATIONSHIPS) {
+      if (group.filter((value) => values.includes(value)).length > 1) {
+        ctx.addIssue({
+          code: "custom",
+          message: `A company can be only one of ${listed(group.map((value) => relationshipLabels[value]))}.`,
+        });
+      }
+    }
+  })
+  .transform((values) => RELATIONSHIPS.filter((value) => values.includes(value)));
+
 export const companyCreateSchema = z.strictObject({
   name: companyFields.name,
   ownerIds: ownerIdsSchema.optional(),
+  relationships: relationshipsSchema.optional(),
   legalName: companyFields.legalName.optional(),
   vatId: companyFields.vatId.optional(),
   website: companyFields.website.optional(),
@@ -95,6 +157,8 @@ export const companySchema = z.object({
   contactPersonCount: z.number().int().min(0),
   /** Its Owners, by name. */
   owners: z.array(companyOwnerSchema),
+  /** Its Relationships, in the app's fixed order. None is shown as "Not set". */
+  relationships: z.array(relationshipSchema),
   createdAt: z.iso.datetime({ offset: true }),
   updatedAt: z.iso.datetime({ offset: true }),
   version: versionSchema,
@@ -187,6 +251,32 @@ export interface ListQuery {
 /** What the server works with after validation and normalisation. */
 export type ListQueryData = z.output<typeof listQuerySchema>;
 
+/** The Companies list's Relationship filter: a Relationship, or `none` for Companies without any. */
+export const RELATIONSHIP_FILTER_NONE = "none";
+export const relationshipFilterSchema = z.union([
+  relationshipSchema,
+  z.literal(RELATIONSHIP_FILTER_NONE),
+]);
+export type RelationshipFilterValue = z.infer<typeof relationshipFilterSchema>;
+
+/**
+ * The Companies list: a list query, plus `relationship`, repeatable. A Company matches if it has
+ * any of the chosen Relationships, or has none at all when `none` is chosen. Left out, every
+ * Company matches. A parameter sent once arrives as a string, sent again as an array.
+ */
+export const companyListQuerySchema = listQuerySchema.extend({
+  relationship: z
+    .union([relationshipFilterSchema, z.array(relationshipFilterSchema)])
+    .transform((value) => (Array.isArray(value) ? value : [value]))
+    .optional(),
+});
+/** What a client sends (as query-string parameters). */
+export interface CompanyListQuery extends ListQuery {
+  relationship?: RelationshipFilterValue[];
+}
+/** What the server works with after validation and normalisation. */
+export type CompanyListQueryData = z.output<typeof companyListQuerySchema>;
+
 const pageSchema = <T extends z.ZodType>(item: T) =>
   z.object({ items: z.array(item), total: z.number().int().min(0) });
 
@@ -207,6 +297,8 @@ export const archivedCompanySchema = z.object({
   archivedAt: z.iso.datetime({ offset: true }),
   /** The Contact persons archived along with it, who are restored along with it. */
   contactPersonsAlongWith: z.number().int().min(0),
+  /** Its Relationships, kept while it is archived. */
+  relationships: z.array(relationshipSchema),
   version: versionSchema,
 });
 export type ArchivedCompany = z.infer<typeof archivedCompanySchema>;

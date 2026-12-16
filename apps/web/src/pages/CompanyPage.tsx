@@ -14,6 +14,7 @@ import { noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
 import { toFailure } from "../forms.ts";
 import { ownerNames } from "../owners.ts";
+import { relationshipNames } from "../relationships.ts";
 import { useMayArchiveAt } from "../signedInUser.ts";
 
 export function CompanyPage({ companyId }: { companyId: string }): ReactElement {
@@ -176,6 +177,8 @@ function CompanyFacts({
     </div>
   ) : (
     <dl className="card details">
+      <dt>Relationships</dt>
+      <dd>{relationshipNames(company.relationships)}</dd>
       <dt>Owners</dt>
       <dd>{company.owners.length === 0 ? "None" : ownerNames(company.owners)}</dd>
       <dt>Legal name</dt>

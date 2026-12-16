@@ -1,10 +1,13 @@
+import type { RelationshipFilterValue } from "@customcrm/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactElement } from "react";
 import { api } from "../api.ts";
 import { CompanyForm } from "../components/CompanyForm.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
+import { RelationshipFilter } from "../components/RelationshipFilter.tsx";
 import { ownerNames } from "../owners.ts";
+import { relationshipNames } from "../relationships.ts";
 import { useDebounced } from "../useDebounced.ts";
 
 const PAGE_SIZE = 25;
@@ -13,14 +16,18 @@ export function CompaniesPage(): ReactElement {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
+  const [relationship, setRelationship] = useState<RelationshipFilterValue[]>([]);
   const [offset, setOffset] = useState(0);
   const [creating, setCreating] = useState(false);
   const debouncedSearch = useDebounced(search);
 
   const companies = useQuery({
-    queryKey: ["companies", { search: debouncedSearch, offset }],
+    queryKey: ["companies", { search: debouncedSearch, relationship, offset }],
     queryFn: ({ signal }) =>
-      api.listCompanies({ search: debouncedSearch, limit: PAGE_SIZE, offset }, signal),
+      api.listCompanies(
+        { search: debouncedSearch, relationship, limit: PAGE_SIZE, offset },
+        signal,
+      ),
     placeholderData: (previous) => previous,
   });
 
@@ -76,6 +83,14 @@ export function CompaniesPage(): ReactElement {
         />
       </label>
 
+      <RelationshipFilter
+        value={relationship}
+        onChange={(value) => {
+          setRelationship(value);
+          setOffset(0);
+        }}
+      />
+
       <ErrorMessage message={companies.isError ? "Could not load companies." : undefined} />
 
       <table>
@@ -83,6 +98,7 @@ export function CompaniesPage(): ReactElement {
           <tr>
             <th scope="col">Name</th>
             <th scope="col">City</th>
+            <th scope="col">Relationships</th>
             <th scope="col">Owners</th>
             <th scope="col" className="num">
               Contact persons
@@ -98,13 +114,14 @@ export function CompaniesPage(): ReactElement {
                 </Link>
               </td>
               <td>{company.city ?? ""}</td>
+              <td>{relationshipNames(company.relationships)}</td>
               <td>{ownerNames(company.owners)}</td>
               <td className="num">{company.contactPersonCount}</td>
             </tr>
           ))}
           {companies.data?.items.length === 0 ? (
             <tr>
-              <td colSpan={4}>No companies found.</td>
+              <td colSpan={5}>No companies found.</td>
             </tr>
           ) : null}
         </tbody>

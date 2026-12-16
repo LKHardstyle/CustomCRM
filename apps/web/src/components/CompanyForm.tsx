@@ -1,4 +1,9 @@
-import { companyCreateSchema, type Company, type CompanyCreate } from "@customcrm/shared";
+import {
+  companyCreateSchema,
+  type Company,
+  type CompanyCreate,
+  type Relationship,
+} from "@customcrm/shared";
 import { useState, type ReactElement } from "react";
 import { toFailure, validate, type FormFailure } from "../forms.ts";
 import { mayChangeOwners, ownerName } from "../owners.ts";
@@ -6,8 +11,9 @@ import { useSignedInUser } from "../signedInUser.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { Field } from "./Field.tsx";
 import { OwnerPicker } from "./OwnerPicker.tsx";
+import { RelationshipPicker } from "./RelationshipPicker.tsx";
 
-type Values = Required<{ [K in keyof Omit<CompanyCreate, "ownerIds">]: string }>;
+type Values = Required<{ [K in keyof Omit<CompanyCreate, "ownerIds" | "relationships">]: string }>;
 
 const FIELDS: { key: keyof Values; label: string; type?: "url"; required?: boolean }[] = [
   { key: "name", label: "Name", required: true },
@@ -50,6 +56,9 @@ export function CompanyForm({ company, submitLabel, onSubmit, onCancel }: Props)
   const canChangeOwners = mayChangeOwners(me, company);
   const [values, setValues] = useState<Values>(() => initialValues(company));
   const [owners, setOwners] = useState<Map<string, string>>(() => initialOwners(company));
+  const [relationships, setRelationships] = useState<Relationship[]>(() => [
+    ...(company?.relationships ?? []),
+  ]);
   const [failure, setFailure] = useState<FormFailure>({ fields: {}, message: undefined });
   const [busy, setBusy] = useState(false);
 
@@ -62,13 +71,13 @@ export function CompanyForm({ company, submitLabel, onSubmit, onCancel }: Props)
     setBusy(true);
     try {
       // Only someone who may change the Owners sends them; everyone else leaves them as they are.
-      await onSubmit(
-        canChangeOwners ? { ...checked.data, ownerIds: [...owners.keys()] } : checked.data,
-      );
+      const data = { ...checked.data, relationships };
+      await onSubmit(canChangeOwners ? { ...data, ownerIds: [...owners.keys()] } : data);
       setFailure({ fields: {}, message: undefined });
       if (company === undefined) {
         setValues(initialValues());
         setOwners(initialOwners());
+        setRelationships([]);
       }
     } catch (error) {
       setFailure(toFailure(error));
@@ -102,6 +111,11 @@ export function CompanyForm({ company, submitLabel, onSubmit, onCancel }: Props)
           />
         ))}
       </div>
+      <RelationshipPicker
+        value={relationships}
+        onChange={setRelationships}
+        error={failure.fields["relationships"]}
+      />
       {canChangeOwners ? (
         <OwnerPicker
           me={me}

@@ -3,6 +3,7 @@ import {
   archivedCompanyPageSchema,
   archivedContactPersonPageSchema,
   companyCreateSchema,
+  companyListQuerySchema,
   companyRestoreSchema,
   companyPageSchema,
   companySchema,
@@ -31,7 +32,7 @@ export function contactsRoutes(db: Db): FastifyPluginCallbackZod {
       "/companies",
       {
         config: member(),
-        schema: { querystring: listQuerySchema, response: { 200: companyPageSchema } },
+        schema: { querystring: companyListQuerySchema, response: { 200: companyPageSchema } },
       },
       (request) => repo.listCompanies(db, request.query),
     );

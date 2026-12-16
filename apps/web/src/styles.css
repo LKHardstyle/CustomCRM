@@ -250,3 +250,14 @@ td {
 .checkbox {
   display: block;
 }
+.filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0 0 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+}
+.filter .checkbox {
+  display: inline-block;
+}
