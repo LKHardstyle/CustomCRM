@@ -40,12 +40,24 @@ A Contact person who is archived or moves to another Company, and a User who is 
 
 ## History
 
-Each Follow-up has its own **History**, newest first, which every User reads while it is active (`GET /api/follow-ups/:id/history`, `limit` up to 100, `offset`).
+Each Follow-up has its own **History**, newest first, which every User reads while it is active, and only Admins and the Owners of its Company while it is archived (`GET /api/follow-ups/:id/history`, `limit` up to 100, `offset`).
 
 - Planning it is a `created` entry by the User who planned it, listing `description`, `dueDate`, `interactionId` (the Interaction's id) if it has one, and each Contact person and User.
 - Each edit that changes something is an `edited` entry by the User who made it, with each changed field's old and new value: `description`, `dueDate`, `interactionId`, and `done` (`true` or `false`). Marking it Done or undoing that is such a change of `done`, by the User who did it.
 - The Contact persons and Users who were added or removed are listed one by one, by name as it was then: a removed one as the old value (`contactPersons` or `users`), an added one as the new.
+- Archiving and restoring it are `archived` and `restored` entries by the Admin or Owner who did it, with their Note. One made along with its Company points to the Company's entry (`alongWithCompany`) and shows the Company's Note.
 - As for every History, nobody can change or remove an entry once it is written (ADR 0005).
+
+## Archiving and restoring
+
+Nothing is deleted. A Follow-up planned by mistake is **archived**: it disappears from use, and its data stays (ADR 0006, as for Interactions).
+
+- An **Admin**, or an **Owner** of its Company, archives a Follow-up on its own (`POST /api/follow-ups/:id/archive`) or restores it (`POST /api/follow-ups/:id/restore`), with the `version` it was loaded at (`409` if stale) and an optional Note (at most 500 characters, `400` if longer; see [contacts.md](contacts.md#notes-on-archiving-and-restoring)). Any other Member gets `403` (`role-required`), including the User who planned it and the Users it is for, and the web app doesn't show them **Archive**. The Owners check is made in the same transaction as the change.
+- Archiving a **Company** archives all its active Follow-ups, Done or not, in the same transaction. Each records that it was archived along with its Company, and gets a History entry that points to the Company's entry and shows its Note. Restoring the Company restores those, with an entry each, but not Follow-ups archived on their own.
+- An archived Follow-up can be restored only while its Company is active. While the Company is archived, restoring the Follow-up on its own is refused with `409` (`company-archived`), whatever `version` was sent: restore the Company first.
+- Archived Follow-ups disappear from every list and from the navigation count. An archived one can't be edited or marked Done (`404`). It and its History are for Admins and the Owners of its Company: any other Member gets `404`, as for any archived record.
+- The **Archived view** lists archived Follow-ups too (`GET /api/archived/follow-ups`), most recently archived first, in pages (`limit` up to 100, `offset`), with whether each was archived along with its Company and whether that Company is archived. An Admin sees all of them, a Member those of the Companies they own. Each one's History is read there, and it is restored there.
+- Archiving the Interaction a Follow-up came after leaves the Follow-up as it is: the link stays, marked archived (`interaction.archived`).
 
 ## Lists
 
@@ -63,10 +75,11 @@ Every list comes in pages (`limit` up to 100, `offset`), oldest due first, and s
 - The Company and Contact person pages have a **Follow-ups** tab, and each Interaction lists the Follow-ups planned after it, with **Plan follow-up** to plan one from it.
 - After logging an Interaction, the User's Follow-ups at that Company that aren't Done are offered, each with **Mark done**. This is an offer only.
 - Those who may edit a Follow-up see **Edit** and **Mark done** (or **Undo**); everyone else sees it read-only.
+- Admins and the Company's Owners see **Archive** on a Follow-up. The Archived view lists archived Follow-ups, marked when they went along with their Company, each with its History and **Restore**.
 
 ## API
 
-Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/follow-ups/routes.ts`. Editing is open to Members, but only to a Follow-up's Users, its Company's Owners and Admins.
+Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/follow-ups/routes.ts`. Editing is open to Members, but only to a Follow-up's Users, its Company's Owners and Admins. Archiving, restoring and the Archived view are open to Members, but a Member may archive and restore only the Follow-ups of companies they own, and the Archived list shows them only those.
 
 | Method | Path                                  | Role   | Purpose                                                                                          |
 | ------ | ------------------------------------- | ------ | ------------------------------------------------------------------------------------------------ |
@@ -79,5 +92,8 @@ Every route needs a signed-in User. The Role column is the lowest Role allowed; 
 | GET    | `/api/follow-ups/:id`                 | Member | One Follow-up                                                                                    |
 | PATCH  | `/api/follow-ups/:id`                 | Member | Edit a Follow-up, everything but its company, or mark it Done or undo that                       |
 | GET    | `/api/follow-ups/:id/history`         | Member | A Follow-up's History, newest first (`limit`, `offset`)                                          |
+| POST   | `/api/follow-ups/:id/archive`         | Member | Archive a Follow-up on its own (`version`, optional `note`)                                      |
+| POST   | `/api/follow-ups/:id/restore`         | Member | Restore an archived Follow-up while its company is active (`version`, optional `note`)           |
+| GET    | `/api/archived/follow-ups`            | Member | Archived Follow-ups, most recently archived first (`limit`, `offset`)                            |
 
-Errors are RFC 9457 problem responses; validation errors list the offending fields. Editing a Follow-up by a User who isn't on it, isn't an Owner of its company and isn't an Admin answers `403` with the `cannot-change-follow-up` problem.
+Errors are RFC 9457 problem responses; validation errors list the offending fields. Editing a Follow-up by a User who isn't on it, isn't an Owner of its company and isn't an Admin answers `403` with the `cannot-change-follow-up` problem. Archiving or restoring one at a company a Member doesn't own answers `403` with the `role-required` problem. Restoring a Follow-up whose company is archived answers `409` with the `company-archived` problem.

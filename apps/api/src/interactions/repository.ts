@@ -363,7 +363,7 @@ export async function restoreInteraction(
     }
     await requireAdminPowers(trx, [company.id], actor);
     // Reloading wouldn't help while its Company is archived, so that is said first.
-    if (company.archived_at !== null) throw companyArchived(company.name);
+    if (company.archived_at !== null) throw companyArchived(company.name, "Interaction");
     if (interaction.version !== version) throw staleVersion();
 
     await trx.updateTable("interactions").set(RESTORED).where("id", "=", id).execute();

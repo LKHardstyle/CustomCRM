@@ -35,6 +35,10 @@ import {
   restoreClash,
   staleVersion,
 } from "../http/errors.ts";
+import {
+  archiveFollowUpsAlongWithCompany,
+  restoreFollowUpsAlongWithCompany,
+} from "../follow-ups/repository.ts";
 import { archiveAlongWithCompany, restoreAlongWithCompany } from "../interactions/repository.ts";
 import {
   changeOwners,
@@ -440,8 +444,9 @@ export async function updateCompany(
 }
 
 /**
- * Archives the company, every active Contact person working there and its active Interactions,
- * atomically. Each of them gets an entry in their own History that points to the Company's.
+ * Archives the company, every active Contact person working there and its active Interactions and
+ * Follow-ups, atomically. Each of them gets an entry in their own History that points to the
+ * Company's.
  */
 export async function archiveCompany(
   db: Db,
@@ -483,6 +488,7 @@ export async function archiveCompany(
       archivedIds.map(({ id: contactPersonId }) => ({ contactPersonId })),
     );
     await archiveAlongWithCompany(cascade);
+    await archiveFollowUpsAlongWithCompany(cascade);
   });
 }
 
@@ -568,8 +574,8 @@ function findActiveCompanyNamed(trx: Transaction<Database>, name: string) {
 }
 
 /**
- * Restores an archived company and the Contact persons and Interactions archived along with it,
- * atomically: all of them or, if any clashes with an active record, none. Those archived on their
+ * Restores an archived company and the Contact persons, Interactions and Follow-ups archived along
+ * with it, atomically: all of them or, if any clashes with an active record, none. Those archived on their
  * own stay archived.
  */
 export async function restoreCompany(
@@ -642,6 +648,7 @@ export async function restoreCompany(
       alongWithIds.map((contactPersonId) => ({ contactPersonId })),
     );
     await restoreAlongWithCompany(cascade);
+    await restoreFollowUpsAlongWithCompany(cascade);
     return findCompany(trx, id);
   });
 }

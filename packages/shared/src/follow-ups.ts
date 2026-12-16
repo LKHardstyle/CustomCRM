@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { idSchema, versionSchema } from "./contacts.ts";
+import { archiveSchema, idSchema, versionSchema } from "./contacts.ts";
 import { historyQuerySchema, type HistoryQuery } from "./history.ts";
 import { interactionKindSchema } from "./interactions.ts";
 
@@ -150,3 +150,39 @@ export interface FollowUpCountQuery {
 /** How many of the signed-in User's Follow-ups are not Done and due on or before `today`. */
 export const followUpCountSchema = z.object({ count: z.number().int().min(0) });
 export type FollowUpCount = z.infer<typeof followUpCountSchema>;
+
+/**
+ * Archives a Follow-up on its own, or restores it: `version` and an optional Note. Only Admins and
+ * the Owners of its Company may.
+ */
+export const followUpArchiveSchema = archiveSchema;
+/** What a client sends. */
+export type FollowUpArchive = z.input<typeof followUpArchiveSchema>;
+/** What the server works with after validation and normalisation. */
+export type FollowUpArchiveData = z.output<typeof followUpArchiveSchema>;
+
+/**
+ * An archived Follow-up, as the Archived view lists it: archived on its own, or along with its
+ * Company. While its Company is archived it can't be restored on its own: restoring the Company
+ * restores those archived along with it.
+ */
+export const archivedFollowUpSchema = followUpSchema.extend({
+  company: z.object({ id: idSchema, name: z.string(), archived: z.boolean() }),
+  archivedAt: z.iso.datetime({ offset: true }),
+  /** Archived along with its Company (true) or on its own (false). */
+  archivedAlongWithCompany: z.boolean(),
+});
+export type ArchivedFollowUp = z.infer<typeof archivedFollowUpSchema>;
+
+export const archivedFollowUpPageSchema = z.object({
+  /** Most recently archived first. */
+  items: z.array(archivedFollowUpSchema),
+  total: z.number().int().min(0),
+});
+export type ArchivedFollowUpPage = z.infer<typeof archivedFollowUpPageSchema>;
+
+/** A page of the Archived view's Follow-ups, most recently archived first. */
+export const archivedFollowUpQuerySchema = historyQuerySchema;
+/** What a client sends (as query-string parameters). */
+export type ArchivedFollowUpQuery = HistoryQuery;
+export type ArchivedFollowUpQueryData = z.output<typeof archivedFollowUpQuerySchema>;

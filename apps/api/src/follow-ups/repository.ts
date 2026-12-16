@@ -1,6 +1,10 @@
 import {
   hasAdminPowersEverywhere,
+  type ArchivedFollowUp,
+  type ArchivedFollowUpPage,
+  type ArchivedFollowUpQueryData,
   type FollowUp,
+  type FollowUpArchiveData,
   type FollowUpCount,
   type FollowUpCreateData,
   type FollowUpPage,
@@ -10,13 +14,22 @@ import {
   type HistoryPage,
   type HistoryQueryData,
 } from "@customcrm/shared";
-import { sql, type Transaction } from "kysely";
+import { sql, type Transaction, type UpdateObject } from "kysely";
 import type { Actor } from "../auth/actor.ts";
+import { hasAdminPowers, readerHasAdminPowersAt, requireAdminPowers } from "../contacts/owners.ts";
 import type { Database, Db } from "../db/database.ts";
-import { changedFields, readHistory, recordChange } from "../history/history.ts";
+import {
+  changedFields,
+  readHistory,
+  recordCascade,
+  recordChange,
+  type CompanyCascade,
+} from "../history/history.ts";
 import {
   cannotChangeFollowUp,
+  companyArchived,
   invalidRequest,
+  notArchived,
   notFound,
   staleVersion,
   type FieldErrors,
@@ -147,10 +160,24 @@ async function copiedPeople(
   };
 }
 
-/** One active Follow-up: 404 if there is no such one, or it is archived. */
-export async function getFollowUp(db: Db, id: string): Promise<FollowUp> {
-  const followUp = await findFollowUp(db, id);
+/**
+ * One Follow-up: 404 if there is no such one, or it is archived and the reader is neither an Admin
+ * nor an Owner of its Company.
+ */
+export async function getFollowUp(db: Db, id: string, reader: Actor): Promise<FollowUp> {
+  const followUp = await findReadable(db, id, reader);
   if (followUp === undefined) throw notFound("The Follow-up");
+  return followUp;
+}
+
+/** One Follow-up, active or, for an Admin or an Owner of its Company, archived. */
+async function findReadable(db: Db, id: string, reader: Actor): Promise<FollowUp | undefined> {
+  const row = await followUpRows(db, "any").where("f.id", "=", id).executeTakeFirst();
+  if (row === undefined) return undefined;
+  if (row.archived_at !== null && !(await hasAdminPowers(db, row.company_id, reader))) {
+    return undefined;
+  }
+  const [followUp] = await withPeople(db, [row]);
   return followUp;
 }
 
@@ -499,16 +526,175 @@ async function interactionErrors(
 }
 
 /**
- * A Follow-up's History, newest first: 404 if there is no such active Follow-up. Every User reads
- * an active one's.
+ * A Follow-up's History, newest first: 404 if there is no such Follow-up. Every User reads an
+ * active one's; an archived one's only an Admin or an Owner of its Company.
  */
 export async function followUpHistory(
   db: Db,
   id: string,
   query: HistoryQueryData,
+  reader: Actor,
 ): Promise<HistoryPage> {
-  if ((await findFollowUp(db, id)) === undefined) throw notFound("The Follow-up");
+  if ((await findReadable(db, id, reader)) === undefined) throw notFound("The Follow-up");
   return readHistory(db, { followUpId: id }, query);
+}
+
+// ---------- Archiving ----------
+
+/**
+ * Archives an active Follow-up on its own: 404 if there is no such active Follow-up, 403 unless
+ * the actor is an Admin or an Owner of its Company (its creator and Users get no extra right),
+ * 409 if it is no longer at the version the client loaded. Its Company is locked first, as an
+ * edit locks it, so the Company can't be archived at the same moment.
+ */
+export async function archiveFollowUp(
+  db: Db,
+  id: string,
+  { version, note }: FollowUpArchiveData,
+  actor: Actor,
+): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    const company = await lockCompanyOf(trx, id);
+    const followUp = await trx
+      .selectFrom("follow_ups")
+      .select("version")
+      .where("id", "=", id)
+      .where("archived_at", "is", null)
+      .forUpdate()
+      .executeTakeFirst();
+    // No such Follow-up, an archived one, or one of an archived Company (archived along with it).
+    if (company?.archived_at !== null || followUp === undefined) {
+      throw notFound("The Follow-up");
+    }
+    await requireAdminPowers(trx, [company.id], actor);
+    if (followUp.version !== version) throw staleVersion();
+
+    await trx.updateTable("follow_ups").set(archived("on its own")).where("id", "=", id).execute();
+    await recordChange(trx, {
+      record: { followUpId: id },
+      kind: "archived",
+      userId: actor.id,
+      changes: [],
+      note,
+    });
+  });
+}
+
+/**
+ * Restores an archived Follow-up: 404 if there is no such archived Follow-up, 403 unless the actor
+ * is an Admin or an Owner of its Company, 409 (`company-archived`) while its Company is archived,
+ * whatever the version, and 409 if it is no longer at the version the client loaded. Restoring
+ * the Company restores those archived along with it.
+ */
+export async function restoreFollowUp(
+  db: Db,
+  id: string,
+  { version, note }: FollowUpArchiveData,
+  actor: Actor,
+): Promise<FollowUp> {
+  return db.transaction().execute(async (trx) => {
+    const company = await lockCompanyOf(trx, id);
+    const followUp = await trx
+      .selectFrom("follow_ups")
+      .select("version")
+      .where("id", "=", id)
+      .where("archived_at", "is not", null)
+      .forUpdate()
+      .executeTakeFirst();
+    if (company === undefined || followUp === undefined) {
+      throw notArchived("The archived Follow-up");
+    }
+    await requireAdminPowers(trx, [company.id], actor);
+    // Reloading wouldn't help while its Company is archived, so that is said first.
+    if (company.archived_at !== null) throw companyArchived(company.name, "Follow-up");
+    if (followUp.version !== version) throw staleVersion();
+
+    await trx.updateTable("follow_ups").set(RESTORED).where("id", "=", id).execute();
+    await recordChange(trx, {
+      record: { followUpId: id },
+      kind: "restored",
+      userId: actor.id,
+      changes: [],
+      note,
+    });
+    const restored = await findFollowUp(trx, id);
+    if (restored === undefined) throw new Error("The restored Follow-up could not be read back");
+    return restored;
+  });
+}
+
+/**
+ * Locks the Company of a Follow-up, active or archived, so that it can't be archived or restored
+ * until the Follow-up's change is made; undefined if there is no such Follow-up.
+ */
+function lockCompanyOf(trx: Transaction<Database>, followUpId: string) {
+  return trx
+    .selectFrom("companies")
+    .select(["id", "name", "archived_at"])
+    .where("id", "=", (eb) =>
+      eb.selectFrom("follow_ups").select("company_id").where("id", "=", followUpId),
+    )
+    .forShare()
+    .executeTakeFirst();
+}
+
+/** What archiving sets on a Follow-up: archived on its own, or along with its Company. */
+function archived(
+  how: "on its own" | "along with its Company",
+): UpdateObject<Database, "follow_ups"> {
+  return {
+    archived_at: sql`now()`,
+    archived_along_with_company: how === "along with its Company",
+    version: sql`version + 1`,
+    updated_at: sql`now()`,
+  };
+}
+
+/** What restoring sets on a Follow-up. */
+const RESTORED: UpdateObject<Database, "follow_ups"> = {
+  archived_at: null,
+  archived_along_with_company: null,
+  version: sql`version + 1`,
+  updated_at: sql`now()`,
+};
+
+/**
+ * Archives the active Follow-ups of a Company being archived, Done or not, each with an entry in
+ * its own History that points to the Company's. The caller has locked the Company.
+ */
+export async function archiveFollowUpsAlongWithCompany(cascade: CompanyCascade): Promise<void> {
+  const archivedIds = await cascade.trx
+    .updateTable("follow_ups")
+    .set(archived("along with its Company"))
+    .where("company_id", "=", cascade.companyId)
+    .where("archived_at", "is", null)
+    .returning("id")
+    .execute();
+  await recordCascade(
+    cascade,
+    "archived",
+    archivedIds.map(({ id }) => ({ followUpId: id })),
+  );
+}
+
+/**
+ * Restores the Follow-ups archived along with a Company being restored, each with an entry in its
+ * own History that points to the Company's. Those archived on their own stay archived. The caller
+ * has locked the Company.
+ */
+export async function restoreFollowUpsAlongWithCompany(cascade: CompanyCascade): Promise<void> {
+  const restoredIds = await cascade.trx
+    .updateTable("follow_ups")
+    .set(RESTORED)
+    .where("company_id", "=", cascade.companyId)
+    .where("archived_along_with_company", "=", true)
+    .returning("id")
+    .execute();
+  await recordCascade(
+    cascade,
+    "restored",
+    restoredIds.map(({ id }) => ({ followUpId: id })),
+  );
 }
 
 // ---------- Lists ----------
@@ -614,14 +800,60 @@ function forUser(db: Db, userId: string) {
   return db.selectFrom("follow_up_users").select("follow_up_id").where("user_id", "=", userId);
 }
 
+/**
+ * The archived Follow-ups, most recently archived first, with whether each was archived along with
+ * its Company and whether that Company is archived. For the Archived view: those of the Companies
+ * the reader has an Admin's powers at.
+ */
+export async function listArchivedFollowUps(
+  db: Db,
+  query: ArchivedFollowUpQueryData,
+  reader: Actor,
+): Promise<ArchivedFollowUpPage> {
+  const rows = followUpRows(db, "archived").where((eb) =>
+    readerHasAdminPowersAt(db, reader, eb.ref("f.company_id")),
+  );
+  const [page, count] = await Promise.all([
+    rows
+      .orderBy("f.archived_at", "desc")
+      .orderBy("f.id")
+      .limit(query.limit)
+      .offset(query.offset)
+      .execute(),
+    rows
+      .clearSelect()
+      .select(sql<number>`count(*)::int`.as("total"))
+      .executeTakeFirstOrThrow(),
+  ]);
+  const followUps = await withPeople(db, page);
+  return {
+    items: page.map((row, index): ArchivedFollowUp => {
+      const followUp = followUps[index];
+      if (followUp === undefined || row.archived_at === null) {
+        throw new Error("Expected an archived Follow-up");
+      }
+      return {
+        ...followUp,
+        company: { ...followUp.company, archived: row.company_archived_at !== null },
+        archivedAt: row.archived_at.toISOString(),
+        archivedAlongWithCompany: row.archived_along_with_company === true,
+      };
+    }),
+    total: count.total,
+  };
+}
+
 // ---------- Reading ----------
 
+/** Which Follow-ups to read: active ones at active Companies, archived ones, or any. */
+type Visible = "active" | "archived" | "any";
+
 /**
- * Active Follow-ups at active Companies, with their Company, the Interaction they came after, who
- * planned them and who marked them Done.
+ * Follow-ups, active ones at active Companies unless `visible` says otherwise, with their Company,
+ * the Interaction they came after, who planned them and who marked them Done.
  */
-function followUpRows(db: Db | Transaction<Database>) {
-  return db
+function followUpRows(db: Db | Transaction<Database>, visible: Visible = "active") {
+  const rows = db
     .selectFrom("follow_ups as f")
     .innerJoin("companies as c", "c.id", "f.company_id")
     .innerJoin("users as creator", "creator.id", "f.created_by")
@@ -648,9 +880,16 @@ function followUpRows(db: Db | Transaction<Database>) {
       "f.created_at",
       "f.updated_at",
       "f.version",
-    ])
-    .where("f.archived_at", "is", null)
-    .where("c.archived_at", "is", null);
+      "f.archived_at",
+      "f.archived_along_with_company",
+      "c.archived_at as company_archived_at",
+    ]);
+  // Archiving a Company archives its Follow-ups, so an active one's Company is active too.
+  if (visible === "active") {
+    return rows.where("f.archived_at", "is", null).where("c.archived_at", "is", null);
+  }
+  if (visible === "archived") return rows.where("f.archived_at", "is not", null);
+  return rows;
 }
 
 type FollowUpRows = ReturnType<typeof followUpRows>;
