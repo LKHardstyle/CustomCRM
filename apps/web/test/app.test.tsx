@@ -32,6 +32,7 @@ const COMPANY: Company = {
   countryCode: "DE",
   contactPersonCount: 1,
   owners: [],
+  relationships: [],
   createdAt: "2026-12-06T10:00:00.000Z",
   updatedAt: "2026-12-06T10:00:00.000Z",
   version: 1,
@@ -192,6 +193,7 @@ describe("companies page", () => {
       postalCode: "",
       city: "",
       countryCode: "",
+      relationships: [],
       ownerIds: [],
     });
   });
@@ -435,7 +437,9 @@ describe("Owners", () => {
     expect(
       within(form).getByText("Only an Admin or an Owner can change the Owners."),
     ).toBeDefined();
-    expect(within(form).queryByRole("checkbox")).toBeNull();
+    // No Owner picker: nobody to tick or untick.
+    expect(within(form).queryByRole("group", { name: "Owners" })).toBeNull();
+    expect(within(form).queryByRole("checkbox", { name: "Ben Bauer" })).toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Save company" }));
     await vi.waitFor(() => {
@@ -504,6 +508,124 @@ describe("Owners", () => {
       expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
         name: "Globex",
         ownerIds: [BEN_USER.id],
+      });
+    });
+  });
+});
+
+describe("Relationships", () => {
+  function companyAt(company: Company): void {
+    mockApi({
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(company),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [], total: 0 }),
+      [`PATCH /api/companies/${COMPANY.id}`]: () => Response.json(company),
+      "GET /api/users": () => Response.json({ items: [] }),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+  }
+
+  const patchBody = () => calls.find((c) => c.method === "PATCH")?.body;
+
+  it("lists each Company's Relationships in a column, or that they are not set", async () => {
+    mockApi({
+      "GET /api/companies": () =>
+        Response.json({
+          items: [
+            { ...COMPANY, relationships: ["customer", "supplier"] },
+            { ...COMPANY, id: "66666666-6666-4666-8666-666666666666", name: "Initech" },
+          ],
+          total: 2,
+        }),
+    });
+    renderAt("/");
+    expect(await screen.findByRole("columnheader", { name: "Relationships" })).toBeDefined();
+    const acme = (await screen.findByRole("link", { name: "Acme GmbH" })).closest("tr");
+    expect(within(acme as HTMLElement).getByText("Customer, Supplier")).toBeDefined();
+    const initech = screen.getByRole("link", { name: "Initech" }).closest("tr");
+    expect(within(initech as HTMLElement).getByText("Not set")).toBeDefined();
+  });
+
+  it("shows a Company's Relationships on its page, or that they are not set", async () => {
+    companyAt({ ...COMPANY, relationships: ["former-customer", "partner"] });
+    const relationships = await screen.findByText("Former customer, Partner");
+    expect(relationships.previousElementSibling?.textContent).toBe("Relationships");
+    cleanup();
+
+    companyAt(COMPANY);
+    expect((await screen.findByText("Relationships")).nextElementSibling?.textContent).toBe(
+      "Not set",
+    );
+  });
+
+  it("picks at most one of Prospect, Customer and Former customer, and of Supplier and Former supplier", async () => {
+    companyAt({ ...COMPANY, relationships: ["prospect"] });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const picker = screen.getByRole("group", { name: "Relationships" });
+    const customerSide = within(picker).getByRole("radiogroup", { name: "As a customer" });
+    const supplierSide = within(picker).getByRole("radiogroup", { name: "As a supplier" });
+    const checked = (group: HTMLElement) =>
+      within(group)
+        .getAllByRole("radio")
+        .filter((radio) => (radio as HTMLInputElement).checked)
+        .map((radio) => radio.getAttribute("value"));
+
+    expect(checked(customerSide)).toEqual(["prospect"]);
+    expect(checked(supplierSide)).toEqual([""]);
+
+    // Choosing Customer leaves Prospect: a forbidden combination can't be picked.
+    await user.click(within(customerSide).getByRole("radio", { name: "Customer" }));
+    expect(checked(customerSide)).toEqual(["customer"]);
+    await user.click(within(supplierSide).getByRole("radio", { name: "Supplier" }));
+    await user.click(within(supplierSide).getByRole("radio", { name: "Former supplier" }));
+    expect(checked(supplierSide)).toEqual(["former-supplier"]);
+    await user.click(within(picker).getByRole("checkbox", { name: "Partner" }));
+    await user.click(screen.getByRole("button", { name: "Save company" }));
+
+    await vi.waitFor(() => {
+      expect(patchBody()).toMatchObject({
+        relationships: ["customer", "partner", "former-supplier"],
+        version: 1,
+      });
+    });
+  });
+
+  it("clears them all", async () => {
+    companyAt({ ...COMPANY, relationships: ["customer", "partner"] });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const picker = screen.getByRole("group", { name: "Relationships" });
+    await user.click(
+      within(within(picker).getByRole("radiogroup", { name: "As a customer" })).getByRole("radio", {
+        name: "None",
+      }),
+    );
+    await user.click(within(picker).getByRole("checkbox", { name: "Partner" }));
+    await user.click(screen.getByRole("button", { name: "Save company" }));
+
+    await vi.waitFor(() => {
+      expect(patchBody()).toMatchObject({ relationships: [] });
+    });
+  });
+
+  it("sets them when creating a Company", async () => {
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/users": () => Response.json({ items: [] }),
+      "POST /api/companies": () => Response.json(COMPANY, { status: 201 }),
+    });
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "New company" }));
+    await user.type(screen.getByLabelText("Name *"), "Globex");
+    await user.click(screen.getByRole("radio", { name: "Prospect" }));
+    await user.click(screen.getByRole("button", { name: "Create company" }));
+
+    await vi.waitFor(() => {
+      expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
+        name: "Globex",
+        relationships: ["prospect"],
       });
     });
   });
@@ -607,6 +729,35 @@ describe("History", () => {
         .getAllByRole("row")
         .map((row) => row.textContent),
     ).toEqual(["FieldBeforeAfter", "OwnerGrace Hopper–", "Owner–Ada Lovelace"]);
+  });
+
+  it("names each Relationship added or removed as a change of its own", async () => {
+    mockApi({
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
+      [`GET /api/companies/${COMPANY.id}/history`]: () =>
+        Response.json(
+          page([
+            entry({
+              changes: [
+                { field: "relationships", old: "prospect", new: null },
+                { field: "relationships", old: null, new: "former-customer" },
+              ],
+            }),
+          ]),
+        ),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "History" }));
+
+    const history = await screen.findByRole("tabpanel", { name: "History" });
+    expect(
+      within(await within(history).findByRole("table"))
+        .getAllByRole("row")
+        .map((row) => row.textContent),
+    ).toEqual(["FieldBeforeAfter", "RelationshipProspect–", "Relationship–Former customer"]);
   });
 
   it("shows a Contact person's moves by Company name, and archives along with their Company", async () => {
@@ -1626,6 +1777,7 @@ describe("Archived view", () => {
     city: "Berlin",
     archivedAt: "2026-12-08T09:00:00.000Z",
     contactPersonsAlongWith: 2,
+    relationships: ["former-customer", "partner"],
     version: 2,
   };
   const INITECH = { id: "77777777-7777-4777-8777-777777777777", name: "Initech" };
@@ -1658,6 +1810,7 @@ describe("Archived view", () => {
     const row = await screen.findByRole("listitem", { name: "Acme GmbH" });
     expect(row.textContent).toContain("Berlin");
     expect(row.textContent).toContain("2 Contact persons archived along with it");
+    expect(row.textContent).toContain("Relationships: Former customer, Partner");
 
     await user.type(screen.getByRole("searchbox", { name: "Search archived companies" }), "acme");
     await vi.waitFor(() => {

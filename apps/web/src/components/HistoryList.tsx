@@ -4,6 +4,7 @@ import type { ReactElement } from "react";
 import { api } from "../api.ts";
 import { interactionFieldValue } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
+import { relationshipValue } from "../relationships.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 
 /** How History names each field, as the forms label them. */
@@ -18,6 +19,8 @@ const FIELD_LABELS: Record<string, string> = {
   countryCode: "Country",
   // A Company's; each Owner added or removed is a change of its own.
   owners: "Owner",
+  // A Company's; each Relationship added or removed is a change of its own.
+  relationships: "Relationship",
   companyId: "Company",
   firstName: "First name",
   lastName: "Last name",
@@ -119,6 +122,7 @@ function HistoryItem({
   const value = (field: string, text: string | null): string => {
     if (field === "companyId") return companyName(text);
     if (text === null) return "–";
+    if (field === "relationships") return relationshipValue(text) ?? text;
     return interactionFieldValue(field, text) ?? text;
   };
 
