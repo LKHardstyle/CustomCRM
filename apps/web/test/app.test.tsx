@@ -3,6 +3,7 @@ import {
   problemType,
   type ArchivedCompany,
   type ArchivedContactPerson,
+  type ArchivedFollowUp,
   type ArchivedInteraction,
   type Company,
   type ContactPerson,
@@ -2234,6 +2235,110 @@ describe("Archived view", () => {
     });
   });
 
+  describe("Follow-ups", () => {
+    const ARCHIVED_FOLLOW_UP: ArchivedFollowUp = {
+      id: "abababab-abab-4bab-8bab-abababababab",
+      company: { id: COMPANY.id, name: "Acme GmbH", archived: false },
+      contactPersons: [],
+      users: [{ id: ADA.id, displayName: "Ada Lovelace", deactivated: false }],
+      description: "Send the contract",
+      dueDate: "2026-12-10",
+      interaction: null,
+      createdBy: { id: ADA.id, displayName: "Ada Lovelace", deactivated: false },
+      done: null,
+      createdAt: "2026-12-02T09:05:00.000Z",
+      updatedAt: "2026-12-08T09:00:00.000Z",
+      version: 2,
+      archivedAt: "2026-12-08T09:00:00.000Z",
+      archivedAlongWithCompany: false,
+    };
+
+    async function archivedFollowUp(
+      user: ReturnType<typeof userEvent.setup>,
+    ): Promise<HTMLElement> {
+      await user.click(await screen.findByRole("tab", { name: "Follow-ups" }));
+      const panel = await screen.findByRole("tabpanel", { name: "Follow-ups" });
+      return nth(await within(panel).findAllByRole("listitem"), 0);
+    }
+
+    it("lists archived Follow-ups with their History, and restores one with a note", async () => {
+      mockArchived({
+        "GET /api/archived/follow-ups": () =>
+          Response.json({ items: [ARCHIVED_FOLLOW_UP], total: 1 }),
+        [`GET /api/follow-ups/${ARCHIVED_FOLLOW_UP.id}/history`]: () =>
+          Response.json({
+            startsAt: "2026-12-01T12:00:00.000Z",
+            items: [
+              {
+                id: crypto.randomUUID(),
+                kind: "archived",
+                at: "2026-12-08T09:00:00.000Z",
+                author: { id: ADA.id, displayName: "Grace Hopper", deactivated: false },
+                changes: [],
+                alongWithCompany: null,
+                note: "Planned by mistake.",
+                contactPersons: [],
+              },
+            ],
+            total: 1,
+            companyNames: {},
+          }),
+        [`POST /api/follow-ups/${ARCHIVED_FOLLOW_UP.id}/restore`]: () =>
+          Response.json({ ...ARCHIVED_FOLLOW_UP, version: 3 }),
+      });
+      renderAt("/archived");
+      const user = userEvent.setup();
+      const row = await archivedFollowUp(user);
+      expect(row.textContent).toContain("Send the contract");
+      expect(row.textContent).toContain("Due 10 Dec 2026 · Ada Lovelace → Acme GmbH");
+      expect(row.textContent).toContain("archived 8 Dec 2026, 10:00");
+
+      await user.click(within(row).getByRole("button", { name: "History" }));
+      expect(await within(row).findByText("Archived by Grace Hopper")).toBeDefined();
+      expect(within(row).getByText("Planned by mistake.")).toBeDefined();
+
+      await user.click(within(row).getByRole("button", { name: "Restore" }));
+      const dialog = screen.getByRole("dialog", { name: "Restore this Follow-up?" });
+      await user.type(within(dialog).getByRole("textbox", { name: "Note (optional)" }), "Needed.");
+      await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+
+      expect((await screen.findByRole("status")).textContent).toContain(
+        "The Follow-up was restored",
+      );
+      expect(calls.find((c) => c.method === "POST")).toMatchObject({
+        path: `/api/follow-ups/${ARCHIVED_FOLLOW_UP.id}/restore`,
+        body: { version: 2, note: "Needed." },
+      });
+    });
+
+    it("shows which went along with their Company, and sends to restore that first", async () => {
+      mockArchived({
+        "GET /api/archived/follow-ups": () =>
+          Response.json({
+            items: [
+              {
+                ...ARCHIVED_FOLLOW_UP,
+                company: { ...ARCHIVED_FOLLOW_UP.company, archived: true },
+                archivedAlongWithCompany: true,
+              },
+            ],
+            total: 1,
+          }),
+      });
+      renderAt("/archived");
+      const user = userEvent.setup();
+      const row = await archivedFollowUp(user);
+      expect(row.textContent).toContain("archived along with Acme GmbH");
+      await user.click(within(row).getByRole("button", { name: "Restore" }));
+
+      const dialog = screen.getByRole("dialog", { name: "Restore this Follow-up" });
+      expect(dialog.textContent).toContain(
+        "Acme GmbH is archived. Restore Acme GmbH first: the Follow-ups archived along with it come back with it.",
+      );
+      expect(within(dialog).queryByRole("button", { name: "Restore" })).toBeNull();
+    });
+  });
+
   it("is linked for a Member who owns a Company, even an archived one, with Restore buttons", async () => {
     mockArchived({
       "GET /api/auth/me": () =>
@@ -2635,6 +2740,67 @@ describe("Follow-ups", () => {
     const rows = (await screen.findAllByRole("row")).map((row) => row.textContent);
     expect(rows).toContain("DoneNoYes");
     expect(rows).toContain("Due date10 Dec 202612 Dec 2026");
+  });
+  describe("archiving", () => {
+    const MINE = followUp({ description: "Planned by mistake", version: 3 });
+
+    function mockCompany(me: Response, handlers: Record<string, Handler> = {}): void {
+      mockApi({
+        "GET /api/auth/me": () => me,
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [CONTACT_PERSON], total: 1 }),
+        [`GET /api/companies/${COMPANY.id}/follow-ups`]: () => Response.json(page([MINE])),
+        [`POST /api/follow-ups/${MINE.id}/archive`]: () => new Response(null, { status: 204 }),
+        ...handlers,
+      });
+    }
+
+    async function shown(): Promise<HTMLElement> {
+      await userEvent.setup().click(await screen.findByRole("tab", { name: "Follow-ups" }));
+      return listed("Planned by mistake");
+    }
+
+    it("offers an Admin Archive, with an optional note and the loaded version", async () => {
+      mockCompany(Response.json(session()));
+      renderAt(`/companies/${COMPANY.id}`);
+      const user = userEvent.setup();
+      await user.click(within(await shown()).getByRole("button", { name: "Archive" }));
+
+      const dialog = screen.getByRole("dialog", { name: "Archive this Follow-up?" });
+      expect(
+        within(dialog).getByText("Visible to everyone in History. Can't be changed later."),
+      ).toBeDefined();
+      await user.type(
+        within(dialog).getByRole("textbox", { name: "Note (optional)" }),
+        "Planned at the wrong Company.",
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Archive" }));
+
+      await vi.waitFor(() => {
+        expect(calls.find((c) => c.path.endsWith("/archive"))).toMatchObject({
+          path: `/api/follow-ups/${MINE.id}/archive`,
+          body: { version: 3, note: "Planned at the wrong Company." },
+        });
+      });
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+    });
+
+    it("offers an Owner who is a Member Archive on their Company's Follow-ups", async () => {
+      mockCompany(Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])));
+      renderAt(`/companies/${COMPANY.id}`);
+      expect(within(await shown()).getByRole("button", { name: "Archive" })).toBeDefined();
+    });
+
+    it("hides Archive from a Member who isn't an Owner, even one it is for", async () => {
+      mockCompany(Response.json(session({ ...ADA, role: "member" })));
+      renderAt(`/companies/${COMPANY.id}`);
+      const item = await shown();
+      expect(within(item).getByRole("button", { name: "Edit" })).toBeDefined();
+      expect(within(item).queryByRole("button", { name: "Archive" })).toBeNull();
+    });
   });
 });
 

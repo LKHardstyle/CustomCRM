@@ -118,8 +118,8 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
           }}
         >
           <p>
-            {archivedAlongWithSentence(company.contactPersonCount)} Its Interactions are archived
-            along with it too.
+            {archivedAlongWithSentence(company.contactPersonCount)} Its Interactions and Follow-ups
+            are archived along with it too.
           </p>
         </ArchiveDialog>
       ) : null}
