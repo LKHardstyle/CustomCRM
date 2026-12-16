@@ -1,9 +1,11 @@
+import type { RelationshipFilter as RelationshipChoice } from "@customcrm/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactElement } from "react";
 import { api } from "../api.ts";
 import { CompanyForm } from "../components/CompanyForm.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
+import { RelationshipFilter } from "../components/RelationshipFilter.tsx";
 import { ownerNames } from "../owners.ts";
 import { relationshipNames } from "../relationships.ts";
 import { useDebounced } from "../useDebounced.ts";
@@ -14,14 +16,18 @@ export function CompaniesPage(): ReactElement {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
+  const [relationship, setRelationship] = useState<RelationshipChoice[]>([]);
   const [offset, setOffset] = useState(0);
   const [creating, setCreating] = useState(false);
   const debouncedSearch = useDebounced(search);
 
   const companies = useQuery({
-    queryKey: ["companies", { search: debouncedSearch, offset }],
+    queryKey: ["companies", { search: debouncedSearch, relationship, offset }],
     queryFn: ({ signal }) =>
-      api.listCompanies({ search: debouncedSearch, limit: PAGE_SIZE, offset }, signal),
+      api.listCompanies(
+        { search: debouncedSearch, relationship, limit: PAGE_SIZE, offset },
+        signal,
+      ),
     placeholderData: (previous) => previous,
   });
 
@@ -76,6 +82,14 @@ export function CompaniesPage(): ReactElement {
           }}
         />
       </label>
+
+      <RelationshipFilter
+        value={relationship}
+        onChange={(value) => {
+          setRelationship(value);
+          setOffset(0);
+        }}
+      />
 
       <ErrorMessage message={companies.isError ? "Could not load companies." : undefined} />
 

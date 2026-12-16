@@ -629,6 +629,93 @@ describe("Relationships", () => {
       });
     });
   });
+
+  describe("filtering the Companies list", () => {
+    /** The `relationship` parameters of the last Companies list request. */
+    const lastFilter = () =>
+      new URLSearchParams(calls.filter((c) => c.path === "/api/companies").at(-1)?.search).getAll(
+        "relationship",
+      );
+
+    it("filters by one or more Relationships, sent once each, with search and from the first page", async () => {
+      mockApi({
+        "GET /api/companies": (url) =>
+          Response.json(
+            url.searchParams.has("relationship")
+              ? { items: [{ ...COMPANY, relationships: ["customer"] }], total: 1 }
+              : { items: [COMPANY], total: 60 },
+          ),
+      });
+      renderAt("/");
+      const user = userEvent.setup();
+      await screen.findByText("1–25 of 60");
+      await user.click(screen.getByRole("button", { name: "Next" }));
+      await screen.findByText("26–50 of 60");
+
+      const filter = screen.getByRole("group", { name: "Relationship" });
+      await user.click(within(filter).getByRole("checkbox", { name: "Supplier" }));
+      await user.click(within(filter).getByRole("checkbox", { name: "Customer" }));
+
+      expect(await screen.findByText("1–1 of 1")).toBeDefined();
+      expect(lastFilter()).toEqual(["customer", "supplier"]);
+      expect(new URLSearchParams(calls.at(-1)?.search).get("offset")).toBe("0");
+
+      await user.type(screen.getByRole("searchbox"), "acme");
+      await vi.waitFor(() => {
+        const params = new URLSearchParams(calls.at(-1)?.search);
+        expect(params.get("search")).toBe("acme");
+        expect(params.getAll("relationship")).toEqual(["customer", "supplier"]);
+      });
+
+      // Unticking every value lists every Company again.
+      await user.click(within(filter).getByRole("checkbox", { name: "Supplier" }));
+      await user.click(within(filter).getByRole("checkbox", { name: "Customer" }));
+      await vi.waitFor(() => {
+        expect(calls.at(-1)?.search).toBe("?search=acme&limit=25&offset=0");
+      });
+    });
+
+    it('offers "Not set", alone or with a Relationship', async () => {
+      mockApi({
+        "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }),
+      });
+      renderAt("/");
+      const user = userEvent.setup();
+      const filter = await screen.findByRole("group", { name: "Relationship" });
+      expect(
+        within(filter)
+          .getAllByRole("checkbox")
+          .map((box) => box.closest("label")?.textContent.trim()),
+      ).toEqual([
+        "Prospect",
+        "Customer",
+        "Former customer",
+        "Partner",
+        "Supplier",
+        "Former supplier",
+        "Not set",
+      ]);
+
+      await user.click(within(filter).getByRole("checkbox", { name: "Not set" }));
+      await vi.waitFor(() => {
+        expect(lastFilter()).toEqual(["none"]);
+      });
+      await user.click(within(filter).getByRole("checkbox", { name: "Prospect" }));
+      await vi.waitFor(() => {
+        expect(lastFilter()).toEqual(["prospect", "none"]);
+      });
+    });
+
+    it("is not offered in the Archived view", async () => {
+      mockApi({
+        "GET /api/archived/companies": () => Response.json({ items: [], total: 0 }),
+        "GET /api/archived/contact-persons": () => Response.json({ items: [], total: 0 }),
+      });
+      renderAt("/archived");
+      await screen.findByRole("searchbox", { name: "Search archived companies" });
+      expect(screen.queryByRole("group", { name: "Relationship" })).toBeNull();
+    });
+  });
 });
 
 /** The element at `index`; fails the test if there is none. */

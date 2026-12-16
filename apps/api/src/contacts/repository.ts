@@ -4,6 +4,7 @@ import type {
   ArchivedContactPerson,
   Company,
   CompanyCreateData,
+  CompanyListQueryData,
   CompanyRestoreData,
   CompanyUpdateData,
   ContactPerson,
@@ -14,6 +15,7 @@ import type {
   HistoryQueryData,
   ListQueryData,
 } from "@customcrm/shared";
+import { RELATIONSHIP_FILTER_NONE } from "@customcrm/shared";
 import { sql, type Selectable, type Transaction } from "kysely";
 import type { Actor } from "../auth/actor.ts";
 import type { CompaniesTable, Database, Db, ContactPersonsTable } from "../db/database.ts";
@@ -239,8 +241,25 @@ async function lockActiveCompany(trx: Transaction<Database>, id: string): Promis
   if (row === undefined) throw notFound("The company");
 }
 
-export async function listCompanies(db: Db, options: ListOptions): Promise<Page<Company>> {
+export async function listCompanies(db: Db, options: CompanyListQueryData): Promise<Page<Company>> {
   let query = companyQuery(db);
+  if (options.relationship !== undefined) {
+    // Any of the chosen: a Company with one of the chosen Relationships, or with none at all.
+    const chosen = options.relationship.filter((value) => value !== RELATIONSHIP_FILTER_NONE);
+    const orNone = options.relationship.includes(RELATIONSHIP_FILTER_NONE);
+    query = query.where((eb) => {
+      const relationshipsOfC = eb
+        .selectFrom("company_relationships as cr")
+        .whereRef("cr.company_id", "=", "c.id")
+        .select(sql.lit(1).as("one"));
+      return eb.or([
+        ...(chosen.length > 0
+          ? [eb.exists(relationshipsOfC.where("cr.relationship", "in", chosen))]
+          : []),
+        ...(orNone ? [eb.not(eb.exists(relationshipsOfC))] : []),
+      ]);
+    });
+  }
   if (options.search !== undefined && options.search !== "") {
     const pattern = likePattern(options.search);
     query = query.where((eb) =>

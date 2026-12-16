@@ -248,6 +248,32 @@ export interface ListQuery {
 /** What the server works with after validation and normalisation. */
 export type ListQueryData = z.output<typeof listQuerySchema>;
 
+/** The Companies list's Relationship filter: a Relationship, or `none` for Companies without any. */
+export const RELATIONSHIP_FILTER_NONE = "none";
+export const relationshipFilterSchema = z.union([
+  relationshipSchema,
+  z.literal(RELATIONSHIP_FILTER_NONE),
+]);
+export type RelationshipFilter = z.infer<typeof relationshipFilterSchema>;
+
+/**
+ * The Companies list: a list query, plus `relationship`, repeatable. A Company matches if it has
+ * any of the chosen Relationships, or has none at all when `none` is chosen. Left out, every
+ * Company matches. A parameter sent once arrives as a string, sent again as an array.
+ */
+export const companyListQuerySchema = listQuerySchema.extend({
+  relationship: z
+    .union([relationshipFilterSchema, z.array(relationshipFilterSchema)])
+    .transform((value) => (Array.isArray(value) ? value : [value]))
+    .optional(),
+});
+/** What a client sends (as query-string parameters). */
+export interface CompanyListQuery extends ListQuery {
+  relationship?: RelationshipFilter[];
+}
+/** What the server works with after validation and normalisation. */
+export type CompanyListQueryData = z.output<typeof companyListQuerySchema>;
+
 const pageSchema = <T extends z.ZodType>(item: T) =>
   z.object({ items: z.array(item), total: z.number().int().min(0) });
 
