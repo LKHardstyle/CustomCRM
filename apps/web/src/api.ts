@@ -43,6 +43,7 @@ import {
   type InteractionPage,
   type InteractionQuery,
   type InteractionUpdate,
+  type CompanyListQuery,
   type ListQuery,
   type Problem,
   type ProblemName,
@@ -159,16 +160,23 @@ async function request<T extends z.ZodType>(
   return schema.parse(res.status === 204 ? null : await res.json());
 }
 
-/** The query string of these parameters; those left out, and an empty search, are not sent. */
-function query(params: ListQuery | HistoryQuery | UserChoiceQuery | UnansweredQuery): string {
+/**
+ * The query string of these parameters; those left out, and an empty search, are not sent. A list
+ * is sent as the parameter repeated, once per item.
+ */
+function query(
+  params: ListQuery | CompanyListQuery | HistoryQuery | UserChoiceQuery | UnansweredQuery,
+): string {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(params)) {
-    if (
-      typeof value === "string"
-        ? value !== ""
-        : typeof value === "number" || typeof value === "boolean"
-    ) {
-      search.set(name, String(value));
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (
+        typeof item === "string"
+          ? item !== ""
+          : typeof item === "number" || typeof item === "boolean"
+      ) {
+        search.append(name, String(item));
+      }
     }
   }
   const text = search.toString();
@@ -186,7 +194,7 @@ export const api = {
     request(sessionStatusSchema, "/auth/dev-sign-in", { method: "POST", body }),
   signOut: (): Promise<null> => request(noContent, "/auth/sign-out", { method: "POST" }),
 
-  listCompanies: (params: ListQuery, signal?: AbortSignal): Promise<CompanyPage> =>
+  listCompanies: (params: CompanyListQuery, signal?: AbortSignal): Promise<CompanyPage> =>
     request(companyPageSchema, `/companies${query(params)}`, { signal }),
   getCompany: (id: string, signal?: AbortSignal): Promise<Company> =>
     request(companySchema, `/companies/${encodeURIComponent(id)}`, { signal }),

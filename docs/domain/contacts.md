@@ -37,6 +37,8 @@ A company's **Relationships** say what it is to the Team (see `GLOSSARY.md`, Rel
 - A company is at most one of Prospect, Customer and Former customer, and at most one of Supplier and Former supplier. Anything else is refused with `400` at `/relationships`, and a value that isn't a Relationship at `/relationships/<n>`. Partner combines with anything. The database refuses a forbidden combination too.
 - Nothing sets them automatically: only a User, by hand.
 - A company with none shows "Not set" on its page, in the Companies list's Relationships column and in the Archived view. "Not set" isn't a value you can pick.
+- The Companies list (`GET /api/companies`) filters by Relationship with `relationship`, repeatable: `?relationship=customer&relationship=supplier`. A company matches if it has **any** of the chosen values. The value `none` matches companies without any Relationship, and combines with the others the same way (`?relationship=none&relationship=prospect`). Left out, every company matches. The filter works with `search`, and `total` and paging count only the companies that match. Any other value is `400` at `/relationship`. The Archived view's list has no such filter, and nothing sorts by Relationship.
+- The web app's Companies list has the filter as a row of checkboxes, each Relationship and "Not set" (sent as `none`). Ticking one starts again from the first page.
 - Each Relationship added or removed is listed in the company's History, one change each (`field: "relationships"`, the value as above): a removed one as `old`, an added one as `new`, those removed first. A company's creation lists the Relationships it was created with. Sending exactly the ones it has records nothing.
 - They can't be changed while the company is archived: it can't be edited then (`404`). Archiving and restoring keep them unchanged.
 - The web app's picker offers each of the two groups as a choice of one (with "None"), and Partner as a checkbox, so it can't offer a forbidden combination.
@@ -87,7 +89,7 @@ Every route needs a signed-in User. The Role column is the lowest Role allowed; 
 
 | Method | Path                                 | Role   | Purpose                                                                                                        |
 | ------ | ------------------------------------ | ------ | -------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/companies`                     | Member | List active companies (`search`, `limit`, `offset`)                                                            |
+| GET    | `/api/companies`                     | Member | List active companies (`search`, `relationship`, `limit`, `offset`)                                            |
 | POST   | `/api/companies`                     | Member | Create a company (optional `ownerIds`, `relationships`)                                                        |
 | GET    | `/api/companies/:id`                 | Member | Read a company (with `contactPersonCount`)                                                                     |
 | PATCH  | `/api/companies/:id`                 | Member | Update a company, its Owners and Relationships too (`version` required, optional `ownerIds`, `relationships`)  |
