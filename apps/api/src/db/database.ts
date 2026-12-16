@@ -4,9 +4,16 @@ import type {
   InteractionDirection,
   InteractionKind,
   InteractionOutcome,
+  Relationship,
   Role,
 } from "@customcrm/shared";
-import { Kysely, PostgresDialect, type ColumnType, type Generated } from "kysely";
+import {
+  Kysely,
+  PostgresDialect,
+  type ColumnType,
+  type Generated,
+  type GeneratedAlways,
+} from "kysely";
 import pg from "pg";
 
 type Timestamp = ColumnType<Date, Date | string | undefined, Date | string>;
@@ -100,6 +107,13 @@ export interface CompanyOwnersTable {
   user_id: string;
 }
 
+/** Mirrors migrations/0012_company_relationships.sql. */
+export interface CompanyRelationshipsTable {
+  company_id: string;
+  relationship: Relationship;
+  exclusive_group: GeneratedAlways<string>;
+}
+
 /** Mirrors migrations/0002_users_sessions.sql. */
 export interface UsersTable {
   id: Generated<string>;
@@ -127,6 +141,7 @@ export interface SessionsTable {
 export interface Database {
   companies: CompaniesTable;
   company_owners: CompanyOwnersTable;
+  company_relationships: CompanyRelationshipsTable;
   contact_persons: ContactPersonsTable;
   history_entries: HistoryEntriesTable;
   interactions: InteractionsTable;

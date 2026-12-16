@@ -42,6 +42,7 @@ import {
   requireAdminPowers,
   readerHasAdminPowersAt,
 } from "./owners.ts";
+import { changeRelationships, relationshipsOf } from "./relationships.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
@@ -62,6 +63,7 @@ function likePattern(search: string): string {
 type CompanyRow = Selectable<CompaniesTable> & {
   contact_person_count: number;
   owners: Company["owners"];
+  relationships: Company["relationships"];
 };
 
 function toCompany(row: CompanyRow): Company {
@@ -77,6 +79,7 @@ function toCompany(row: CompanyRow): Company {
     countryCode: row.country_code,
     contactPersonCount: row.contact_person_count,
     owners: row.owners,
+    relationships: row.relationships,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     version: row.version,
@@ -196,20 +199,22 @@ function companyQuery(db: Db | Transaction<Database>) {
     .where("c.archived_at", "is", null);
 }
 
-/** Companies as the API shows them: the rows `companyQuery` read, each with its Owners. */
-async function withOwners(
+/**
+ * Companies as the API shows them: the rows `companyQuery` read, each with its Owners and
+ * Relationships.
+ */
+async function asCompanies(
   db: Db | Transaction<Database>,
   rows: readonly (Selectable<CompaniesTable> & { contact_person_count: number | null })[],
 ): Promise<Company[]> {
-  const owners = await ownersOf(
-    db,
-    rows.map((row) => row.id),
-  );
+  const ids = rows.map((row) => row.id);
+  const [owners, relationships] = await Promise.all([ownersOf(db, ids), relationshipsOf(db, ids)]);
   return rows.map((row) =>
     toCompany({
       ...row,
       contact_person_count: row.contact_person_count ?? 0,
       owners: owners.get(row.id) ?? [],
+      relationships: relationships.get(row.id) ?? [],
     }),
   );
 }
@@ -217,7 +222,7 @@ async function withOwners(
 async function findCompany(db: Db | Transaction<Database>, id: string): Promise<Company> {
   const row = await companyQuery(db).where("c.id", "=", id).executeTakeFirst();
   if (row === undefined) throw notFound("The company");
-  const [company] = await withOwners(db, [row]);
+  const [company] = await asCompanies(db, [row]);
   if (company === undefined) throw new Error("The company could not be read back");
   return company;
 }
@@ -260,7 +265,7 @@ export async function listCompanies(db: Db, options: ListOptions): Promise<Page<
       .executeTakeFirstOrThrow(),
   ]);
 
-  return { items: await withOwners(db, rows), total: count.total };
+  return { items: await asCompanies(db, rows), total: count.total };
 }
 
 export function getCompany(db: Db, id: string): Promise<Company> {
@@ -308,7 +313,7 @@ export async function createCompany(
   input: CompanyCreateData,
   actor: Actor,
 ): Promise<Company> {
-  const { name, ownerIds = [], ...rest } = input;
+  const { name, ownerIds = [], relationships = [], ...rest } = input;
   return db.transaction().execute(async (trx) => {
     // Checked first, so a Member naming themselves is refused (403) before a duplicate name (409).
     const owners = await checkFirstOwners(trx, ownerIds, actor);
@@ -319,12 +324,17 @@ export async function createCompany(
       .executeTakeFirstOrThrow()
       .catch(mapUniqueViolation);
     await owners.addTo(row.id);
+    const relationshipChanges = await changeRelationships(trx, row.id, relationships);
     const company = await findCompany(trx, row.id);
     await recordChange(trx, {
       record: { companyId: company.id },
       kind: "created",
       userId: actor.id,
-      changes: [...changedFields(COMPANY_FIELDS, null, company), ...owners.changes],
+      changes: [
+        ...changedFields(COMPANY_FIELDS, null, company),
+        ...owners.changes,
+        ...relationshipChanges,
+      ],
     });
     return company;
   });
@@ -377,10 +387,12 @@ export async function updateCompany(
   input: CompanyUpdateData,
   actor: Actor,
 ): Promise<Company> {
-  const { version, ownerIds, ...fields } = input;
+  const { version, ownerIds, relationships, ...fields } = input;
   return db.transaction().execute(async (trx) => {
     const before = await lockCompanyForEdit(trx, id, version);
     const ownerChanges = ownerIds === undefined ? [] : await changeOwners(trx, id, ownerIds, actor);
+    const relationshipChanges =
+      relationships === undefined ? [] : await changeRelationships(trx, id, relationships);
     await trx
       .updateTable("companies")
       .set({
@@ -392,7 +404,11 @@ export async function updateCompany(
       .execute()
       .catch(mapUniqueViolation);
     const after = await findCompany(trx, id);
-    const changes = [...changedFields(COMPANY_FIELDS, before, after), ...ownerChanges];
+    const changes = [
+      ...changedFields(COMPANY_FIELDS, before, after),
+      ...ownerChanges,
+      ...relationshipChanges,
+    ];
     if (changes.length > 0) {
       await recordChange(trx, {
         record: { companyId: id },
@@ -855,6 +871,10 @@ export async function listArchivedCompanies(
     query.select(sql<number>`count(*)::int`.as("total")).executeTakeFirstOrThrow(),
   ]);
 
+  const relationships = await relationshipsOf(
+    db,
+    rows.map((row) => row.id),
+  );
   return {
     items: rows.map((row) => ({
       id: row.id,
@@ -862,6 +882,7 @@ export async function listArchivedCompanies(
       city: row.city,
       archivedAt: archivedAt(row.archived_at),
       contactPersonsAlongWith: row.along_with ?? 0,
+      relationships: relationships.get(row.id) ?? [],
       version: row.version,
     })),
     total: count.total,
