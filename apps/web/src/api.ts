@@ -68,6 +68,7 @@ import {
   type DealPipeline,
   type DealPipelineQuery,
   type DealUpdate,
+  type DealWin,
   type FollowUpUpdate,
   type Health,
   type HistoryPage,
@@ -498,6 +499,12 @@ export const api = {
   /** The pipeline, or won and lost Deals (`state`), across Companies. */
   dealPipeline: (params: DealPipelineQuery, signal?: AbortSignal): Promise<DealPipeline> =>
     request(dealPipelineSchema, `/deals${query(params)}`, { signal }),
+  /**
+   * Wins a Deal into a sales Contract. Refused (`cannot-decide-deal`) for anyone but the Company's
+   * Owners and Admins.
+   */
+  winDeal: (id: string, body: DealWin): Promise<Deal> =>
+    request(dealSchema, `/deals/${encodeURIComponent(id)}/win`, { method: "POST", body }),
   /** Refused (`cannot-decide-deal`) for anyone but the Company's Owners and Admins. */
   loseDeal: (id: string, body: DealLose): Promise<Deal> =>
     request(dealSchema, `/deals/${encodeURIComponent(id)}/lose`, { method: "POST", body }),

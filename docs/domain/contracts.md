@@ -66,7 +66,7 @@ Each Contract has its own **History**, newest first (`GET /api/contracts/:id/his
 
 ## Web app
 
-- The Company page has a **Contracts** tab listing the Company's Contracts, each with its term, start date, end date or `runsUntil`, whether it is running or ended, its lines and its total. One won from a Deal names the Deal, which links to the Company's Deals tab.
+- The Company page has a **Contracts** tab listing the Company's Contracts, each with its term, start date, end date or `runsUntil`, whether it is running or ended, its lines and its total. One won from a Deal names the Deal ("Won from the Deal …") and offers **Deal history**, which shows that Deal's History in place.
 - Owners and Admins see **Enter contract**, which opens the sales Contract form: the term (ongoing or one-time), the start date, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount, with the subtotal, Discount and total worked out as the User types. **Edit** opens the same form on a Contract that hasn't ended, without the term; a one-time Contract can't lose its last line. Removing every line of an ongoing Contract ends it.
 - Other Members see the same list, read-only, with a note that only the Company's Owners and Admins can enter and change Contracts. Everyone can open a Contract's **History**.
 
