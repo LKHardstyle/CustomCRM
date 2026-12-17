@@ -44,8 +44,12 @@ export interface InteractionsBed {
   ) => Promise<LightMyRequestResponse>;
   /** Signs another User in, so they exist, and returns them. */
   colleague: (user?: DevSignIn) => Promise<User>;
-  /** Calls a route with POST as a signed-in Admin. */
-  asAdmin: (path: string, payload: object) => Promise<LightMyRequestResponse>;
+  /** Calls a route as a signed-in Admin, with POST unless another method is given. */
+  asAdmin: (
+    path: string,
+    payload?: object,
+    method?: "POST" | "PATCH" | "DELETE",
+  ) => Promise<LightMyRequestResponse>;
   deactivate: (user: User) => Promise<void>;
   createCompany: (name?: string) => Promise<Company>;
   createContactPerson: (
@@ -105,13 +109,13 @@ export function interactionsBed(url: string): InteractionsBed {
         ...(payload === undefined ? {} : { payload }),
       }),
     colleague: async (user = BEN) => me(await signIn(theApp(), user)),
-    asAdmin: async (path, payload) =>
+    asAdmin: async (path, payload, method = "POST") =>
       theApp().inject({
-        method: "POST",
+        method,
         url: `/api${path}`,
         headers: CSRF,
         cookies: await signIn(theApp(), { ...ADA, entraObjectId: "admin", role: "admin" }),
-        payload,
+        ...(payload === undefined ? {} : { payload }),
       }),
     deactivate: async (user) => {
       await bed.db

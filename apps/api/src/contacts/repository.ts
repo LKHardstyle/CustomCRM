@@ -70,6 +70,7 @@ type CompanyRow = Selectable<CompaniesTable> & {
   contact_person_count: number;
   owners: Company["owners"];
   relationships: Company["relationships"];
+  relationshipsSetByHand: Company["relationshipsSetByHand"];
 };
 
 function toCompany(row: CompanyRow): Company {
@@ -86,6 +87,7 @@ function toCompany(row: CompanyRow): Company {
     contactPersonCount: row.contact_person_count,
     owners: row.owners,
     relationships: row.relationships,
+    relationshipsSetByHand: row.relationshipsSetByHand,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
     version: row.version,

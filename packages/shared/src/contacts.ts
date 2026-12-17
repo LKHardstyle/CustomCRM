@@ -159,6 +159,11 @@ export const companySchema = z.object({
   owners: z.array(companyOwnerSchema),
   /** Its Relationships, in the app's fixed order. None is shown as "Not set". */
   relationships: z.array(relationshipSchema),
+  /**
+   * Those of its Relationships that were set by hand rather than following from its Deals and
+   * Contracts (ADR 0007), in the same order.
+   */
+  relationshipsSetByHand: z.array(relationshipSchema),
   createdAt: z.iso.datetime({ offset: true }),
   updatedAt: z.iso.datetime({ offset: true }),
   version: versionSchema,

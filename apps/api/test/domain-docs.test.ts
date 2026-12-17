@@ -9,6 +9,7 @@ import type { Access } from "../src/auth/guard.ts";
 import { catalogueRoutes } from "../src/catalogue/routes.ts";
 import { contactsRoutes } from "../src/contacts/routes.ts";
 import { createDb, type Db } from "../src/db/database.ts";
+import { dealsRoutes } from "../src/deals/routes.ts";
 import { followUpsRoutes } from "../src/follow-ups/routes.ts";
 import { interactionsRoutes } from "../src/interactions/routes.ts";
 
@@ -59,6 +60,7 @@ it.each([
   { file: "interactions.md", routes: (db: Db) => interactionsRoutes(db, () => new Date()) },
   { file: "follow-ups.md", routes: (db: Db) => followUpsRoutes(db, () => new Date()) },
   { file: "catalogue.md", routes: (db: Db) => catalogueRoutes(db, "EUR") },
+  { file: "deals.md", routes: (db: Db) => dealsRoutes(db, "EUR") },
 ])(
   "lists every route, with its Role, in the API table of docs/domain/$file",
   async ({ file, routes }) => {
