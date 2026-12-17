@@ -18,7 +18,7 @@ import {
   type HistoryPage,
   type HistoryQueryData,
 } from "@customcrm/shared";
-import { sql, type Transaction, type UpdateObject } from "kysely";
+import { sql, type Transaction } from "kysely";
 import type { Actor } from "../auth/actor.ts";
 import {
   discountColumns,
@@ -31,25 +31,18 @@ import {
   withTotals,
   type PricedLine,
 } from "../catalogue/product-lines.ts";
-import { hasAdminPowers, readerHasAdminPowersAt, requireAdminPowers } from "../contacts/owners.ts";
+import { hasAdminPowers, readerHasAdminPowersAt } from "../contacts/owners.ts";
 import { userErrors } from "../contacts/people.ts";
+import { archiveOnItsOwn, restoreOnItsOwn } from "../contracts/archiving.ts";
 import { createSalesContract } from "../contracts/repository.ts";
-import { recomputeRelationships } from "../contacts/relationships.ts";
+import { lockCompany, recomputeRelationships } from "../contacts/relationships.ts";
 import type { Database, Db } from "../db/database.ts";
 import { serverToday } from "../today.ts";
-import {
-  changedFields,
-  readHistory,
-  recordCascade,
-  recordChange,
-  type CompanyCascade,
-} from "../history/history.ts";
+import { changedFields, readHistory, recordChange } from "../history/history.ts";
 import {
   cannotDecideDeal,
-  companyArchived,
   dealDecided,
   invalidRequest,
-  notArchived,
   notFound,
   staleVersion,
   type FieldErrors,
@@ -79,13 +72,7 @@ export async function openDeal(
   today: string,
 ): Promise<Deal> {
   return db.transaction().execute(async (trx) => {
-    const company = await trx
-      .selectFrom("companies")
-      .select("id")
-      .where("id", "=", companyId)
-      .where("archived_at", "is", null)
-      .forUpdate()
-      .executeTakeFirst();
+    const company = await lockCompany(trx, companyId, "active");
     if (company === undefined) throw notFound("The company");
 
     const userIds = input.userIds ?? [actor.id];
@@ -330,13 +317,7 @@ async function lockForDecision(
   actor: Actor,
   currency: string,
 ): Promise<{ company: { id: string }; before: Deal }> {
-  const company = await trx
-    .selectFrom("companies")
-    .select("id")
-    .where("id", "=", (eb) => eb.selectFrom("deals").select("company_id").where("id", "=", id))
-    .where("archived_at", "is", null)
-    .forUpdate()
-    .executeTakeFirst();
+  const company = await lockCompany(trx, { of: "deals", id }, "active");
   if (company === undefined) throw notFound("The Deal");
   const current = await trx
     .selectFrom("deals")
@@ -554,34 +535,11 @@ export async function dealHistory(
 export async function archiveDeal(
   db: Db,
   id: string,
-  { version, note }: DealArchiveData,
+  input: DealArchiveData,
   actor: Actor,
   today: string,
 ): Promise<void> {
-  await db.transaction().execute(async (trx) => {
-    const company = await lockCompanyOf(trx, id);
-    const deal = await trx
-      .selectFrom("deals")
-      .select("version")
-      .where("id", "=", id)
-      .where("archived_at", "is", null)
-      .forUpdate()
-      .executeTakeFirst();
-    // No such Deal, an archived one, or one of an archived Company (archived along with it).
-    if (company?.archived_at !== null || deal === undefined) throw notFound("The Deal");
-    await requireAdminPowers(trx, [company.id], actor);
-    if (deal.version !== version) throw staleVersion();
-
-    await trx.updateTable("deals").set(archived("on its own")).where("id", "=", id).execute();
-    await recordChange(trx, {
-      record: { dealId: id },
-      kind: "archived",
-      userId: actor.id,
-      changes: [],
-      note,
-    });
-    await recomputeRelationships(trx, company.id, { kind: "deal", id }, actor.id, today);
-  });
+  await db.transaction().execute((trx) => archiveOnItsOwn(trx, "deal", id, input, actor, today));
 }
 
 /**
@@ -593,110 +551,17 @@ export async function archiveDeal(
 export async function restoreDeal(
   db: Db,
   id: string,
-  { version, note }: DealArchiveData,
+  input: DealArchiveData,
   actor: Actor,
   currency: string,
   today: string,
 ): Promise<Deal> {
   return db.transaction().execute(async (trx) => {
-    const company = await lockCompanyOf(trx, id);
-    const deal = await trx
-      .selectFrom("deals")
-      .select("version")
-      .where("id", "=", id)
-      .where("archived_at", "is not", null)
-      .forUpdate()
-      .executeTakeFirst();
-    if (company === undefined || deal === undefined) throw notArchived("The archived Deal");
-    await requireAdminPowers(trx, [company.id], actor);
-    // Reloading wouldn't help while its Company is archived, so that is said first.
-    if (company.archived_at !== null) throw companyArchived(company.name, "Deal");
-    if (deal.version !== version) throw staleVersion();
-
-    await trx.updateTable("deals").set(RESTORED).where("id", "=", id).execute();
-    await recordChange(trx, {
-      record: { dealId: id },
-      kind: "restored",
-      userId: actor.id,
-      changes: [],
-      note,
-    });
-    await recomputeRelationships(trx, company.id, { kind: "deal", id }, actor.id, today);
+    await restoreOnItsOwn(trx, "deal", id, input, actor, today);
     const restored = await findDeal(trx, id, currency);
     if (restored === undefined) throw new Error("The restored Deal could not be read back");
     return restored;
   });
-}
-
-/**
- * Locks the Company of a Deal, active or archived, `for update`, as every recompute of its
- * Relationships locks it; undefined if there is no such Deal.
- */
-function lockCompanyOf(trx: Transaction<Database>, dealId: string) {
-  return trx
-    .selectFrom("companies")
-    .select(["id", "name", "archived_at"])
-    .where("id", "=", (eb) => eb.selectFrom("deals").select("company_id").where("id", "=", dealId))
-    .forUpdate()
-    .executeTakeFirst();
-}
-
-/** What archiving sets on a Deal: archived on its own, or along with its Company. */
-function archived(how: "on its own" | "along with its Company"): UpdateObject<Database, "deals"> {
-  return {
-    archived_at: sql`now()`,
-    archived_along_with_company: how === "along with its Company",
-    version: sql`version + 1`,
-    updated_at: sql`now()`,
-  };
-}
-
-/** What restoring sets on a Deal. */
-const RESTORED: UpdateObject<Database, "deals"> = {
-  archived_at: null,
-  archived_along_with_company: null,
-  version: sql`version + 1`,
-  updated_at: sql`now()`,
-};
-
-/**
- * Archives the active Deals of a Company being archived, open, won or lost, each with an entry in
- * its own History that points to the Company's. They still count for the Relationships, which
- * don't change. The caller has locked the Company.
- */
-export async function archiveDealsAlongWithCompany(cascade: CompanyCascade): Promise<void> {
-  const archivedIds = await cascade.trx
-    .updateTable("deals")
-    .set(archived("along with its Company"))
-    .where("company_id", "=", cascade.companyId)
-    .where("archived_at", "is", null)
-    .returning("id")
-    .execute();
-  await recordCascade(
-    cascade,
-    "archived",
-    archivedIds.map(({ id }) => ({ dealId: id })),
-  );
-}
-
-/**
- * Restores the Deals archived along with a Company being restored, each with an entry in its own
- * History that points to the Company's. Those archived on their own stay archived. The caller has
- * locked the Company.
- */
-export async function restoreDealsAlongWithCompany(cascade: CompanyCascade): Promise<void> {
-  const restoredIds = await cascade.trx
-    .updateTable("deals")
-    .set(RESTORED)
-    .where("company_id", "=", cascade.companyId)
-    .where("archived_along_with_company", "=", true)
-    .returning("id")
-    .execute();
-  await recordCascade(
-    cascade,
-    "restored",
-    restoredIds.map(({ id }) => ({ dealId: id })),
-  );
 }
 
 // ---------- Lists ----------

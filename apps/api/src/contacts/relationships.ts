@@ -49,6 +49,29 @@ export async function withRelationships<Row extends { id: string }>(
 }
 
 /**
+ * Locks a Company `for update`, by its id or as the Company of a Deal or Contract, as every
+ * recompute of its Relationships needs: two recomputes for one Company then run one after the
+ * other. Undefined if there is no such Company (or record), or with `which: "active"`, if it is
+ * archived.
+ */
+export function lockCompany(
+  trx: Transaction<Database>,
+  company: string | { of: "deals" | "contracts"; id: string },
+  which: "active" | "active or archived" = "active or archived",
+): Promise<{ id: string; name: string; archived_at: Date | null } | undefined> {
+  let query = trx
+    .selectFrom("companies")
+    .select(["id", "name", "archived_at"])
+    .where("id", "=", (eb) =>
+      typeof company === "string"
+        ? eb.val(company)
+        : eb.selectFrom(company.of).select("company_id").where("id", "=", company.id),
+    );
+  if (which === "active") query = query.where("archived_at", "is", null);
+  return query.forUpdate().executeTakeFirst();
+}
+
+/**
  * Whether a Deal or Contract counts for the Relationships: unless it is archived on its own. One
  * archived along with its Company counts as it did before (`archived_along_with_company` is null
  * while it is active, true along with its Company, false on its own).

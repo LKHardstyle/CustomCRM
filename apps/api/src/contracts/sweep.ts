@@ -1,5 +1,5 @@
 import { sql } from "kysely";
-import { counts, ran, recomputeRelationships } from "../contacts/relationships.ts";
+import { counts, lockCompany, ran, recomputeRelationships } from "../contacts/relationships.ts";
 import type { Db } from "../db/database.ts";
 import { serverToday } from "../today.ts";
 
@@ -49,12 +49,9 @@ export async function endDueContracts(db: Db, now: Date): Promise<number> {
     try {
       const changes = await db.transaction().execute(async (trx) => {
         // Archived Companies too: a Relationship says nothing about whether it is archived.
-        await trx
-          .selectFrom("companies")
-          .select("id")
-          .where("id", "=", companyId)
-          .forUpdate()
-          .executeTakeFirstOrThrow();
+        if ((await lockCompany(trx, companyId)) === undefined) {
+          throw new Error(`The Company ${companyId} could not be locked`);
+        }
         return recomputeRelationships(trx, companyId, { kind: "contract", id }, null, today);
       });
       if (changes.length > 0) changed += 1;
