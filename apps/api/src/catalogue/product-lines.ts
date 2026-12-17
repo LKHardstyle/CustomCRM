@@ -1,7 +1,7 @@
 import {
   lineAmount,
   totals,
-  type DealLine,
+  type ProductLine,
   type Discount,
   type HistoryChange,
 } from "@customcrm/shared";
@@ -87,7 +87,7 @@ export async function priceLines(
 /** Whether these lines are the same as those there are, in the same order. */
 export function sameLines(
   lines: readonly ProductLineInput[],
-  current: readonly DealLine[],
+  current: readonly ProductLine[],
 ): boolean {
   return (
     lines.length === current.length &&
@@ -132,7 +132,7 @@ export function discountText(discount: Discount | null): string | null {
 }
 
 /** "Licence × 2.5": a line as History names it. */
-function lineText(line: DealLine): string {
+function lineText(line: ProductLine): string {
   return `${line.product.name} × ${String(line.quantity)}`;
 }
 
@@ -141,8 +141,8 @@ function lineText(line: DealLine): string {
  * quantity is a change of its own (`lines`, as `lineText` writes it).
  */
 export function lineChanges(
-  before: readonly DealLine[],
-  after: readonly DealLine[],
+  before: readonly ProductLine[],
+  after: readonly ProductLine[],
 ): HistoryChange[] {
   return [
     ...before
@@ -169,7 +169,7 @@ export function withTotals(
     price: number;
   }[],
   discount: Discount | null,
-): { lines: DealLine[]; subtotal: number; discountAmount: number; total: number } {
+): { lines: ProductLine[]; subtotal: number; discountAmount: number; total: number } {
   const amounts = rows.map((row) => lineAmount(row.price, row.quantity));
   const sums = totals(amounts, discount);
   return {

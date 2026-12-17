@@ -136,7 +136,8 @@ const dealUserSchema = z.object({
 /** An amount of money in the minor unit; a sum of prices, so not limited to a price's range. */
 export const amountSchema = z.number().int().min(0);
 
-export const dealLineSchema = z.object({
+/** A line of a Deal or of a sales Contract: a Product, a quantity and its price. */
+export const productLineSchema = z.object({
   /** A Product retired since stays on the line, marked as such. */
   product: z.object({ id: idSchema, name: z.string(), retired: z.boolean() }),
   quantity: quantitySchema,
@@ -145,7 +146,7 @@ export const dealLineSchema = z.object({
   /** Price × quantity, rounded half up to the minor unit. */
   amount: amountSchema,
 });
-export type DealLine = z.infer<typeof dealLineSchema>;
+export type ProductLine = z.infer<typeof productLineSchema>;
 
 /** Open while it stands in a Stage; won or lost once it has ended. */
 export const dealStateSchema = z.enum(["open", "won", "lost"]);
@@ -163,7 +164,7 @@ export const dealSchema = z.object({
   /** Where an open Deal stands; null once it has ended. */
   stage: z.object({ id: idSchema, name: z.string(), position: z.number().int().min(1) }).nullable(),
   /** In the order they were sent. */
-  lines: z.array(dealLineSchema),
+  lines: z.array(productLineSchema),
   discount: discountSchema.nullable(),
   /** The currency every amount is in (ISO 4217), in its minor unit. */
   currency: currencySchema,

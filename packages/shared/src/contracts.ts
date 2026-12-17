@@ -4,7 +4,7 @@ import { archiveSchema, idSchema, versionSchema } from "./contacts.ts";
 import {
   amountSchema,
   DEAL_LINES_MAX,
-  dealLineSchema,
+  productLineSchema,
   discountSchema,
   productLinesSchema,
   quantitySchema,
@@ -227,7 +227,7 @@ export const salesContractSchema = z.object({
   /** The Deal it was won from; null for one entered by hand. */
   deal: z.object({ id: idSchema, title: z.string() }).nullable(),
   /** In the order they were sent. A line's price is the Product's when the line was added. */
-  lines: z.array(dealLineSchema),
+  lines: z.array(productLineSchema),
   discount: discountSchema.nullable(),
   /** The currency every amount is in (ISO 4217), in its minor unit. */
   currency: currencySchema,

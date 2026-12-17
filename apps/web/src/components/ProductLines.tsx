@@ -1,4 +1,10 @@
-import { lineAmount, totals, type DealLine, type Discount, type Product } from "@customcrm/shared";
+import {
+  lineAmount,
+  totals,
+  type ProductLine,
+  type Discount,
+  type Product,
+} from "@customcrm/shared";
 import { useId, type ReactElement } from "react";
 import { parsePercent, parseQuantity } from "../deals.ts";
 import type { FieldErrors } from "../forms.ts";
@@ -79,7 +85,7 @@ export const newLines = (): LinesValues => ({
 
 /** The form's values for lines and a Discount there are. */
 export function linesValuesOf(
-  lines: readonly DealLine[],
+  lines: readonly ProductLine[],
   discount: Discount | null,
   currency: string,
 ): LinesValues {
@@ -157,7 +163,7 @@ export function linesToSend(values: LinesValues): { productId: string; quantity:
  * active ones not on it at today's price.
  */
 export function offeredProducts(
-  kept: readonly DealLine[],
+  kept: readonly ProductLine[],
   active: readonly Product[] | undefined,
 ): Offered[] {
   return [
