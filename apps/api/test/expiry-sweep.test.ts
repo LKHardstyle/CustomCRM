@@ -162,6 +162,31 @@ describe.runIf(url)("the expiry sweep", () => {
     expect(await companyHistory(globex.id)).toEqual(before);
   });
 
+  it("neither counts nor names as the cause a Contract archived on its own", async () => {
+    const globex = await ownedCompany();
+    // Runs until 2027-01-14.
+    const once = await sale(globex.id);
+    // Would start after that ran out, and so be the most recent change, were it not archived.
+    const mistake = await sale(globex.id, { term: "ongoing", startDate: "2027-01-16" });
+    const archived = await t.call("POST", `/contracts/${mistake.id}/archive`, {
+      version: mistake.version,
+    });
+    expect(archived.statusCode).toBe(204);
+
+    await sweepAt("2027-01-16T00:30:00.000Z");
+
+    expect((await company(globex.id)).relationships).toEqual(["former-customer"]);
+    const [latest] = await companyHistory(globex.id);
+    expect(latest).toMatchObject({
+      author: null,
+      changes: [
+        { field: "relationships", old: "customer", new: null },
+        { field: "relationships", old: null, new: "former-customer" },
+      ],
+      cause: { kind: "contract", id: once.id },
+    });
+  });
+
   it("names the Contract that ran out among several, and leaves Companies with nothing due alone", async () => {
     const globex = await ownedCompany("Globex");
     const initech = await ownedCompany("Initech");

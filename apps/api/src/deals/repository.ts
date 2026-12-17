@@ -1,5 +1,9 @@
 import {
   hasAdminPowersEverywhere,
+  type ArchivedDeal,
+  type ArchivedDealPage,
+  type ArchivedDealQueryData,
+  type DealArchiveData,
   lineAmount,
   totals,
   type Deal,
@@ -14,7 +18,7 @@ import {
   type HistoryPage,
   type HistoryQueryData,
 } from "@customcrm/shared";
-import { sql, type Transaction } from "kysely";
+import { sql, type Transaction, type UpdateObject } from "kysely";
 import type { Actor } from "../auth/actor.ts";
 import {
   discountColumns,
@@ -27,16 +31,25 @@ import {
   withTotals,
   type PricedLine,
 } from "../catalogue/product-lines.ts";
+import { hasAdminPowers, readerHasAdminPowersAt, requireAdminPowers } from "../contacts/owners.ts";
 import { userErrors } from "../contacts/people.ts";
 import { createSalesContract } from "../contracts/repository.ts";
 import { recomputeRelationships } from "../contacts/relationships.ts";
 import type { Database, Db } from "../db/database.ts";
 import { serverToday } from "../today.ts";
-import { changedFields, readHistory, recordChange } from "../history/history.ts";
+import {
+  changedFields,
+  readHistory,
+  recordCascade,
+  recordChange,
+  type CompanyCascade,
+} from "../history/history.ts";
 import {
   cannotDecideDeal,
+  companyArchived,
   dealDecided,
   invalidRequest,
+  notArchived,
   notFound,
   staleVersion,
   type FieldErrors,
@@ -119,10 +132,29 @@ async function firstStage(trx: Transaction<Database>): Promise<string> {
   return stage.id;
 }
 
-/** One Deal: 404 if there is none. */
-export async function getDeal(db: Db, id: string, currency: string): Promise<Deal> {
-  const deal = await findDeal(db, id, currency);
+/**
+ * One Deal: 404 if there is no such one, or it is archived and the reader is neither an Admin nor
+ * an Owner of its Company.
+ */
+export async function getDeal(db: Db, id: string, reader: Actor, currency: string): Promise<Deal> {
+  const deal = await findReadable(db, id, reader, currency);
   if (deal === undefined) throw notFound("The Deal");
+  return deal;
+}
+
+/** One Deal, active or, for an Admin or an Owner of its Company, archived. */
+async function findReadable(
+  db: Db,
+  id: string,
+  reader: Actor,
+  currency: string,
+): Promise<Deal | undefined> {
+  const row = await dealRows(db, "any").where("d.id", "=", id).executeTakeFirst();
+  if (row === undefined) return undefined;
+  if (row.archived_at !== null && !(await hasAdminPowers(db, row.company_id, reader))) {
+    return undefined;
+  }
+  const [deal] = await withDetails(db, [row], currency);
   return deal;
 }
 
@@ -156,6 +188,7 @@ export async function updateDeal(
       .selectFrom("deals")
       .select(["version", "state"])
       .where("id", "=", id)
+      .where("archived_at", "is", null)
       .forUpdate()
       .executeTakeFirst();
     const before = await findDeal(trx, id, currency);
@@ -309,6 +342,7 @@ async function lockForDecision(
     .selectFrom("deals")
     .select(["version", "state"])
     .where("id", "=", id)
+    .where("archived_at", "is", null)
     .forUpdate()
     .executeTakeFirst();
   const before = await findDeal(trx, id, currency);
@@ -494,15 +528,175 @@ function dealChanges(before: Deal | null, after: Deal): HistoryChange[] {
   ];
 }
 
-/** A Deal's History, newest first: 404 if there is no such Deal. */
+/**
+ * A Deal's History, newest first: 404 if there is no such Deal. Every User reads an active one's;
+ * an archived one's only an Admin or an Owner of its Company.
+ */
 export async function dealHistory(
   db: Db,
   id: string,
   query: HistoryQueryData,
+  reader: Actor,
   currency: string,
 ): Promise<HistoryPage> {
-  if ((await findDeal(db, id, currency)) === undefined) throw notFound("The Deal");
+  if ((await findReadable(db, id, reader, currency)) === undefined) throw notFound("The Deal");
   return readHistory(db, { dealId: id }, query);
+}
+
+// ---------- Archiving ----------
+
+/**
+ * Archives an active Deal on its own, open, won or lost: 404 if there is no such active Deal, 403
+ * unless the actor is an Admin or an Owner of its Company, 409 if it is no longer at the version
+ * the client loaded. It stops counting for the Relationships, which are recomputed with it as
+ * their cause.
+ */
+export async function archiveDeal(
+  db: Db,
+  id: string,
+  { version, note }: DealArchiveData,
+  actor: Actor,
+  today: string,
+): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    const company = await lockCompanyOf(trx, id);
+    const deal = await trx
+      .selectFrom("deals")
+      .select("version")
+      .where("id", "=", id)
+      .where("archived_at", "is", null)
+      .forUpdate()
+      .executeTakeFirst();
+    // No such Deal, an archived one, or one of an archived Company (archived along with it).
+    if (company?.archived_at !== null || deal === undefined) throw notFound("The Deal");
+    await requireAdminPowers(trx, [company.id], actor);
+    if (deal.version !== version) throw staleVersion();
+
+    await trx.updateTable("deals").set(archived("on its own")).where("id", "=", id).execute();
+    await recordChange(trx, {
+      record: { dealId: id },
+      kind: "archived",
+      userId: actor.id,
+      changes: [],
+      note,
+    });
+    await recomputeRelationships(trx, company.id, { kind: "deal", id }, actor.id, today);
+  });
+}
+
+/**
+ * Restores an archived Deal: 404 if there is no such archived Deal, 403 unless the actor is an
+ * Admin or an Owner of its Company, 409 (`company-archived`) while its Company is archived,
+ * whatever the version, and 409 if it is no longer at the version the client loaded. It counts for
+ * the Relationships again, which are recomputed with it as their cause.
+ */
+export async function restoreDeal(
+  db: Db,
+  id: string,
+  { version, note }: DealArchiveData,
+  actor: Actor,
+  currency: string,
+  today: string,
+): Promise<Deal> {
+  return db.transaction().execute(async (trx) => {
+    const company = await lockCompanyOf(trx, id);
+    const deal = await trx
+      .selectFrom("deals")
+      .select("version")
+      .where("id", "=", id)
+      .where("archived_at", "is not", null)
+      .forUpdate()
+      .executeTakeFirst();
+    if (company === undefined || deal === undefined) throw notArchived("The archived Deal");
+    await requireAdminPowers(trx, [company.id], actor);
+    // Reloading wouldn't help while its Company is archived, so that is said first.
+    if (company.archived_at !== null) throw companyArchived(company.name, "Deal");
+    if (deal.version !== version) throw staleVersion();
+
+    await trx.updateTable("deals").set(RESTORED).where("id", "=", id).execute();
+    await recordChange(trx, {
+      record: { dealId: id },
+      kind: "restored",
+      userId: actor.id,
+      changes: [],
+      note,
+    });
+    await recomputeRelationships(trx, company.id, { kind: "deal", id }, actor.id, today);
+    const restored = await findDeal(trx, id, currency);
+    if (restored === undefined) throw new Error("The restored Deal could not be read back");
+    return restored;
+  });
+}
+
+/**
+ * Locks the Company of a Deal, active or archived, `for update`, as every recompute of its
+ * Relationships locks it; undefined if there is no such Deal.
+ */
+function lockCompanyOf(trx: Transaction<Database>, dealId: string) {
+  return trx
+    .selectFrom("companies")
+    .select(["id", "name", "archived_at"])
+    .where("id", "=", (eb) => eb.selectFrom("deals").select("company_id").where("id", "=", dealId))
+    .forUpdate()
+    .executeTakeFirst();
+}
+
+/** What archiving sets on a Deal: archived on its own, or along with its Company. */
+function archived(how: "on its own" | "along with its Company"): UpdateObject<Database, "deals"> {
+  return {
+    archived_at: sql`now()`,
+    archived_along_with_company: how === "along with its Company",
+    version: sql`version + 1`,
+    updated_at: sql`now()`,
+  };
+}
+
+/** What restoring sets on a Deal. */
+const RESTORED: UpdateObject<Database, "deals"> = {
+  archived_at: null,
+  archived_along_with_company: null,
+  version: sql`version + 1`,
+  updated_at: sql`now()`,
+};
+
+/**
+ * Archives the active Deals of a Company being archived, open, won or lost, each with an entry in
+ * its own History that points to the Company's. They still count for the Relationships, which
+ * don't change. The caller has locked the Company.
+ */
+export async function archiveDealsAlongWithCompany(cascade: CompanyCascade): Promise<void> {
+  const archivedIds = await cascade.trx
+    .updateTable("deals")
+    .set(archived("along with its Company"))
+    .where("company_id", "=", cascade.companyId)
+    .where("archived_at", "is", null)
+    .returning("id")
+    .execute();
+  await recordCascade(
+    cascade,
+    "archived",
+    archivedIds.map(({ id }) => ({ dealId: id })),
+  );
+}
+
+/**
+ * Restores the Deals archived along with a Company being restored, each with an entry in its own
+ * History that points to the Company's. Those archived on their own stay archived. The caller has
+ * locked the Company.
+ */
+export async function restoreDealsAlongWithCompany(cascade: CompanyCascade): Promise<void> {
+  const restoredIds = await cascade.trx
+    .updateTable("deals")
+    .set(RESTORED)
+    .where("company_id", "=", cascade.companyId)
+    .where("archived_along_with_company", "=", true)
+    .returning("id")
+    .execute();
+  await recordCascade(
+    cascade,
+    "restored",
+    restoredIds.map(({ id }) => ({ dealId: id })),
+  );
 }
 
 // ---------- Lists ----------
@@ -620,11 +814,61 @@ export async function dealPipeline(
   };
 }
 
+/**
+ * The archived Deals, most recently archived first, with whether each was archived along with its
+ * Company and whether that Company is archived. For the Archived view: those of the Companies the
+ * reader has an Admin's powers at.
+ */
+export async function listArchivedDeals(
+  db: Db,
+  query: ArchivedDealQueryData,
+  reader: Actor,
+  currency: string,
+): Promise<ArchivedDealPage> {
+  const rows = dealRows(db, "archived").where((eb) =>
+    readerHasAdminPowersAt(db, reader, eb.ref("d.company_id")),
+  );
+  const [page, count] = await Promise.all([
+    rows
+      .orderBy("d.archived_at", "desc")
+      .orderBy("d.id")
+      .limit(query.limit)
+      .offset(query.offset)
+      .execute(),
+    rows
+      .clearSelect()
+      .select(sql<number>`count(*)::int`.as("total"))
+      .executeTakeFirstOrThrow(),
+  ]);
+  const deals = await withDetails(db, page, currency);
+  return {
+    items: page.map((row, index): ArchivedDeal => {
+      const deal = deals[index];
+      if (deal === undefined || row.archived_at === null) {
+        throw new Error("Expected an archived Deal");
+      }
+      return {
+        ...deal,
+        company: { ...deal.company, archived: row.company_archived_at !== null },
+        archivedAt: row.archived_at.toISOString(),
+        archivedAlongWithCompany: row.archived_along_with_company === true,
+      };
+    }),
+    total: count.total,
+  };
+}
+
 // ---------- Reading ----------
 
-/** Deals at active Companies, with their Company, Stage and who opened them. */
-function dealRows(db: Db | Transaction<Database>) {
-  return db
+/** Which Deals to read: active ones at active Companies, archived ones, or any. */
+type Visible = "active" | "archived" | "any";
+
+/**
+ * Deals, active ones at active Companies unless `visible` says otherwise, with their Company,
+ * Stage and who opened them.
+ */
+function dealRows(db: Db | Transaction<Database>, visible: Visible = "active") {
+  const rows = db
     .selectFrom("deals as d")
     .innerJoin("companies as c", "c.id", "d.company_id")
     .innerJoin("users as creator", "creator.id", "d.created_by")
@@ -653,13 +897,21 @@ function dealRows(db: Db | Transaction<Database>) {
       "d.created_at",
       "d.updated_at",
       "d.version",
-    ])
-    .where("c.archived_at", "is", null);
+      "d.archived_at",
+      "d.archived_along_with_company",
+      "c.archived_at as company_archived_at",
+    ]);
+  // Archiving a Company archives its Deals, so an active one's Company is active too.
+  if (visible === "active") {
+    return rows.where("d.archived_at", "is", null).where("c.archived_at", "is", null);
+  }
+  if (visible === "archived") return rows.where("d.archived_at", "is not", null);
+  return rows;
 }
 
 type DealRow = Awaited<ReturnType<ReturnType<typeof dealRows>["execute"]>>[number];
 
-/** One Deal at an active Company; undefined if there is none. */
+/** One active Deal; undefined if there is none. */
 async function findDeal(
   db: Db | Transaction<Database>,
   id: string,

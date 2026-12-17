@@ -4,6 +4,8 @@ import {
   IDLE_EXPIRES_IN_HEADER,
   archivedCompanyPageSchema,
   archivedContactPersonPageSchema,
+  archivedContractPageSchema,
+  archivedDealPageSchema,
   archivedFollowUpPageSchema,
   archivedInteractionPageSchema,
   companyPageSchema,
@@ -33,6 +35,10 @@ import {
   type Archive,
   type ArchivedCompanyPage,
   type ArchivedContactPersonPage,
+  type ArchivedContractPage,
+  type ArchivedContractQuery,
+  type ArchivedDealPage,
+  type ArchivedDealQuery,
   type ArchivedFollowUpPage,
   type ArchivedFollowUpQuery,
   type ArchivedInteractionPage,
@@ -60,12 +66,14 @@ import {
   dealPipelineSchema,
   dealSchema,
   type Contract,
+  type ContractArchive,
   type ContractCreate,
   type ContractEnd,
   type ContractPage,
   type ContractUpdate,
   type Deal,
   type DealCreate,
+  type DealArchive,
   type DealLose,
   type DealPage,
   type DealPipeline,
@@ -516,6 +524,14 @@ export const api = {
   /** The pipeline, or won and lost Deals (`state`), across Companies. */
   dealPipeline: (params: DealPipelineQuery, signal?: AbortSignal): Promise<DealPipeline> =>
     request(dealPipelineSchema, `/deals${query(params)}`, { signal }),
+  /** Owners and Admins archive a Deal on its own; it stops counting for the Relationships. */
+  archiveDeal: (id: string, body: DealArchive): Promise<null> =>
+    request(noContent, `/deals/${encodeURIComponent(id)}/archive`, { method: "POST", body }),
+  /** Refused (`company-archived`) while its Company is archived. */
+  restoreDeal: (id: string, body: DealArchive): Promise<Deal> =>
+    request(dealSchema, `/deals/${encodeURIComponent(id)}/restore`, { method: "POST", body }),
+  listArchivedDeals: (params: ArchivedDealQuery, signal?: AbortSignal): Promise<ArchivedDealPage> =>
+    request(archivedDealPageSchema, `/archived/deals${query(params)}`, { signal }),
   /**
    * Wins a Deal into a sales Contract. Refused (`cannot-decide-deal`) for anyone but the Company's
    * Owners and Admins.
@@ -550,6 +566,20 @@ export const api = {
     request(contractPageSchema, `/companies/${encodeURIComponent(id)}/contracts${query(params)}`, {
       signal,
     }),
+  /** Owners and Admins archive a Contract on its own; it stops counting for the Relationships. */
+  archiveContract: (id: string, body: ContractArchive): Promise<null> =>
+    request(noContent, `/contracts/${encodeURIComponent(id)}/archive`, { method: "POST", body }),
+  /** Refused (`company-archived`) while its Company is archived. */
+  restoreContract: (id: string, body: ContractArchive): Promise<Contract> =>
+    request(contractSchema, `/contracts/${encodeURIComponent(id)}/restore`, {
+      method: "POST",
+      body,
+    }),
+  listArchivedContracts: (
+    params: ArchivedContractQuery,
+    signal?: AbortSignal,
+  ): Promise<ArchivedContractPage> =>
+    request(archivedContractPageSchema, `/archived/contracts${query(params)}`, { signal }),
   contractHistory: (id: string, params: HistoryQuery, signal?: AbortSignal): Promise<HistoryPage> =>
     request(historyPageSchema, `/contracts/${encodeURIComponent(id)}/history${query(params)}`, {
       signal,
