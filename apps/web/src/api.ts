@@ -53,10 +53,14 @@ import {
   type FollowUpPage,
   type FollowUpQuery,
   dealPageSchema,
+  dealPipelineSchema,
   dealSchema,
   type Deal,
   type DealCreate,
+  type DealLose,
   type DealPage,
+  type DealPipeline,
+  type DealPipelineQuery,
   type DealUpdate,
   type FollowUpUpdate,
   type Health,
@@ -208,7 +212,8 @@ function query(
     | UnansweredQuery
     | FollowUpQuery
     | FollowUpCountQuery
-    | ProductListQuery,
+    | ProductListQuery
+    | DealPipelineQuery,
 ): string {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(params)) {
@@ -484,6 +489,12 @@ export const api = {
     request(dealPageSchema, `/companies/${encodeURIComponent(id)}/deals${query(params)}`, {
       signal,
     }),
+  /** The pipeline, or won and lost Deals (`state`), across Companies. */
+  dealPipeline: (params: DealPipelineQuery, signal?: AbortSignal): Promise<DealPipeline> =>
+    request(dealPipelineSchema, `/deals${query(params)}`, { signal }),
+  /** Refused (`cannot-decide-deal`) for anyone but the Company's Owners and Admins. */
+  loseDeal: (id: string, body: DealLose): Promise<Deal> =>
+    request(dealSchema, `/deals/${encodeURIComponent(id)}/lose`, { method: "POST", body }),
   dealHistory: (id: string, params: HistoryQuery, signal?: AbortSignal): Promise<HistoryPage> =>
     request(historyPageSchema, `/deals/${encodeURIComponent(id)}/history${query(params)}`, {
       signal,

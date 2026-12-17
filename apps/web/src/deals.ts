@@ -1,4 +1,4 @@
-import { QUANTITY_MAX } from "@customcrm/shared";
+import { QUANTITY_MAX, type Deal } from "@customcrm/shared";
 import { formatDueDate } from "./follow-ups.ts";
 import { formatPrice } from "./money.ts";
 
@@ -46,15 +46,33 @@ export function parsePercent(
   return { ok: true, value };
 }
 
+/** A Deal's state in words. */
+const STATE_LABELS: Partial<Record<string, string>> = { open: "Open", won: "Won", lost: "Lost" };
+
 /** A value of a Deal's field as History stores it, in words; undefined for others. */
 export function dealFieldValue(field: string, text: string, currency: string): string | undefined {
   switch (field) {
     case "expectedCloseDate":
       return formatDueDate(text);
+    case "state":
+      return STATE_LABELS[text];
     case "discount":
       // "12.5%" for a percentage, the amount in the minor unit for an amount.
       return text.endsWith("%") ? text : formatPrice(Number(text), currency);
     default:
       return undefined;
   }
+}
+
+/** The day of a moment in the viewer's time zone, such as "9 Dec 2026". */
+const localDay = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
+
+/** Where a Deal stands: its Stage while open, then who won or lost it and on which day. */
+export function dealStanding(deal: Pick<Deal, "stage" | "state" | "decided">): string {
+  if (deal.stage !== null) return deal.stage.name;
+  const outcome = deal.state === "won" ? "Won" : "Lost";
+  if (deal.decided === null) return outcome;
+  const by = deal.decided.by;
+  const who = by.deactivated ? `${by.displayName} (no longer has access)` : by.displayName;
+  return `${outcome} by ${who} on ${localDay.format(new Date(deal.decided.at))}`;
 }

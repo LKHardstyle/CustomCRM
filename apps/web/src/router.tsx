@@ -16,6 +16,7 @@ import { DevSignInPage } from "./pages/DevSignInPage.tsx";
 import { FollowUpsPage } from "./pages/FollowUpsPage.tsx";
 import { InteractionsPage } from "./pages/InteractionsPage.tsx";
 import { NoAccessPage } from "./pages/NoAccessPage.tsx";
+import { PipelinePage } from "./pages/PipelinePage.tsx";
 import { SignedOutPage } from "./pages/SignedOutPage.tsx";
 import { SignInFailedPage } from "./pages/SignInFailedPage.tsx";
 
@@ -139,6 +140,13 @@ const archivedRoute = createRoute({
   component: ArchivedPage,
 });
 
+/** The pipeline: open Deals by Stage, and won and lost ones. */
+const pipelineRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/pipeline",
+  component: PipelinePage,
+});
+
 /** Admin settings, for Admins only: the Catalogue that Deals and Contracts draw on. */
 const adminRoute = createRoute({
   getParentRoute: () => signedInRoute,
@@ -186,6 +194,7 @@ const routeTree = rootRoute.addChildren([
     interactionsRoute,
     unansweredRoute,
     followUpsRoute,
+    pipelineRoute,
     archivedRoute,
     adminRoute,
   ]),
