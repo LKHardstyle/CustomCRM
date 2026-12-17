@@ -113,11 +113,11 @@ const GROUPS = {
  * then nothing is recorded).
  *
  * The sales group: a Customer while a sales Contract is running, a Former customer once one has
- * started and none is running, otherwise a Prospect while a Deal is open. A Contract whose start
- * date hasn't come yet counts for nothing until that day.
- *
- * The partner group: a Partner while a partnership Contract is running, and nothing otherwise
- * once one has started; there is no Former partner.
+ * started and none is running, otherwise a Prospect while a Deal is open. The supplier group: a
+ * Supplier while a supplier Contract is running, a Former supplier once one has started and none
+ * is running. The partner group: a Partner while a partnership Contract is running, and nothing
+ * otherwise once one has started; there is no Former partner. A Contract whose start date hasn't
+ * come yet counts for nothing until that day.
  *
  * Call inside the transaction that makes the change, holding the Company row `for update`, so
  * that two recomputes for one Company run one after the other.
@@ -142,9 +142,10 @@ export async function recomputeRelationships(
     ])
     .where("company_id", "=", companyId)
     .executeTakeFirstOrThrow();
-  const sales = await trx
+  const contracts = await trx
     .selectFrom("contracts")
     .select((eb) => [
+      "kind",
       eb.fn.countAll<string>().as("started"),
       eb.fn
         .countAll<string>()
@@ -157,23 +158,18 @@ export async function recomputeRelationships(
         .as("running"),
     ])
     .where("company_id", "=", companyId)
-    .where("kind", "=", "sales")
+    .where("kind", "in", ["sales", "supplier", "partnership"])
     .where("starts_on", "<=", today)
-    .executeTakeFirstOrThrow();
+    .groupBy("kind")
+    .execute();
+  const count = (kind: "sales" | "supplier" | "partnership") => {
+    const row = contracts.find((found) => found.kind === kind);
+    return { started: Number(row?.started ?? 0), running: Number(row?.running ?? 0) };
+  };
+  const sales = count("sales");
+  const supplier = count("supplier");
+  const partnerships = count("partnership");
 
-  const partnerships = await trx
-    .selectFrom("contracts")
-    .select((eb) => [
-      eb.fn.countAll<string>().as("started"),
-      eb.fn
-        .countAll<string>()
-        .filterWhere((w) => w.or([w("ends_on", "is", null), w("ends_on", ">", today)]))
-        .as("running"),
-    ])
-    .where("company_id", "=", companyId)
-    .where("kind", "=", "partnership")
-    .where("starts_on", "<=", today)
-    .executeTakeFirstOrThrow();
   const current = await trx
     .selectFrom("company_relationships")
     .select(["relationship", "set_by_hand"])
@@ -182,14 +178,16 @@ export async function recomputeRelationships(
 
   // Group by group: undefined leaves the group as it is.
   const decided: Partial<Record<keyof typeof GROUPS, readonly Relationship[]>> = {};
-  if (Number(sales.running) > 0) decided.sales = ["customer"];
-  else if (Number(sales.started) > 0) decided.sales = ["former-customer"];
+  if (sales.running > 0) decided.sales = ["customer"];
+  else if (sales.started > 0) decided.sales = ["former-customer"];
   else if (Number(deals.all) > 0) decided.sales = Number(deals.open) > 0 ? ["prospect"] : [];
+  if (supplier.running > 0) decided.supplier = ["supplier"];
+  else if (supplier.started > 0) decided.supplier = ["former-supplier"];
   // There is no Former partner. A Partner that follows from records stops being one once no
   // partnership Contract runs, also when the only one's start date has moved past today.
   const partnerFollows = current.some((row) => row.relationship === "partner" && !row.set_by_hand);
-  if (Number(partnerships.running) > 0) decided.partner = ["partner"];
-  else if (Number(partnerships.started) > 0 || partnerFollows) decided.partner = [];
+  if (partnerships.running > 0) decided.partner = ["partner"];
+  else if (partnerships.started > 0 || partnerFollows) decided.partner = [];
   const removed: Relationship[] = [];
   const added: Relationship[] = [];
   const nowFollowing: Relationship[] = [];

@@ -1,4 +1,4 @@
-import { historyPageSchema, type Contract } from "@customcrm/shared";
+import { historyPageSchema, supplySchema, type Contract } from "@customcrm/shared";
 import { describe, expect, it } from "vitest";
 import { endDueContracts } from "../src/contracts/sweep.ts";
 import { contractHelpers } from "./contracts-bed.ts";
@@ -66,6 +66,38 @@ describe.runIf(url)("the expiry sweep", () => {
     expect(historyPageSchema.parse(res.json()).causes).toEqual({
       deals: {},
       contracts: { [once.id]: { kind: "sales", startDate: "2026-01-15" } },
+    });
+  });
+
+  it("makes a Supplier whose one-time supplier Contract has run out a Former supplier, authored by the CRM", async () => {
+    const acme = await ownedCompany("Acme Supplies");
+    const added = await t.asAdmin("/supplies", { name: "Printer paper", unit: "box" });
+    expect(added.statusCode).toBe(201);
+    const paper = supplySchema.parse(added.json());
+    // 12 months from 2026-01-15 runs until 2027-01-14.
+    const once = await entered(acme.id, {
+      kind: "supplier",
+      term: "one-time",
+      startDate: "2026-01-15",
+      lines: [{ supplyId: paper.id, quantity: 10, price: 450 }],
+    });
+    expect((await company(acme.id)).relationships).toEqual(["supplier"]);
+
+    await sweepAt("2027-01-14T23:30:00.000Z");
+    expect((await company(acme.id)).relationships).toEqual(["supplier"]);
+
+    await sweepAt("2027-01-15T00:30:00.000Z");
+
+    expect((await company(acme.id)).relationships).toEqual(["former-supplier"]);
+    const [latest] = await companyHistory(acme.id);
+    expect(latest).toMatchObject({
+      kind: "edited",
+      author: null,
+      changes: [
+        { field: "relationships", old: "supplier", new: null },
+        { field: "relationships", old: null, new: "former-supplier" },
+      ],
+      cause: { kind: "contract", id: once.id },
     });
   });
 

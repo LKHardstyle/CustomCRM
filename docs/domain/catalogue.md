@@ -1,6 +1,6 @@
 # Catalogue
 
-The **Catalogue** is what Deals and Contracts draw on: the **Products** the Team sells, the **Stages** of the pipeline, and the **one-time period**. **Admins** keep it from the **Admin settings** page; every User reads it. See `GLOSSARY.md` for the terms, and #81 for how Deals and Contracts use it.
+The **Catalogue** is what Deals and Contracts draw on: the **Products** the Team sells, the **Stages** of the pipeline, the **one-time period**, and the **Supplies** the Team buys. **Admins** keep it from the **Admin settings** page, except that Owners add Supplies too; every User reads it. See `GLOSSARY.md` for the terms, and #81 for how Deals and Contracts use it.
 
 ## Money
 
@@ -31,24 +31,35 @@ The whole CRM uses one currency, set in the API's configuration (`CURRENCY`, an 
 - Any User reads it (`GET /api/settings/one-time-period`); Admins set it (`PUT`, 1–120 months, `400` otherwise).
 - A one-time Contract takes the period at the moment it is created; changing the period later moves no existing Contract.
 
+## Supplies
+
+- A **Supply** is something the Team buys (see `GLOSSARY.md`). It has a primary **name**, any number of **other names**, and a **unit** (trimmed, 1–50 characters, such as `piece`, `kg` or `licence`) so that quantities compare across Suppliers. It has no price: each supplier Contract line carries the price agreed with that Supplier (see [contracts.md](contracts.md)).
+- Names are trimmed, 1–200 characters, and unique across every name of every Supply, compared case-insensitively. A name another Supply has, or this one already has, is `409` (`duplicate`, at `/name` or `/addNames/<n>`), as for Product names, and the message names the Supply that has it: `A4 paper is already a name of Printer paper.` A name sent twice in one request is `400`.
+- **Owners** of any Company and **Admins** add a Supply (`POST /api/supplies`, `name` and `unit`) and add other names to one (`PATCH /api/supplies/:id`, `addNames` with the `version` they loaded, `409` if stale). Either every name is added or none is. Any other Member gets `403` (`role-required`).
+- The list (`GET /api/supplies`) is by primary name, in pages (`limit` up to 100, `offset`); `search` keeps the Supplies with any name containing it, in any case, so "A4" finds Printer paper once A4 paper is one of its names. Each Supply lists its `otherNames` alphabetically.
+- Supplies are never deleted, because Contract lines refer to them. Renaming, removing names, changing the unit and merging come with a later ticket.
+
 ## Web app
 
 The navigation shows **Admin settings** to Admins only. The page has a section each for Products (with **Show retired**), Stages (with **Move up**, **Move down** and **Remove**) and the one-time period. A Member who opens it is told that only Admins can change these settings, and the page asks the API nothing.
 
 ## API
 
-Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/catalogue/routes.ts`. A Member gets `403` (`role-required`) from every Admin route.
+Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/catalogue/routes.ts`. A Member gets `403` (`role-required`) from every Admin route, and from adding Supplies or names unless they own a Company.
 
-| Method | Path                            | Role   | Purpose                                                       |
-| ------ | ------------------------------- | ------ | ------------------------------------------------------------- |
-| GET    | `/api/products`                 | Member | The currency and the Products by name (`includeRetired`)      |
-| POST   | `/api/products`                 | Admin  | Add a Product (`name`, `price`)                               |
-| PATCH  | `/api/products/:id`             | Admin  | Rename, reprice or retire a Product (`version`)               |
-| GET    | `/api/stages`                   | Member | The Stages in order                                           |
-| POST   | `/api/stages`                   | Admin  | Add a Stage at the end                                        |
-| PATCH  | `/api/stages/:id`               | Admin  | Rename a Stage or move it to a `position` (`version`)         |
-| DELETE | `/api/stages/:id`               | Admin  | Remove a Stage that is not the last and that no open Deal has |
-| GET    | `/api/settings/one-time-period` | Member | The one-time period in months                                 |
-| PUT    | `/api/settings/one-time-period` | Admin  | Set the one-time period (1–120 months)                        |
+| Method | Path                            | Role   | Purpose                                                         |
+| ------ | ------------------------------- | ------ | --------------------------------------------------------------- |
+| GET    | `/api/products`                 | Member | The currency and the Products by name (`includeRetired`)        |
+| POST   | `/api/products`                 | Admin  | Add a Product (`name`, `price`)                                 |
+| PATCH  | `/api/products/:id`             | Admin  | Rename, reprice or retire a Product (`version`)                 |
+| GET    | `/api/stages`                   | Member | The Stages in order                                             |
+| POST   | `/api/stages`                   | Admin  | Add a Stage at the end                                          |
+| PATCH  | `/api/stages/:id`               | Admin  | Rename a Stage or move it to a `position` (`version`)           |
+| DELETE | `/api/stages/:id`               | Admin  | Remove a Stage that is not the last and that no open Deal has   |
+| GET    | `/api/settings/one-time-period` | Member | The one-time period in months                                   |
+| PUT    | `/api/settings/one-time-period` | Admin  | Set the one-time period (1–120 months)                          |
+| GET    | `/api/supplies`                 | Member | Supplies by primary name (`search` any name, `limit`, `offset`) |
+| POST   | `/api/supplies`                 | Member | Add a Supply (Owners of any Company and Admins)                 |
+| PATCH  | `/api/supplies/:id`             | Member | Add other names (`addNames`, `version`; Owners and Admins)      |
 
 Errors are RFC 9457 problem responses; validation errors list the offending fields. A duplicate name answers `409` with the `duplicate` problem, and removing the last Stage or one in use answers `409` with the `cannot-remove-stage` problem.

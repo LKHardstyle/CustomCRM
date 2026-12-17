@@ -111,6 +111,8 @@ const FIELDS: Record<
       lines: "Product",
       about: "About",
       accomplishes: "Accomplishes",
+      // A supplier Contract's lines, each with its price.
+      supplies: "Supply",
     },
     value: contractFieldValue,
   },

@@ -268,15 +268,35 @@ export interface ContractsTable {
   version: Generated<number>;
 }
 
+/** Mirrors migrations/0016_contracts.sql and 0017_supplies.sql (the reference to Supplies). */
 export interface ContractLinesTable {
   contract_id: string;
-  product_id: string | null;
-  /** Supplier Contracts only, which come with a later ticket. */
+  /** Sales Contracts only. */
+  product_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** Supplier Contracts only. */
   supply_id: ColumnType<string | null, string | null | undefined, string | null>;
   position: number;
   /** numeric(12, 3): read back as text. */
   quantity: ColumnType<string, string, string>;
   price: number;
+}
+
+/** Mirrors migrations/0017_supplies.sql. */
+export interface SuppliesTable {
+  id: Generated<string>;
+  unit: string;
+  created_by: string;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+  version: Generated<number>;
+}
+
+/** Mirrors migrations/0017_supplies.sql: one primary name per Supply, any number of others. */
+export interface SupplyNamesTable {
+  supply_id: string;
+  name: string;
+  is_primary: boolean;
+  created_at: Generated<Date>;
 }
 
 export interface Database {
@@ -299,6 +319,8 @@ export interface Database {
   products: ProductsTable;
   settings: SettingsTable;
   stages: StagesTable;
+  supplies: SuppliesTable;
+  supply_names: SupplyNamesTable;
   users: UsersTable;
   sessions: SessionsTable;
 }

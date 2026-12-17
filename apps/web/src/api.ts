@@ -24,6 +24,8 @@ import {
   oneTimePeriodSchema,
   productListSchema,
   productSchema,
+  supplyPageSchema,
+  supplySchema,
   sessionStatusSchema,
   stageListSchema,
   stageSchema,
@@ -91,6 +93,11 @@ import {
   type ProductList,
   type ProductListQuery,
   type ProductUpdate,
+  type Supply,
+  type SupplyCreate,
+  type SupplyListQuery,
+  type SupplyPage,
+  type SupplyUpdate,
   type SessionStatus,
   type Stage,
   type StageCreate,
@@ -469,6 +476,15 @@ export const api = {
   /** Renames, reprices or retires it. */
   updateProduct: (id: string, body: ProductUpdate): Promise<Product> =>
     request(productSchema, `/products/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+  /** Supplies by primary name; `search` finds them by any of their names. */
+  listSupplies: (params: SupplyListQuery, signal?: AbortSignal): Promise<SupplyPage> =>
+    request(supplyPageSchema, `/supplies${query(params)}`, { signal }),
+  /** Owners of any Company and Admins. */
+  addSupply: (body: SupplyCreate): Promise<Supply> =>
+    request(supplySchema, "/supplies", { method: "POST", body }),
+  /** Adds other names to it (Owners of any Company and Admins). */
+  addSupplyNames: (id: string, body: SupplyUpdate): Promise<Supply> =>
+    request(supplySchema, `/supplies/${encodeURIComponent(id)}`, { method: "PATCH", body }),
   listStages: (signal?: AbortSignal): Promise<StageList> =>
     request(stageListSchema, "/stages", { signal }),
   /** Adds it at the end of the list. */

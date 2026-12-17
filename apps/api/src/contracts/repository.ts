@@ -1,15 +1,17 @@
-import type {
-  Contract,
-  ContractCreateData,
-  ContractEndData,
-  ContractTerm,
-  Discount,
-  ContractPage,
-  ContractQueryData,
-  ContractUpdateData,
-  HistoryChange,
-  HistoryPage,
-  HistoryQueryData,
+import {
+  lineAmount,
+  totals,
+  type Contract,
+  type ContractCreateData,
+  type ContractEndData,
+  type ContractPage,
+  type ContractQueryData,
+  type ContractTerm,
+  type Discount,
+  type ContractUpdateData,
+  type HistoryChange,
+  type HistoryPage,
+  type HistoryQueryData,
 } from "@customcrm/shared";
 import { sql, type Transaction, type Updateable } from "kysely";
 import type { Actor } from "../auth/actor.ts";
@@ -23,6 +25,7 @@ import {
   sameLines,
   withTotals,
   type PricedLine,
+  type ProductLineInput,
 } from "../catalogue/product-lines.ts";
 import { requireAdminPowers } from "../contacts/owners.ts";
 import { recomputeRelationships } from "../contacts/relationships.ts";
@@ -35,13 +38,30 @@ import {
   staleVersion,
   type FieldErrors,
 } from "../http/errors.ts";
+import {
+  checkSupplyLines,
+  sameSupplyLines,
+  supplyLineChanges,
+  type SupplyLineInput,
+} from "./supply-lines.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
+/** A line as it is stored: a Product (sales) or a Supply (supplier), a quantity and its price. */
+interface StoredLine {
+  productId: string | null;
+  supplyId: string | null;
+  quantity: number;
+  price: number;
+}
+
+const supplyLine = (line: SupplyLineInput): StoredLine => ({ ...line, productId: null });
+
 /**
  * Enters a Contract by hand at an active Company: 404 if there is no such active Company, 403
- * unless the actor is one of its current Owners or an Admin (ADR 0006). A sales Contract is 400
- * naming every Product that is not active; each line takes its Product's price now, and a one-time
+ * unless the actor is one of its current Owners or an Admin (ADR 0006). A sales or supplier
+ * Contract is 400 naming every Product that is not active or Supply that doesn't exist; each sales
+ * line takes its Product's price now, each supplier line has the price sent with it, and a one-time
  * Contract runs until the day before its start date plus the one-time period at this moment. A
  * partnership Contract has no lines and runs until it is ended by hand. The Company's
  * Relationships are recomputed, with the Contract as their cause.
@@ -69,22 +89,7 @@ export async function enterContract(
     await requireAdminPowers(trx, [company.id], actor);
 
     let contract: Contract;
-    if (input.kind === "sales") {
-      const errors: FieldErrors[number][] = [];
-      const lines = await priceLines(trx, input.lines, new Map(), errors);
-      if (errors.length > 0) throw invalidRequest(400, errors);
-      contract = await createSalesContract(trx, {
-        companyId: company.id,
-        term: input.term,
-        startDate: input.startDate,
-        lines,
-        discount: input.discount ?? null,
-        dealId: null,
-        createdBy: actor.id,
-        currency,
-        today,
-      });
-    } else {
+    if (input.kind === "partnership") {
       const { id } = await trx
         .insertInto("contracts")
         .values({
@@ -108,6 +113,29 @@ export async function enterContract(
         changes: contractChanges(null, entered),
       });
       contract = entered;
+    } else {
+      const errors: FieldErrors[number][] = [];
+      const lines: StoredLine[] =
+        input.kind === "sales"
+          ? (await priceLines(trx, input.lines, new Map(), errors)).map((line) => ({
+              ...line,
+              supplyId: null,
+            }))
+          : input.lines.map(supplyLine);
+      if (input.kind === "supplier") await checkSupplyLines(trx, input.lines, errors);
+      if (errors.length > 0) throw invalidRequest(400, errors);
+      contract = await createContract(trx, {
+        companyId: company.id,
+        kind: input.kind,
+        term: input.term,
+        startDate: input.startDate,
+        lines,
+        discount: input.discount ?? null,
+        dealId: null,
+        createdBy: actor.id,
+        currency,
+        today,
+      });
     }
     const cause = { kind: "contract", id: contract.id } as const;
     await recomputeRelationships(trx, company.id, cause, actor.id, today);
@@ -115,34 +143,50 @@ export async function enterContract(
   });
 }
 
+/** What creating a Contract needs, whatever its kind. */
+interface NewContract {
+  companyId: string;
+  term: ContractTerm;
+  startDate: string;
+  discount: Discount | null;
+  /** The Deal a sales Contract is won from, or null for one entered by hand. */
+  dealId: string | null;
+  createdBy: string;
+  currency: string;
+  /** The server's today, which decides whether it is running. */
+  today: string;
+}
+
 /**
- * Creates a sales Contract at a Company whose row the caller has locked, with these lines at the
- * prices given, and records it in its History as `created` by `createdBy`. A one-time Contract runs
- * until the day before its start date plus the one-time period at this moment. The caller has
- * checked who may, and recomputes the Company's Relationships with the cause it knows.
- *
- * @param dealId The Deal it is won from, or null for one entered by hand.
- * @param today The server's today, which decides whether it is running.
+ * Creates a sales Contract at a Company whose row the caller has locked, with these Product lines
+ * at the prices given, as `createContract` does.
  */
 export async function createSalesContract(
   trx: Transaction<Database>,
-  input: {
-    companyId: string;
-    term: ContractTerm;
-    startDate: string;
-    lines: readonly PricedLine[];
-    discount: Discount | null;
-    dealId: string | null;
-    createdBy: string;
-    currency: string;
-    today: string;
-  },
+  input: NewContract & { lines: readonly PricedLine[] },
+): Promise<Contract> {
+  return createContract(trx, {
+    ...input,
+    kind: "sales",
+    lines: input.lines.map((line) => ({ ...line, supplyId: null })),
+  });
+}
+
+/**
+ * Creates a sales or supplier Contract at a Company whose row the caller has locked, with these
+ * lines at the prices given, and records it in its History as `created` by `createdBy`. A one-time
+ * Contract runs until the day before its start date plus the one-time period at this moment. The
+ * caller has checked who may, and recomputes the Company's Relationships with the cause it knows.
+ */
+async function createContract(
+  trx: Transaction<Database>,
+  input: NewContract & { kind: "sales" | "supplier"; lines: readonly StoredLine[] },
 ): Promise<Contract> {
   const { id } = await trx
     .insertInto("contracts")
     .values({
       company_id: input.companyId,
-      kind: "sales",
+      kind: input.kind,
       term: input.term,
       starts_on: input.startDate,
       runs_until: input.term === "one-time" ? await runsUntil(trx, input.startDate) : null,
@@ -196,14 +240,17 @@ export async function getContract(
 }
 
 /**
- * Edits a Contract's start date, lines and Discount: 404 if there is no such Contract at an active
- * Company, 403 unless the actor is one of its Company's current Owners or an Admin, 409 if it is no
- * longer at the version the client loaded or has ended, and 400 as entering answers, except that
- * Products already on it may stay though retired. A Product that stays keeps its line's price; one
- * added takes its current price. No lines ends an ongoing Contract today (or on its start date, if
- * that is later); a one-time Contract keeps at least one (400). A new start date of a one-time
- * Contract recomputes `runsUntil` with the one-time period as it is now. An edit that changes
- * nothing writes nothing; any other recomputes the Company's Relationships.
+ * Edits a Contract's start date; a sales or supplier Contract's lines and Discount; a partnership
+ * Contract's `about` and `accomplishes`: 404 if there is no such Contract at an active Company, 403
+ * unless the actor is one of its Company's current Owners or an Admin, 409 if it is no longer at
+ * the version the client loaded or has ended, and 400 as entering answers, except that Products
+ * already on it may stay though retired, and for any field or line that doesn't suit its kind. On
+ * a sales Contract a Product that stays keeps its line's price, and one added takes its current
+ * price; a supplier Contract's lines carry their prices, which may change. No lines ends an ongoing
+ * Contract today (or on its start date, if that is later); a one-time Contract keeps at least one
+ * (400). A new start date of a one-time Contract recomputes `runsUntil` with the one-time period as
+ * it is now. An edit that changes nothing writes nothing; any other recomputes the Company's
+ * Relationships.
  */
 export async function updateContract(
   db: Db,
@@ -220,39 +267,8 @@ export async function updateContract(
     const errors: FieldErrors[number][] = [];
     let changes: boolean;
     let set: Updateable<Database["contracts"]>;
-    let lines: PricedLine[] | undefined;
-    if (before.kind === "sales") {
-      for (const field of ["about", "accomplishes"] as const) {
-        if (fields[field] !== undefined) {
-          errors.push({ path: `/${field}`, message: "Only a partnership Contract has this." });
-        }
-      }
-      if (fields.lines !== undefined) {
-        const kept = new Map(before.lines.map((line) => [line.product.id, line.price]));
-        lines = await priceLines(trx, fields.lines, kept, errors);
-        if (fields.lines.length === 0 && before.term === "one-time") {
-          errors.push({
-            path: "/lines",
-            message: "A one-time Contract keeps at least one line; it ends only by its period.",
-          });
-        }
-      }
-      if (errors.length > 0) throw invalidRequest(400, errors);
-
-      changes =
-        (fields.startDate !== undefined && fields.startDate !== before.startDate) ||
-        (fields.lines !== undefined && !sameLines(fields.lines, before.lines)) ||
-        (fields.discount !== undefined && !sameDiscount(fields.discount, before.discount));
-      const startDate = fields.startDate ?? before.startDate;
-      set = {
-        starts_on: startDate,
-        ...(changes && before.term === "one-time" && startDate !== before.startDate
-          ? { runs_until: await runsUntil(trx, startDate) }
-          : {}),
-        ...(lines?.length === 0 ? { ends_on: today > startDate ? today : startDate } : {}),
-        ...(fields.discount === undefined ? {} : discountColumns(fields.discount)),
-      };
-    } else {
+    let lines: StoredLine[] | undefined;
+    if (before.kind === "partnership") {
       if (fields.lines !== undefined) {
         errors.push({ path: "/lines", message: "A partnership Contract has no lines." });
       }
@@ -269,6 +285,51 @@ export async function updateContract(
         starts_on: fields.startDate ?? before.startDate,
         about: fields.about ?? before.about,
         accomplishes: fields.accomplishes ?? before.accomplishes,
+      };
+    } else {
+      for (const field of ["about", "accomplishes"] as const) {
+        if (fields[field] !== undefined) {
+          errors.push({ path: `/${field}`, message: "Only a partnership Contract has this." });
+        }
+      }
+      let sameAsBefore = true;
+      if (fields.lines !== undefined) {
+        const sent = linesOfKind(before.kind, fields.lines, errors);
+        if (sent.kind === "sales" && before.kind === "sales") {
+          const kept = new Map(before.lines.map((line) => [line.product.id, line.price]));
+          if (errors.length === 0) {
+            lines = (await priceLines(trx, sent.lines, kept, errors)).map((line) => ({
+              ...line,
+              supplyId: null,
+            }));
+          }
+          sameAsBefore = sameLines(sent.lines, before.lines);
+        } else if (sent.kind === "supplier" && before.kind === "supplier") {
+          if (errors.length === 0) await checkSupplyLines(trx, sent.lines, errors);
+          lines = sent.lines.map(supplyLine);
+          sameAsBefore = sameSupplyLines(sent.lines, before.lines);
+        }
+        if (fields.lines.length === 0 && before.term === "one-time") {
+          errors.push({
+            path: "/lines",
+            message: "A one-time Contract keeps at least one line; it ends only by its period.",
+          });
+        }
+      }
+      if (errors.length > 0) throw invalidRequest(400, errors);
+
+      changes =
+        (fields.startDate !== undefined && fields.startDate !== before.startDate) ||
+        !sameAsBefore ||
+        (fields.discount !== undefined && !sameDiscount(fields.discount, before.discount));
+      const startDate = fields.startDate ?? before.startDate;
+      set = {
+        starts_on: startDate,
+        ...(changes && before.term === "one-time" && startDate !== before.startDate
+          ? { runs_until: await runsUntil(trx, startDate) }
+          : {}),
+        ...(lines?.length === 0 ? { ends_on: today > startDate ? today : startDate } : {}),
+        ...(fields.discount === undefined ? {} : discountColumns(fields.discount)),
       };
     }
     if (!changes) return before;
@@ -397,11 +458,49 @@ async function recordEdit(
   return after;
 }
 
-/** Gives the Contract exactly these Product lines, in this order. */
+/**
+ * The lines an edit sent, as the Contract's kind takes them, adding a problem to `errors` at each
+ * part of a line that doesn't suit it: a Supply on a sales Contract, a Product on a supplier one,
+ * or a price on a sales line (which keeps its Product's).
+ */
+function linesOfKind(
+  kind: "sales" | "supplier",
+  sent: NonNullable<ContractUpdateData["lines"]>,
+  errors: FieldErrors[number][],
+): { kind: "sales"; lines: ProductLineInput[] } | { kind: "supplier"; lines: SupplyLineInput[] } {
+  const at = (index: number, field: string) => `/lines/${String(index)}/${field}`;
+  if (kind === "sales") {
+    const lines: ProductLineInput[] = [];
+    sent.forEach(({ productId, supplyId, quantity, price }, index) => {
+      if (supplyId !== undefined) {
+        errors.push({ path: at(index, "supplyId"), message: "A sales Contract lists Products." });
+      } else if (price !== undefined) {
+        errors.push({
+          path: at(index, "price"),
+          message: "A sales line keeps its Product's price; it takes none.",
+        });
+      } else if (productId !== undefined) {
+        lines.push({ productId, quantity });
+      }
+    });
+    return { kind, lines };
+  }
+  const lines: SupplyLineInput[] = [];
+  sent.forEach(({ productId, supplyId, quantity, price }, index) => {
+    if (productId !== undefined) {
+      errors.push({ path: at(index, "productId"), message: "A supplier Contract lists Supplies." });
+    } else if (supplyId !== undefined && price !== undefined) {
+      lines.push({ supplyId, quantity, price });
+    }
+  });
+  return { kind, lines };
+}
+
+/** Gives the Contract exactly these lines, in this order. */
 async function replaceLines(
   trx: Transaction<Database>,
   contractId: string,
-  lines: readonly PricedLine[],
+  lines: readonly StoredLine[],
 ): Promise<void> {
   await trx.deleteFrom("contract_lines").where("contract_id", "=", contractId).execute();
   if (lines.length === 0) return;
@@ -411,6 +510,7 @@ async function replaceLines(
       lines.map((line, index) => ({
         contract_id: contractId,
         product_id: line.productId,
+        supply_id: line.supplyId,
         position: index + 1,
         quantity: String(line.quantity),
         price: line.price,
@@ -434,23 +534,29 @@ const CONTRACT_FIELDS = [
 /**
  * What changed between two versions of a Contract, for its History; `before` is null for one being
  * entered. The Discount is written as `discountText` writes it, and each line removed, added or
- * given another quantity is a change of its own (`lines`).
+ * given another quantity is a change of its own: `lines` for Products, `supplies` for Supplies,
+ * whose price changing is a change too.
  */
 function contractChanges(before: Contract | null, after: Contract): HistoryChange[] {
   const values = (contract: Contract) => ({
     kind: contract.kind,
-    term: contract.kind === "sales" ? contract.term : null,
+    term: contract.kind === "partnership" ? null : contract.term,
     startDate: contract.startDate,
-    runsUntil: contract.kind === "sales" ? contract.runsUntil : null,
+    runsUntil: contract.kind === "partnership" ? null : contract.runsUntil,
     endDate: contract.endDate,
-    discount: contract.kind === "sales" ? discountText(contract.discount) : null,
+    discount: contract.kind === "partnership" ? null : discountText(contract.discount),
     about: contract.kind === "partnership" ? contract.about : null,
     accomplishes: contract.kind === "partnership" ? contract.accomplishes : null,
   });
-  const linesOf = (contract: Contract | null) => (contract?.kind === "sales" ? contract.lines : []);
+  const lines =
+    after.kind === "sales"
+      ? lineChanges(before?.kind === "sales" ? before.lines : [], after.lines)
+      : after.kind === "supplier"
+        ? supplyLineChanges(before?.kind === "supplier" ? before.lines : [], after.lines)
+        : [];
   return [
     ...changedFields(CONTRACT_FIELDS, before === null ? null : values(before), values(after)),
-    ...lineChanges(linesOf(before), linesOf(after)),
+    ...lines,
   ];
 }
 
@@ -532,7 +638,7 @@ function contractRows(db: Db | Transaction<Database>) {
       "k.updated_at",
       "k.version",
     ])
-    .where("k.kind", "in", ["sales", "partnership"])
+    .where("k.kind", "in", ["sales", "supplier", "partnership"])
     .where("c.archived_at", "is", null);
 }
 
@@ -575,12 +681,19 @@ async function withDetails(
   if (rows.length === 0) return [];
   const lines = await db
     .selectFrom("contract_lines as l")
-    .innerJoin("products as p", "p.id", "l.product_id")
+    .leftJoin("products as p", "p.id", "l.product_id")
+    .leftJoin("supplies as s", "s.id", "l.supply_id")
+    .leftJoin("supply_names as n", (join) =>
+      join.onRef("n.supply_id", "=", "l.supply_id").on("n.is_primary", "=", true),
+    )
     .select([
       "l.contract_id",
-      "p.id",
-      "p.name",
+      "p.id as product_id",
+      "p.name as product_name",
       "p.retired_at",
+      "s.id as supply_id",
+      "n.name as supply_name",
+      "s.unit",
       // Without trailing zeros, as the client sent it: 2.5, not 2.500.
       sql<string>`trim_scale(l.quantity)::text`.as("quantity"),
       "l.price",
@@ -616,27 +729,55 @@ async function withDetails(
       }
       return { ...common, kind: "partnership", about: row.about, accomplishes: row.accomplishes };
     }
-    if (row.term === null) throw new Error("A sales Contract has a term");
+    if (row.term === null) throw new Error("A sales or supplier Contract has a term");
     const discount = discountOf(row);
-    const priced = withTotals(
-      lines.filter((line) => line.contract_id === row.id),
-      discount,
-    );
-    return {
+    const own = lines.filter((line) => line.contract_id === row.id);
+    const lined = {
       ...common,
-      kind: "sales",
       term: row.term,
       runsUntil: row.runs_until,
       deal:
         row.deal_id === null || row.deal_title === null
           ? null
           : { id: row.deal_id, title: row.deal_title },
-      lines: priced.lines,
       discount,
       currency,
-      subtotal: priced.subtotal,
-      discountAmount: priced.discountAmount,
-      total: priced.total,
+    };
+    if (row.kind === "sales") {
+      const priced = withTotals(
+        own.flatMap((line) =>
+          line.product_id === null || line.product_name === null
+            ? []
+            : [{ ...line, id: line.product_id, name: line.product_name }],
+        ),
+        discount,
+      );
+      const { lines: productLines, ...sums } = priced;
+      return { ...lined, kind: "sales", lines: productLines, ...sums };
+    }
+    const supplyLines = own.flatMap((line) =>
+      line.supply_id === null || line.supply_name === null || line.unit === null
+        ? []
+        : [
+            {
+              supply: { id: line.supply_id, name: line.supply_name, unit: line.unit },
+              quantity: Number(line.quantity),
+              price: line.price,
+              amount: lineAmount(line.price, line.quantity),
+            },
+          ],
+    );
+    const sums = totals(
+      supplyLines.map((line) => line.amount),
+      discount,
+    );
+    return {
+      ...lined,
+      kind: "supplier",
+      lines: supplyLines.map((line) => ({ ...line, amount: Number(line.amount) })),
+      subtotal: Number(sums.subtotal),
+      discountAmount: Number(sums.discountAmount),
+      total: Number(sums.total),
     };
   });
 }

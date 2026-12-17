@@ -9,6 +9,7 @@ import {
   type HistoryEntry,
   type HistoryPage,
   type SalesContract,
+  type SupplierContract,
 } from "@customcrm/shared";
 import type { LightMyRequestResponse } from "fastify";
 import { expect } from "vitest";
@@ -40,6 +41,14 @@ export interface ContractHelpers {
 /** The Contract, which must be a sales Contract. */
 export function asSales(contract: Contract): SalesContract {
   if (contract.kind !== "sales") throw new Error(`Expected a sales Contract, got ${contract.kind}`);
+  return contract;
+}
+
+/** The Contract, which must be a supplier Contract. */
+export function asSupplier(contract: Contract): SupplierContract {
+  if (contract.kind !== "supplier") {
+    throw new Error(`Expected a supplier Contract, got ${contract.kind}`);
+  }
   return contract;
 }
 

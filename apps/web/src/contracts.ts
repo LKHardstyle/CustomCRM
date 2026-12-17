@@ -1,6 +1,7 @@
-import type { Contract, ContractTerm, HistoryPage } from "@customcrm/shared";
+import type { Contract, ContractTerm, HistoryPage, SupplyLine } from "@customcrm/shared";
 import { dealFieldValue } from "./deals.ts";
 import { formatDueDate } from "./follow-ups.ts";
+import { formatPrice } from "./money.ts";
 
 /* Contracts as the web app shows them. */
 
@@ -9,26 +10,31 @@ export const TERM_LABELS: Record<ContractTerm, string> = {
   "one-time": "One-time",
 };
 
+export const KIND_LABELS: Record<Contract["kind"], string> = {
+  sales: "Sales",
+  supplier: "Supplier",
+  partnership: "Partnership",
+};
+
 /**
  * "Ongoing sales Contract from 1 Mar 2025", "Partnership Contract from 1 Feb 2026": a Contract as
  * its list names it.
  */
 export function contractHeading(contract: Contract): string {
   const from = formatDueDate(contract.startDate);
-  return contract.kind === "sales"
-    ? `${TERM_LABELS[contract.term]} sales Contract from ${from}`
-    : `Partnership Contract from ${from}`;
+  return contract.kind === "partnership"
+    ? `Partnership Contract from ${from}`
+    : `${TERM_LABELS[contract.term]} ${contract.kind} Contract from ${from}`;
 }
 
-const KIND_NAMES: Record<HistoryPage["causes"]["contracts"][string]["kind"], string> = {
-  sales: "Sales",
-  supplier: "Supplier",
-  partnership: "Partnership",
-};
+/** "Printer paper × 10 box at €4.50": a supplier Contract's line, with its unit and price. */
+export function supplyLineText(line: SupplyLine, currency: string): string {
+  return `${line.supply.name} × ${String(line.quantity)} ${line.supply.unit} at ${formatPrice(line.price, currency)}`;
+}
 
 /** "Sales Contract from 15 Jan 2026": a Contract as the History names it as a cause. */
 export function causeContractName(contract: HistoryPage["causes"]["contracts"][string]): string {
-  return `${KIND_NAMES[contract.kind]} Contract from ${formatDueDate(contract.startDate)}`;
+  return `${KIND_LABELS[contract.kind]} Contract from ${formatDueDate(contract.startDate)}`;
 }
 
 /** A value of a Contract's field as History stores it, in words; undefined for others. */
@@ -39,7 +45,16 @@ export function contractFieldValue(
 ): string | undefined {
   switch (field) {
     case "kind":
-      return text === "sales" ? "Sales" : text === "partnership" ? "Partnership" : undefined;
+      return text === "sales" || text === "supplier" || text === "partnership"
+        ? KIND_LABELS[text]
+        : undefined;
+    case "supplies": {
+      // "Printer paper × 10 at 450": the price in the minor unit, shown in the currency.
+      const match = /^(.* × [\d.]+) at (\d+)$/.exec(text);
+      return match === null
+        ? undefined
+        : `${match[1] ?? ""} at ${formatPrice(Number(match[2]), currency)}`;
+    }
     case "term":
       return text === "ongoing" || text === "one-time" ? TERM_LABELS[text] : undefined;
     case "startDate":

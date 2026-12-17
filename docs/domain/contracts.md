@@ -1,6 +1,6 @@
 # Contracts
 
-A **Contract** is an agreement between the Team and exactly one **Company** (see `GLOSSARY.md`). A **sales Contract** sells **Products**; winning a Deal creates one (see [deals.md](deals.md#winning)), and one is entered by hand for a Company that bought before Deals existed. A **partnership Contract** says what a partnership with the Company is about and what it accomplishes. Supplier Contracts and archiving come with later tickets; see #81 for the whole of Deals and Contracts, [deals.md](deals.md) for Deals, and [catalogue.md](catalogue.md) for Products and the one-time period.
+A **Contract** is an agreement between the Team and exactly one **Company** (see `GLOSSARY.md`). A **sales Contract** sells **Products**; winning a Deal creates one (see [deals.md](deals.md#winning)), and one is entered by hand for a Company that bought before Deals existed. A **supplier Contract** lists the **Supplies** the Team buys from a Supplier, each at the price agreed with it. A **partnership Contract** says what a partnership with the Company is about and what it accomplishes. Archiving comes with a later ticket; see #81 for the whole of Deals and Contracts, [deals.md](deals.md) for Deals, and [catalogue.md](catalogue.md) for Products, Supplies and the one-time period.
 
 ## Rules
 
@@ -28,6 +28,13 @@ A **Contract** is an agreement between the Team and exactly one **Company** (see
 - A partnership Contract is entered with `kind: "partnership"`, `startDate`, `about` and `accomplishes`. Sending `term`, `lines` or `discount` with it is `400`.
 - The start date may be in the past, for a Company that bought before Deals existed, or in the future.
 
+## Supplier Contracts
+
+- A supplier Contract (`kind: "supplier"`) works like a sales Contract, with a term, a start date, lines and an optional Discount, except that each line is a **Supply**, a **quantity** (in the Supply's unit) and the **price** agreed with that Supplier, per unit. It is entered with `lines: [{ "supplyId", "quantity", "price" }]`; each line's response names its Supply with its primary name and unit.
+- A Supply that doesn't exist is `400` at `/lines/<n>/supplyId`, and a Supply is on one line only. A Product line on a supplier Contract is `400` at `/lines/<n>/productId`, and a Supply line on a sales Contract `400` at `/lines/<n>/supplyId`; a price on a sales line is `400` at `/lines/<n>/price`, since it keeps its Product's.
+- Unlike a sales line's, a supplier line's price changes: Owners and Admins send the new price with the line on an edit. The old price stays in the Contract's History.
+- Owners and Admins add a new Supply, or another name for one, while entering or editing it (see [catalogue.md](catalogue.md#supplies)).
+
 ## Running
 
 - `running` says whether a Contract runs on the server's **today**, the UTC calendar day of the server's clock:
@@ -45,20 +52,22 @@ As on Deals: every amount is an integer in the minor unit of the one currency (`
 
 - An Owner or Admin edits a Contract (`PATCH /api/contracts/:id`) at an active Company (`404` otherwise): `startDate`, `lines` (all of them, replacing those there were) and `discount` (`null` removes it). Fields left out stay as they are. Never editable: its Company, its kind, its term, who entered it, and a line's price.
 - A line's price is never edited. A Product that stays on the Contract keeps its line's price, and may stay though it has since been retired; a Product added, or removed and added again in a later edit, takes its price at that moment.
+- On a supplier Contract, `lines` carries each line's price, so an edit may change a price as well as add, remove or change the quantity of a line.
 - Removing the last line of an **ongoing** Contract (`lines: []`) **ends** it that day: its `endDate` is today (or its start date, if that is later), and it no longer runs. An ended Contract can't be changed any more, so adding a line to it is `409` (`contract-ended`); enter a new Contract instead.
 - A **one-time** Contract keeps at least one line (`400` at `/lines`); it ends only by its period.
-- A **partnership** Contract is edited the same way, with `startDate`, `about` and `accomplishes`; `lines` or `discount` on it is `400`, as `about` or `accomplishes` on a sales Contract is.
+- A **partnership** Contract is edited the same way, with `startDate`, `about` and `accomplishes`; `lines` or `discount` on it is `400`, as `about` or `accomplishes` on a sales or supplier Contract is.
 - An Owner or Admin **ends** a partnership Contract by hand (`POST /api/contracts/:id/end`) with its `version` and an `endDate` no earlier than its start date and no later than today (`400` at `/endDate` otherwise). It doesn't run on its end date, and can't be changed or ended again afterwards (`409`, `contract-ended`). Ending any other Contract this way is `400`: an ongoing Contract ends when its last line is removed, and a one-time one by its period.
 - An edit sends the `version` it was loaded at, and gets `409` (`stale-version`) if someone changed the Contract since. The `403` comes before that. An edit that changes nothing writes nothing: no new version and no History entry.
 - The Company, the Owners and the Products are locked while a Contract is entered or edited, so none can be archived, stop being an Owner, or be retired in between.
 
 ## Relationships
 
-A Company's sales Relationships follow from its sales Contracts and Deals, and Partner from its partnership Contracts (ADR 0007). Entering or editing a Contract recomputes them in the same transaction, with the Contract as the **cause** and the User who changed it as the author.
+A Company's sales Relationships follow from its sales Contracts and Deals, its supplier Relationships from its supplier Contracts, and Partner from its partnership Contracts (ADR 0007). Entering, editing or ending a Contract recomputes them in the same transaction, with the Contract as the **cause** and the User who changed it as the author.
 
 - A Company is a **Customer** while a sales Contract of it is running.
 - It is a **Former customer** once a sales Contract has started and none is running: an ongoing one has ended, or a one-time one has run past `runsUntil`. That holds while it has an open Deal too: a win-back isn't a Prospect.
 - A Company that has had a sales Contract is never a **Prospect**. One with an open Deal and no started sales Contract is.
+- A Company is a **Supplier** while a supplier Contract of it is running, and a **Former supplier** once one has started and none is running. Supplier Contracts never change the sales Relationships, nor sales Contracts the supplier ones.
 - A Contract whose start date hasn't come yet counts for nothing: a Company whose only sales Contract starts tomorrow keeps its sales Relationships as they are. Relationships are judged on the day of the change, and the expiry sweep (below) brings them up to date when a start date arrives or a one-time Contract runs out with nobody changing anything.
 - A Company is a **Partner** while a partnership Contract of it is running. Once one has started and none is running it is no Partner; there is no Former partner. Moving the only running partnership Contract's start date past today takes Partner away too.
 - As for Deals, a group in which a Company has no Deal or started Contract keeps what was set by hand, and once it has one the rules replace the hand-set value. Each change is an `edited` entry in the Company's History listing the Relationships removed and added, with `cause: { "kind": "contract", "id": … }`.
@@ -81,6 +90,7 @@ Each Contract has its own **History**, newest first (`GET /api/contracts/:id/his
 - Entering it, or winning the Deal it comes from, is a `created` entry by the User who did, listing `kind`, `term`, `startDate`, `runsUntil` if one-time, `discount` if it has one, and each line; or, for a partnership Contract, `kind`, `startDate`, `about` and `accomplishes`.
 - Each edit that changes something is an `edited` entry by the User who made it, with each changed field's old and new value: `startDate`, `runsUntil`, `endDate`, `about`, `accomplishes` and `discount` (`12.5%` for a percentage, the amount in the minor unit such as `500` for an amount).
 - Each line added, removed or given another quantity is a change of its own (`lines`), written as `Licence × 2.5`, as on Deals.
+- On a supplier Contract each line added, removed, or given another quantity or price is a change of its own (`supplies`), written with its price in the minor unit: `Printer paper × 10 at 450`. A price changed from 4.50 to 4.80 is `old: "Printer paper × 10 at 450"`, `new: "Printer paper × 10 at 480"`.
 - As for every History, nobody can change or remove an entry once it is written (ADR 0005).
 
 ## Lists
@@ -90,7 +100,9 @@ Each Contract has its own **History**, newest first (`GET /api/contracts/:id/his
 ## Web app
 
 - The Company page has a **Contracts** tab listing the Company's Contracts, each with its term, start date, end date or `runsUntil`, whether it is running or ended, its lines and its total; a partnership Contract shows what it is about and what it accomplishes instead. One won from a Deal names the Deal ("Won from the Deal …") and offers **Deal history**, which shows that Deal's History in place.
-- Owners and Admins see **Enter contract**, which asks for the kind first (sales or partnership). The partnership Contract form takes the start date, About and Accomplishes. The sales Contract form takes the term (ongoing or one-time), the start date, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount, with the subtotal, Discount and total worked out as the User types. **Edit** opens the same form on a Contract that hasn't ended, without the term; a one-time Contract can't lose its last line. Removing every line of an ongoing Contract ends it. **End** on a partnership Contract that hasn't ended asks for its end date, today unless the User chooses another, and refuses a day before it started.
+- Owners and Admins see **Enter contract**, which opens the Contract form, first asking its **Kind** (sales, supplier or partnership). The sales Contract form has the term (ongoing or one-time), the start date, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount, with the subtotal, Discount and total worked out as the User types. **Edit** opens the same form on a Contract that hasn't ended, without the kind or term; a one-time Contract can't lose its last line. Removing every line of an ongoing Contract ends it.
+- The supplier Contract form has the same term, start date and Discount, and lines of a Supply, a quantity and a price each. The **Supply picker** finds Supplies by any of their names. When what was typed names no Supply, it offers **Add Supply** (a new Supply under that name, asking its unit) and **Add as another name** (find the Supply by another name, and add what was typed to it). Either way the Supply goes on the line. The list shows each supplier line as `Printer paper × 10 box at €4.50`, and History shows the prices in the currency.
+- The partnership Contract form takes the start date, About and Accomplishes. **End** on a partnership Contract that hasn't ended asks for its end date, today unless the User chooses another, and refuses a day before it started.
 - Other Members see the same list, read-only, with a note that only the Company's Owners and Admins can enter and change Contracts. Everyone can open a Contract's **History**.
 - In the Company's History, an entry the CRM made shows **CRM** as its author, and a Relationship change says **Because of** the Deal (by its title) or Contract (`Sales Contract from 15 Jan 2026`) that caused it, linking to it: the link opens the Company's Deals or Contracts tab with that one marked.
 
@@ -98,13 +110,13 @@ Each Contract has its own **History**, newest first (`GET /api/contracts/:id/his
 
 Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/contracts/routes.ts`. Entering, editing and ending are open to Members, but a Member may do them only at Companies they own (see [contacts.md](contacts.md#what-owners-may-do)).
 
-| Method | Path                           | Role   | Purpose                                                                         |
-| ------ | ------------------------------ | ------ | ------------------------------------------------------------------------------- |
-| POST   | `/api/companies/:id/contracts` | Member | Enter a sales or partnership Contract (Owners and Admins)                       |
-| GET    | `/api/companies/:id/contracts` | Member | A company's Contracts, newest start date first (`limit`, `offset`)              |
-| GET    | `/api/contracts/:id`           | Member | One Contract, with its totals and whether it is running                         |
-| PATCH  | `/api/contracts/:id`           | Member | Edit its start date and lines, Discount or texts (Owners and Admins, `version`) |
-| POST   | `/api/contracts/:id/end`       | Member | End a partnership Contract by hand (Owners and Admins, `version`)               |
-| GET    | `/api/contracts/:id/history`   | Member | A Contract's History, newest first (`limit`, `offset`)                          |
+| Method | Path                           | Role   | Purpose                                                                                          |
+| ------ | ------------------------------ | ------ | ------------------------------------------------------------------------------------------------ |
+| POST   | `/api/companies/:id/contracts` | Member | Enter a sales, supplier or partnership Contract (Owners and Admins)                              |
+| GET    | `/api/companies/:id/contracts` | Member | A company's Contracts, newest start date first (`limit`, `offset`)                               |
+| GET    | `/api/contracts/:id`           | Member | One Contract, with its totals and whether it is running                                          |
+| PATCH  | `/api/contracts/:id`           | Member | Edit its start date, lines, prices of Supplies, Discount or texts (Owners and Admins, `version`) |
+| POST   | `/api/contracts/:id/end`       | Member | End a partnership Contract by hand (Owners and Admins, `version`)                                |
+| GET    | `/api/contracts/:id/history`   | Member | A Contract's History, newest first (`limit`, `offset`)                                           |
 
 Errors are RFC 9457 problem responses; validation errors list the offending fields. A stale `version` answers `409` with the `stale-version` problem, and a change to an ended Contract `409` with `contract-ended`.
