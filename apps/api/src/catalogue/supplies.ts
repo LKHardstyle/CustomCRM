@@ -437,7 +437,7 @@ export async function listSupplies(db: Db, query: SupplyListQueryData): Promise<
 }
 
 /**
- * A Supply's lines across Suppliers, on Contracts at active Companies, in pages: those running on
+ * A Supply's lines across Suppliers, on active Contracts at active Companies, in pages: those running on
  * `today` first (as the Contracts module judges running), then cheapest first. 404 if there is no
  * such Supply.
  */
@@ -456,6 +456,7 @@ export async function listSupplyLines(
     .innerJoin("companies as c", "c.id", "k.company_id")
     .where("l.supply_id", "=", id)
     .where("k.kind", "=", "supplier")
+    .where("k.archived_at", "is", null)
     .where("c.archived_at", "is", null);
   const running = sql<boolean>`(k.starts_on <= ${today}::date
     and (k.ends_on is null or k.ends_on > ${today}::date)

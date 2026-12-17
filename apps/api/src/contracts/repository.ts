@@ -1,7 +1,11 @@
 import {
   lineAmount,
   totals,
+  type ArchivedContract,
+  type ArchivedContractPage,
+  type ArchivedContractQueryData,
   type Contract,
+  type ContractArchiveData,
   type ContractCreateData,
   type ContractEndData,
   type ContractPage,
@@ -13,7 +17,7 @@ import {
   type HistoryPage,
   type HistoryQueryData,
 } from "@customcrm/shared";
-import { sql, type Transaction, type Updateable } from "kysely";
+import { sql, type Transaction, type Updateable, type UpdateObject } from "kysely";
 import type { Actor } from "../auth/actor.ts";
 import {
   discountColumns,
@@ -27,13 +31,21 @@ import {
   type PricedLine,
   type ProductLineInput,
 } from "../catalogue/product-lines.ts";
-import { requireAdminPowers } from "../contacts/owners.ts";
+import { hasAdminPowers, readerHasAdminPowersAt, requireAdminPowers } from "../contacts/owners.ts";
 import { recomputeRelationships } from "../contacts/relationships.ts";
 import type { Database, Db } from "../db/database.ts";
-import { changedFields, readHistory, recordChange } from "../history/history.ts";
 import {
+  changedFields,
+  readHistory,
+  recordCascade,
+  recordChange,
+  type CompanyCascade,
+} from "../history/history.ts";
+import {
+  companyArchived,
   contractEnded,
   invalidRequest,
+  notArchived,
   notFound,
   staleVersion,
   type FieldErrors,
@@ -227,15 +239,36 @@ async function runsUntil(trx: Transaction<Database>, startDate: string): Promise
   return day;
 }
 
-/** One Contract at an active Company: 404 if there is none. */
+/**
+ * One Contract: 404 if there is no such one, or it is archived and the reader is neither an Admin
+ * nor an Owner of its Company.
+ */
 export async function getContract(
   db: Db,
   id: string,
+  reader: Actor,
   currency: string,
   today: string,
 ): Promise<Contract> {
-  const contract = await findContract(db, id, currency, today);
+  const contract = await findReadable(db, id, reader, currency, today);
   if (contract === undefined) throw notFound("The Contract");
+  return contract;
+}
+
+/** One Contract, active or, for an Admin or an Owner of its Company, archived. */
+async function findReadable(
+  db: Db,
+  id: string,
+  reader: Actor,
+  currency: string,
+  today: string,
+): Promise<Contract | undefined> {
+  const row = await contractRows(db, "any").where("k.id", "=", id).executeTakeFirst();
+  if (row === undefined) return undefined;
+  if (row.archived_at !== null && !(await hasAdminPowers(db, row.company_id, reader))) {
+    return undefined;
+  }
+  const [contract] = await withDetails(db, [row], currency, today);
   return contract;
 }
 
@@ -394,9 +427,9 @@ export async function endContract(
 
 /**
  * Locks a Contract to change it, after its Company, as entering locks it (a Contract's Company
- * never changes): 404 if there is no such Contract at an active Company, 403 unless the actor is
- * one of the Company's current Owners or an Admin, and 409 if it is no longer at this version or
- * has ended.
+ * never changes): 404 if there is no such active Contract at an active Company, 403 unless the
+ * actor is one of the Company's current Owners or an Admin, and 409 if it is no longer at this
+ * version or has ended.
  */
 async function lockForChange(
   trx: Transaction<Database>,
@@ -418,6 +451,7 @@ async function lockForChange(
     .selectFrom("contracts")
     .select("version")
     .where("id", "=", id)
+    .where("archived_at", "is", null)
     .forUpdate()
     .executeTakeFirst();
   const before = await findContract(trx, id, currency, today);
@@ -560,16 +594,184 @@ function contractChanges(before: Contract | null, after: Contract): HistoryChang
   ];
 }
 
-/** A Contract's History, newest first: 404 if there is no such Contract. */
+/**
+ * A Contract's History, newest first: 404 if there is no such Contract. Every User reads an active
+ * one's; an archived one's only an Admin or an Owner of its Company.
+ */
 export async function contractHistory(
   db: Db,
   id: string,
   query: HistoryQueryData,
+  reader: Actor,
   currency: string,
   today: string,
 ): Promise<HistoryPage> {
-  if ((await findContract(db, id, currency, today)) === undefined) throw notFound("The Contract");
+  if ((await findReadable(db, id, reader, currency, today)) === undefined) {
+    throw notFound("The Contract");
+  }
   return readHistory(db, { contractId: id }, query);
+}
+
+// ---------- Archiving ----------
+
+/**
+ * Archives an active Contract of any kind on its own: 404 if there is no such active Contract, 403
+ * unless the actor is an Admin or an Owner of its Company, 409 if it is no longer at the version
+ * the client loaded. It stops counting for the Relationships, which are recomputed with it as
+ * their cause.
+ */
+export async function archiveContract(
+  db: Db,
+  id: string,
+  { version, note }: ContractArchiveData,
+  actor: Actor,
+  today: string,
+): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    const company = await lockCompanyOf(trx, id);
+    const contract = await trx
+      .selectFrom("contracts")
+      .select("version")
+      .where("id", "=", id)
+      .where("archived_at", "is", null)
+      .forUpdate()
+      .executeTakeFirst();
+    // No such Contract, an archived one, or one of an archived Company (archived along with it).
+    if (company?.archived_at !== null || contract === undefined) throw notFound("The Contract");
+    await requireAdminPowers(trx, [company.id], actor);
+    if (contract.version !== version) throw staleVersion();
+
+    await trx.updateTable("contracts").set(archived("on its own")).where("id", "=", id).execute();
+    await recordChange(trx, {
+      record: { contractId: id },
+      kind: "archived",
+      userId: actor.id,
+      changes: [],
+      note,
+    });
+    await recomputeRelationships(trx, company.id, { kind: "contract", id }, actor.id, today);
+  });
+}
+
+/**
+ * Restores an archived Contract: 404 if there is no such archived Contract, 403 unless the actor is
+ * an Admin or an Owner of its Company, 409 (`company-archived`) while its Company is archived,
+ * whatever the version, and 409 if it is no longer at the version the client loaded. It counts for
+ * the Relationships again, which are recomputed with it as their cause.
+ */
+export async function restoreContract(
+  db: Db,
+  id: string,
+  { version, note }: ContractArchiveData,
+  actor: Actor,
+  currency: string,
+  today: string,
+): Promise<Contract> {
+  return db.transaction().execute(async (trx) => {
+    const company = await lockCompanyOf(trx, id);
+    const contract = await trx
+      .selectFrom("contracts")
+      .select("version")
+      .where("id", "=", id)
+      .where("archived_at", "is not", null)
+      .forUpdate()
+      .executeTakeFirst();
+    if (company === undefined || contract === undefined) {
+      throw notArchived("The archived Contract");
+    }
+    await requireAdminPowers(trx, [company.id], actor);
+    // Reloading wouldn't help while its Company is archived, so that is said first.
+    if (company.archived_at !== null) throw companyArchived(company.name, "Contract");
+    if (contract.version !== version) throw staleVersion();
+
+    await trx.updateTable("contracts").set(RESTORED).where("id", "=", id).execute();
+    await recordChange(trx, {
+      record: { contractId: id },
+      kind: "restored",
+      userId: actor.id,
+      changes: [],
+      note,
+    });
+    await recomputeRelationships(trx, company.id, { kind: "contract", id }, actor.id, today);
+    const restored = await findContract(trx, id, currency, today);
+    if (restored === undefined) throw new Error("The restored Contract could not be read back");
+    return restored;
+  });
+}
+
+/**
+ * Locks the Company of a Contract, active or archived, `for update`, as every recompute of its
+ * Relationships locks it; undefined if there is no such Contract.
+ */
+function lockCompanyOf(trx: Transaction<Database>, contractId: string) {
+  return trx
+    .selectFrom("companies")
+    .select(["id", "name", "archived_at"])
+    .where("id", "=", (eb) =>
+      eb.selectFrom("contracts").select("company_id").where("id", "=", contractId),
+    )
+    .forUpdate()
+    .executeTakeFirst();
+}
+
+/** What archiving sets on a Contract: archived on its own, or along with its Company. */
+function archived(
+  how: "on its own" | "along with its Company",
+): UpdateObject<Database, "contracts"> {
+  return {
+    archived_at: sql`now()`,
+    archived_along_with_company: how === "along with its Company",
+    version: sql`version + 1`,
+    updated_at: sql`now()`,
+  };
+}
+
+/** What restoring sets on a Contract. */
+const RESTORED: UpdateObject<Database, "contracts"> = {
+  archived_at: null,
+  archived_along_with_company: null,
+  version: sql`version + 1`,
+  updated_at: sql`now()`,
+};
+
+/**
+ * Archives the active Contracts of every kind of a Company being archived, running or ended, each
+ * with an entry in its own History that points to the Company's. They still count for the
+ * Relationships, which don't change. The caller has locked the Company.
+ */
+export async function archiveContractsAlongWithCompany(cascade: CompanyCascade): Promise<void> {
+  const archivedIds = await cascade.trx
+    .updateTable("contracts")
+    .set(archived("along with its Company"))
+    .where("company_id", "=", cascade.companyId)
+    .where("archived_at", "is", null)
+    .returning("id")
+    .execute();
+  await recordCascade(
+    cascade,
+    "archived",
+    archivedIds.map(({ id }) => ({ contractId: id })),
+  );
+}
+
+/**
+ * Restores the Contracts archived along with a Company being restored, each with an entry in its
+ * own History that points to the Company's. Those archived on their own stay archived. The caller
+ * has locked the Company.
+ */
+export async function restoreContractsAlongWithCompany(cascade: CompanyCascade): Promise<void> {
+  const restoredIds = await cascade.trx
+    .updateTable("contracts")
+    .set(RESTORED)
+    .where("company_id", "=", cascade.companyId)
+    .where("archived_along_with_company", "=", true)
+    .returning("id")
+    .execute();
+  await recordCascade(
+    cascade,
+    "restored",
+    restoredIds.map(({ id }) => ({ contractId: id })),
+  );
 }
 
 // ---------- Lists ----------
@@ -606,11 +808,62 @@ export async function companyContracts(
   return { items: await withDetails(db, items, currency, today), total: count.total };
 }
 
+/**
+ * The archived Contracts, most recently archived first, with whether each was archived along with
+ * its Company and whether that Company is archived. For the Archived view: those of the Companies
+ * the reader has an Admin's powers at.
+ */
+export async function listArchivedContracts(
+  db: Db,
+  query: ArchivedContractQueryData,
+  reader: Actor,
+  currency: string,
+  today: string,
+): Promise<ArchivedContractPage> {
+  const rows = contractRows(db, "archived").where((eb) =>
+    readerHasAdminPowersAt(db, reader, eb.ref("k.company_id")),
+  );
+  const [page, count] = await Promise.all([
+    rows
+      .orderBy("k.archived_at", "desc")
+      .orderBy("k.id")
+      .limit(query.limit)
+      .offset(query.offset)
+      .execute(),
+    rows
+      .clearSelect()
+      .select(sql<number>`count(*)::int`.as("total"))
+      .executeTakeFirstOrThrow(),
+  ]);
+  const contracts = await withDetails(db, page, currency, today);
+  return {
+    items: page.map((row, index): ArchivedContract => {
+      const contract = contracts[index];
+      if (contract === undefined || row.archived_at === null) {
+        throw new Error("Expected an archived Contract");
+      }
+      return {
+        ...contract,
+        company: { ...contract.company, archived: row.company_archived_at !== null },
+        archivedAt: row.archived_at.toISOString(),
+        archivedAlongWithCompany: row.archived_along_with_company === true,
+      };
+    }),
+    total: count.total,
+  };
+}
+
 // ---------- Reading ----------
 
-/** Contracts at active Companies, with their Company and who entered them. */
-function contractRows(db: Db | Transaction<Database>) {
-  return db
+/** Which Contracts to read: active ones at active Companies, archived ones, or any. */
+type Visible = "active" | "archived" | "any";
+
+/**
+ * Contracts of every kind, active ones at active Companies unless `visible` says otherwise, with
+ * their Company and who entered them.
+ */
+function contractRows(db: Db | Transaction<Database>, visible: Visible = "active") {
+  const rows = db
     .selectFrom("contracts as k")
     .innerJoin("companies as c", "c.id", "k.company_id")
     .innerJoin("users as creator", "creator.id", "k.created_by")
@@ -637,14 +890,22 @@ function contractRows(db: Db | Transaction<Database>) {
       "k.created_at",
       "k.updated_at",
       "k.version",
+      "k.archived_at",
+      "k.archived_along_with_company",
+      "c.archived_at as company_archived_at",
     ])
-    .where("k.kind", "in", ["sales", "supplier", "partnership"])
-    .where("c.archived_at", "is", null);
+    .where("k.kind", "in", ["sales", "supplier", "partnership"]);
+  // Archiving a Company archives its Contracts, so an active one's Company is active too.
+  if (visible === "active") {
+    return rows.where("k.archived_at", "is", null).where("c.archived_at", "is", null);
+  }
+  if (visible === "archived") return rows.where("k.archived_at", "is not", null);
+  return rows;
 }
 
 type ContractRow = Awaited<ReturnType<ReturnType<typeof contractRows>["execute"]>>[number];
 
-/** One Contract at an active Company; undefined if there is none. */
+/** One active Contract; undefined if there is none. */
 async function findContract(
   db: Db | Transaction<Database>,
   id: string,

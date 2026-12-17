@@ -402,6 +402,31 @@ describe.runIf(url)("tidying Supplies", () => {
       expect((await linesOf(toner.id)).items).toHaveLength(1);
     });
 
+    it("leaves out archived Contracts", async () => {
+      const acme = await ownedCompany("Acme Supplies");
+      const paper = await supply("Printer paper");
+      const kept = await entered(acme.id, {
+        kind: "supplier",
+        term: "ongoing",
+        startDate: "2026-01-01",
+        lines: [{ supplyId: paper.id, quantity: 1, price: 1 }],
+      });
+      const archivedOne = await entered(acme.id, {
+        kind: "supplier",
+        term: "ongoing",
+        startDate: "2026-02-01",
+        lines: [{ supplyId: paper.id, quantity: 2, price: 2 }],
+      });
+      const archived = await t.asAdmin(`/contracts/${archivedOne.id}/archive`, {
+        version: archivedOne.version,
+      });
+      expect(archived.statusCode).toBe(204);
+
+      const page = await linesOf(paper.id);
+      expect(page.items.map((line) => line.contract.id)).toEqual([kept.id]);
+      expect(page.total).toBe(1);
+    });
+
     it("leaves out Contracts at archived Companies, and answers 404 for no Supply", async () => {
       const acme = await ownedCompany("Acme Supplies");
       const paper = await supply("Printer paper");

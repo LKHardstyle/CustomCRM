@@ -143,7 +143,7 @@ export const supplyLineItemSchema = z.object({
 export type SupplyLineItem = z.infer<typeof supplyLineItemSchema>;
 
 /**
- * A Supply's lines across Suppliers, on Contracts at active Companies: those running first, then
+ * A Supply's lines across Suppliers, on active Contracts at active Companies: those running first, then
  * by price, cheapest first.
  */
 export const supplyLinePageSchema = z.object({
