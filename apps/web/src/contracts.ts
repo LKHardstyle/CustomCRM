@@ -1,4 +1,4 @@
-import type { Contract, ContractTerm, SupplyLine } from "@customcrm/shared";
+import type { Contract, ContractTerm, HistoryPage, SupplyLine } from "@customcrm/shared";
 import { dealFieldValue } from "./deals.ts";
 import { formatDueDate } from "./follow-ups.ts";
 import { formatPrice } from "./money.ts";
@@ -23,6 +23,17 @@ export function contractHeading(contract: Contract): string {
 /** "Printer paper × 10 box at €4.50": a supplier Contract's line, with its unit and price. */
 export function supplyLineText(line: SupplyLine, currency: string): string {
   return `${line.supply.name} × ${String(line.quantity)} ${line.supply.unit} at ${formatPrice(line.price, currency)}`;
+}
+
+const KIND_NAMES: Record<HistoryPage["causes"]["contracts"][string]["kind"], string> = {
+  sales: "Sales",
+  supplier: "Supplier",
+  partnership: "Partnership",
+};
+
+/** "Sales Contract from 15 Jan 2026": a Contract as the History names it as a cause. */
+export function causeContractName(contract: HistoryPage["causes"]["contracts"][string]): string {
+  return `${KIND_NAMES[contract.kind]} Contract from ${formatDueDate(contract.startDate)}`;
 }
 
 /** A value of a Contract's field as History stores it, in words; undefined for others. */

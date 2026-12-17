@@ -151,7 +151,7 @@ describe.runIf(url)("Archiving and restoring Follow-ups", () => {
         { kind: "archived", note: "Planned by mistake.", changes: [], alongWithCompany: null },
         expect.objectContaining({ kind: "created" }),
       ]);
-      expect(items[0]?.author.displayName).toBe("Ada Lovelace");
+      expect(items[0]?.author?.displayName).toBe("Ada Lovelace");
     });
 
     it("vanishes from every list and the count, and can't be edited", async () => {

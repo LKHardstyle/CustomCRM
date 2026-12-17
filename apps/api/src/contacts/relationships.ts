@@ -121,14 +121,15 @@ const GROUPS = {
  * that two recomputes for one Company run one after the other.
  *
  * @param cause The Deal or Contract whose change is the reason to recompute.
- * @param userId The User who made that change.
+ * @param userId The User who made that change, or null for the CRM itself: the expiry sweep, when
+ *   only time has passed.
  * @param today The server's today (`YYYY-MM-DD`), which decides what is running.
  */
 export async function recomputeRelationships(
   trx: Transaction<Database>,
   companyId: string,
   cause: HistoryCause,
-  userId: string,
+  userId: string | null,
   today: string,
 ): Promise<HistoryChange[]> {
   const deals = await trx

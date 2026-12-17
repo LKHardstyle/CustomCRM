@@ -20,7 +20,19 @@ import { ownerNames } from "../owners.ts";
 import { relationshipNames } from "../relationships.ts";
 import { useMayArchiveAt } from "../signedInUser.ts";
 
-export function CompanyPage({ companyId }: { companyId: string }): ReactElement {
+/** The Deal or Contract the page shows, opening its tab (a link from the History names it). */
+export interface Shown {
+  deal?: string | undefined;
+  contract?: string | undefined;
+}
+
+export function CompanyPage({
+  companyId,
+  shown = {},
+}: {
+  companyId: string;
+  shown?: Shown;
+}): ReactElement {
   const company = useQuery({
     queryKey: ["company", companyId],
     queryFn: ({ signal }) => api.getCompany(companyId, signal),
@@ -39,10 +51,10 @@ export function CompanyPage({ companyId }: { companyId: string }): ReactElement 
       </section>
     );
   }
-  return <CompanyDetails company={company.data} />;
+  return <CompanyDetails company={company.data} shown={shown} />;
 }
 
-function CompanyDetails({ company }: { company: Company }): ReactElement {
+function CompanyDetails({ company, shown }: { company: Company; shown: Shown }): ReactElement {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
@@ -133,6 +145,15 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
         update={update.mutateAsync}
       />
       <Tabs
+        // Following a link to a Deal or Contract opens its tab, even from this page's History.
+        key={shown.deal ?? shown.contract ?? ""}
+        initial={
+          shown.deal !== undefined
+            ? "Deals"
+            : shown.contract !== undefined
+              ? "Contracts"
+              : undefined
+        }
         tabs={[
           { label: "Contact persons", content: () => <ContactPersons company={company} /> },
           {
@@ -149,11 +170,18 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
           },
           {
             label: "Deals",
-            content: () => <DealList company={{ id: company.id, name: company.name }} />,
+            content: () => (
+              <DealList company={{ id: company.id, name: company.name }} shown={shown.deal} />
+            ),
           },
           {
             label: "Contracts",
-            content: () => <ContractList company={{ id: company.id, name: company.name }} />,
+            content: () => (
+              <ContractList
+                company={{ id: company.id, name: company.name }}
+                shown={shown.contract}
+              />
+            ),
           },
           { label: "History", content: () => <HistoryList companyId={company.id} /> },
         ]}
