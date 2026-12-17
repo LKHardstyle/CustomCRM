@@ -1,15 +1,17 @@
 import type { Contract } from "@customcrm/shared";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ReactElement } from "react";
-import { api } from "../api.ts";
+import { api, isApiProblem } from "../api.ts";
 import { contractHeading } from "../contracts.ts";
 import { formatDueDate } from "../follow-ups.ts";
 import { formatPrice } from "../money.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
 import { useMayArchiveAt } from "../signedInUser.ts";
+import { ArchiveDialog } from "./ArchiveDialog.tsx";
 import { ContractDialog } from "./ContractDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryList } from "./HistoryList.tsx";
+import { noteBody } from "./NoteField.tsx";
 
 /**
  * A Company's Contracts, running and ended, newest start date first. Its Owners and Admins enter
@@ -100,8 +102,36 @@ function status(contract: Contract): string {
 }
 
 /**
+ * Archives a Contract on its own, with the version it was loaded at and an optional Note. It
+ * leaves the Company's Contracts, joins the Archived view, and may change its Company's
+ * Relationships.
+ */
+function useArchive(contract: Contract, onArchived: () => void) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (note: string) =>
+      api.archiveContract(contract.id, { version: contract.version, ...noteBody(note) }),
+    onSuccess: async () => {
+      onArchived();
+      await Promise.all(
+        ["contracts", "archived", "history", "company", "companies"].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
+    },
+    onError: async (err) => {
+      // Someone else changed or archived it meanwhile: show the list as it is now.
+      if (isApiProblem(err, "stale-version") || isApiProblem(err, "not-found")) {
+        await queryClient.invalidateQueries({ queryKey: ["contracts"] });
+      }
+    },
+  });
+}
+
+/**
  * One Contract: its term and start date, whether it runs, until when, its lines and what it is
- * worth. One that hasn't ended can be edited by those who may. Its History is shown on request.
+ * worth. One that hasn't ended can be edited by those who may, and any of them archived. Its
+ * History is shown on request.
  */
 function ContractItem({
   contract,
@@ -113,6 +143,10 @@ function ContractItem({
   mayChange: boolean;
 }): ReactElement {
   const [editing, setEditing] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const archive = useArchive(contract, () => {
+    setArchiving(false);
+  });
   const [showHistory, setShowHistory] = useState(false);
   const historyId = useId();
 
@@ -150,6 +184,18 @@ function ContractItem({
             Edit
           </button>
         ) : null}
+        {mayChange ? (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              archive.reset();
+              setArchiving(true);
+            }}
+          >
+            Archive
+          </button>
+        ) : null}
         <button
           type="button"
           className="secondary"
@@ -170,6 +216,22 @@ function ContractItem({
             setEditing(false);
           }}
         />
+      ) : null}
+      {archiving ? (
+        <ArchiveDialog
+          title="Archive this Contract?"
+          archive={archive}
+          onClose={() => {
+            setArchiving(false);
+          }}
+        >
+          <p>{contractHeading(contract)}</p>
+          <p>
+            It disappears from every list, and no longer counts for {company.name}&apos;s
+            Relationships. An Admin or an Owner of {company.name} can restore it from the Archived
+            view.
+          </p>
+        </ArchiveDialog>
       ) : null}
       <div id={historyId}>
         {showHistory ? <HistoryList contractId={contract.id} currency={contract.currency} /> : null}

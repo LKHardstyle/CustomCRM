@@ -86,6 +86,7 @@ Each Deal has its own **History**, newest first (`GET /api/deals/:id/history`, `
 - The Company page has a **Deals** tab listing the Company's Deals, each with its title, Stage, expected close date, Users and total, and **Open deal**.
 - The Deal form asks for the title, the expected close date, the Stage, the Users, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount (none, a percentage or an amount). It shows the subtotal, the Discount and the total as the User types, worked out as the API does.
 - A Company's Owners and Admins see **Lose** on each open Deal, which asks for confirmation. Nobody else sees it; if the API refuses anyway, the web app says to ask an Owner. A won or lost Deal shows neither Edit nor Lose.
+- A Company's Owners and Admins see **Archive** on every Deal, open, won or lost, which asks for confirmation and an optional Note. The **Archived view** has a **Deals** tab listing archived Deals, marked when they went along with their Company, each with its History and **Restore**; one whose Company is archived sends the User to restore the Company first.
 - **Edit** opens the same form on an open Deal, with retired Products and Deactivated Users already on it kept and marked. **History** shows the Deal's History, the Discount amount in the currency.
 
 ## API

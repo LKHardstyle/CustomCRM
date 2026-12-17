@@ -3,6 +3,8 @@ import {
   problemType,
   type ArchivedCompany,
   type ArchivedContactPerson,
+  type ArchivedContract,
+  type ArchivedDeal,
   type ArchivedFollowUp,
   type ArchivedInteraction,
   type Company,
@@ -2388,6 +2390,141 @@ describe("Archived view", () => {
     });
   });
 
+  describe("Deals and Contracts", () => {
+    const ada = { id: ADA.id, displayName: "Ada Lovelace", deactivated: false };
+    const ARCHIVED_DEAL: ArchivedDeal = {
+      id: "acacacac-acac-4cac-8cac-acacacacacac",
+      company: { id: COMPANY.id, name: "Acme GmbH", archived: false },
+      title: "Licences for 2027",
+      users: [ada],
+      expectedCloseDate: "2027-01-31",
+      state: "lost",
+      stage: null,
+      lines: [],
+      discount: null,
+      currency: "EUR",
+      subtotal: 99_800,
+      discountAmount: 0,
+      total: 99_800,
+      decided: { by: ada, at: "2026-12-07T09:00:00.000Z" },
+      createdBy: ada,
+      createdAt: "2026-12-02T09:05:00.000Z",
+      updatedAt: "2026-12-08T09:00:00.000Z",
+      version: 3,
+      archivedAt: "2026-12-08T09:00:00.000Z",
+      archivedAlongWithCompany: false,
+    };
+    const ARCHIVED_CONTRACT: ArchivedContract = {
+      id: "adadadad-adad-4dad-8dad-adadadadadad",
+      company: { id: COMPANY.id, name: "Acme GmbH", archived: false },
+      kind: "sales",
+      term: "ongoing",
+      startDate: "2025-03-01",
+      endDate: null,
+      runsUntil: null,
+      running: true,
+      lines: [],
+      discount: null,
+      currency: "EUR",
+      subtotal: 99_800,
+      discountAmount: 0,
+      total: 99_800,
+      createdBy: ada,
+      createdAt: "2026-12-02T09:05:00.000Z",
+      updatedAt: "2026-12-08T09:00:00.000Z",
+      version: 2,
+      archivedAt: "2026-12-08T09:00:00.000Z",
+      archivedAlongWithCompany: false,
+    };
+
+    async function archivedIn(
+      tab: string,
+      user: ReturnType<typeof userEvent.setup>,
+    ): Promise<HTMLElement> {
+      await user.click(await screen.findByRole("tab", { name: tab }));
+      const panel = await screen.findByRole("tabpanel", { name: tab });
+      return nth(await within(panel).findAllByRole("listitem"), 0);
+    }
+
+    it("lists archived Deals and restores one with a note", async () => {
+      mockArchived({
+        "GET /api/archived/deals": () => Response.json({ items: [ARCHIVED_DEAL], total: 1 }),
+        [`POST /api/deals/${ARCHIVED_DEAL.id}/restore`]: () =>
+          Response.json({ ...ARCHIVED_DEAL, version: 4 }),
+      });
+      renderAt("/archived");
+      const user = userEvent.setup();
+      const row = await archivedIn("Deals", user);
+      expect(row.textContent).toContain("Licences for 2027");
+      expect(row.textContent).toContain("Lost by Ada Lovelace on 7 Dec 2026 · Acme GmbH · €998.00");
+      expect(row.textContent).toContain("archived 8 Dec 2026, 10:00");
+
+      await user.click(within(row).getByRole("button", { name: "Restore" }));
+      const dialog = screen.getByRole("dialog", { name: "Restore this Deal?" });
+      await user.type(within(dialog).getByRole("textbox", { name: "Note (optional)" }), "Real.");
+      await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+
+      expect((await screen.findByRole("status")).textContent).toContain("The Deal was restored");
+      expect(calls.find((c) => c.method === "POST")).toMatchObject({
+        path: `/api/deals/${ARCHIVED_DEAL.id}/restore`,
+        body: { version: 3, note: "Real." },
+      });
+    });
+
+    it("lists archived Contracts and restores one", async () => {
+      mockArchived({
+        "GET /api/archived/contracts": () =>
+          Response.json({ items: [ARCHIVED_CONTRACT], total: 1 }),
+        [`POST /api/contracts/${ARCHIVED_CONTRACT.id}/restore`]: () =>
+          Response.json({ ...ARCHIVED_CONTRACT, version: 3 }),
+      });
+      renderAt("/archived");
+      const user = userEvent.setup();
+      const row = await archivedIn("Contracts", user);
+      expect(row.textContent).toContain("Ongoing sales Contract from 1 Mar 2025");
+      expect(row.textContent).toContain("Acme GmbH · €998.00");
+
+      await user.click(within(row).getByRole("button", { name: "Restore" }));
+      const dialog = screen.getByRole("dialog", { name: "Restore this Contract?" });
+      await user.click(within(dialog).getByRole("button", { name: "Restore" }));
+
+      expect((await screen.findByRole("status")).textContent).toContain(
+        "The Contract was restored",
+      );
+      expect(calls.find((c) => c.method === "POST")).toMatchObject({
+        path: `/api/contracts/${ARCHIVED_CONTRACT.id}/restore`,
+        body: { version: 2 },
+      });
+    });
+
+    it("sends a Deal archived along with its Company to restore that first", async () => {
+      mockArchived({
+        "GET /api/archived/deals": () =>
+          Response.json({
+            items: [
+              {
+                ...ARCHIVED_DEAL,
+                company: { ...ARCHIVED_DEAL.company, archived: true },
+                archivedAlongWithCompany: true,
+              },
+            ],
+            total: 1,
+          }),
+      });
+      renderAt("/archived");
+      const user = userEvent.setup();
+      const row = await archivedIn("Deals", user);
+      expect(row.textContent).toContain("archived along with Acme GmbH");
+      await user.click(within(row).getByRole("button", { name: "Restore" }));
+
+      const dialog = screen.getByRole("dialog", { name: "Restore this Deal" });
+      expect(dialog.textContent).toContain(
+        "Acme GmbH is archived. Restore Acme GmbH first: the Deals archived along with it come back with it.",
+      );
+      expect(within(dialog).queryByRole("button", { name: "Restore" })).toBeNull();
+    });
+  });
+
   it("is linked for a Member who owns a Company, even an archived one, with Restore buttons", async () => {
     mockArchived({
       "GET /api/auth/me": () =>
@@ -3631,6 +3768,63 @@ describe("Deals", () => {
     });
   });
 
+  describe("archiving", () => {
+    it("lets an Admin archive a Deal, won or lost too, with an optional note and the loaded version", async () => {
+      const item = deal({
+        state: "lost",
+        stage: null,
+        decided: { by: ada, at: "2026-12-08T10:00:00.000Z" },
+        version: 4,
+      });
+      mockCompany([item], {
+        [`POST /api/deals/${item.id}/archive`]: () => new Response(null, { status: 204 }),
+      });
+      await dealsTab();
+      const user = userEvent.setup();
+
+      await user.click(
+        within(await listed("Licences for 2027")).getByRole("button", { name: "Archive" }),
+      );
+      const dialog = screen.getByRole("dialog", { name: "Archive this Deal?" });
+      expect(dialog.textContent).toContain("no longer counts for Acme GmbH's Relationships");
+      await user.type(
+        within(dialog).getByRole("textbox", { name: "Note (optional)" }),
+        "Opened by mistake.",
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Archive" }));
+
+      await vi.waitFor(() => {
+        expect(calls.find((c) => c.method === "POST")).toMatchObject({
+          path: `/api/deals/${item.id}/archive`,
+          body: { version: 4, note: "Opened by mistake." },
+        });
+      });
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+    });
+
+    it("offers an Owner of the Company Archive, and a Member who isn't one none", async () => {
+      mockCompany([deal({})], {
+        "GET /api/auth/me": () =>
+          Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])),
+      });
+      await dealsTab();
+      expect(
+        within(await listed("Licences for 2027")).getByRole("button", { name: "Archive" }),
+      ).toBeDefined();
+
+      cleanup();
+      mockCompany([deal({})], {
+        "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
+      });
+      await dealsTab();
+      const item = await listed("Licences for 2027");
+      expect(within(item).getByRole("button", { name: "Edit" })).toBeDefined();
+      expect(within(item).queryByRole("button", { name: "Archive" })).toBeNull();
+    });
+  });
+
   describe("the Pipeline page", () => {
     const GLOBEX = { id: "55555555-5555-4555-8555-555555555555", name: "Globex" };
     const pipeline = (items: Deal[], counts: [number, number][]): DealPipeline => ({
@@ -4035,6 +4229,48 @@ describe("Contracts", () => {
     expect(rows).toContain("Runs until–27 Feb 2027");
     expect(rows).toContain("Discount–€5.00");
     expect(rows).toContain("Product–Licence × 2");
+  });
+  describe("archiving", () => {
+    it("lets an Owner archive a Contract, with an optional note and the loaded version", async () => {
+      const item = contract({ version: 2 });
+      mockCompany(
+        [item],
+        { [`POST /api/contracts/${item.id}/archive`]: () => new Response(null, { status: 204 }) },
+        Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])),
+      );
+      await contractsTab();
+      const user = userEvent.setup();
+
+      await user.click(
+        within(await listed("Ongoing sales Contract from 1 Mar 2025")).getByRole("button", {
+          name: "Archive",
+        }),
+      );
+      const dialog = screen.getByRole("dialog", { name: "Archive this Contract?" });
+      expect(dialog.textContent).toContain("no longer counts for Acme GmbH's Relationships");
+      await user.type(
+        within(dialog).getByRole("textbox", { name: "Note (optional)" }),
+        "Entered twice.",
+      );
+      await user.click(within(dialog).getByRole("button", { name: "Archive" }));
+
+      await vi.waitFor(() => {
+        expect(calls.find((c) => c.method === "POST")).toMatchObject({
+          path: `/api/contracts/${item.id}/archive`,
+          body: { version: 2, note: "Entered twice." },
+        });
+      });
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+    });
+
+    it("offers a Member who isn't an Owner no Archive", async () => {
+      mockCompany([contract({})], {}, Response.json(session({ ...ADA, role: "member" })));
+      await contractsTab();
+      const item = await listed("Ongoing sales Contract from 1 Mar 2025");
+      expect(within(item).queryByRole("button", { name: "Archive" })).toBeNull();
+    });
   });
 });
 

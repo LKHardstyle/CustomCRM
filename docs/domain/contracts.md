@@ -79,6 +79,7 @@ These work alike for Contracts of every kind, since they share one table.
 
 - The Company page has a **Contracts** tab listing the Company's Contracts, each with its term, start date, end date or `runsUntil`, whether it is running or ended, its lines and its total.
 - Owners and Admins see **Enter contract**, which opens the sales Contract form: the term (ongoing or one-time), the start date, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount, with the subtotal, Discount and total worked out as the User types. **Edit** opens the same form on a Contract that hasn't ended, without the term; a one-time Contract can't lose its last line. Removing every line of an ongoing Contract ends it.
+- Owners and Admins see **Archive** on every Contract, which asks for confirmation and an optional Note. The **Archived view** has a **Contracts** tab listing archived Contracts, marked when they went along with their Company, each with its History and **Restore**; one whose Company is archived sends the User to restore the Company first.
 - Other Members see the same list, read-only, with a note that only the Company's Owners and Admins can enter and change Contracts. Everyone can open a Contract's **History**.
 
 ## API
