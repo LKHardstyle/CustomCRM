@@ -37,6 +37,8 @@ export async function checkSupplyLines(
             "in",
             lines.map((line) => line.supplyId),
           )
+          // One merged into another is no Supply any more.
+          .where("merged_into", "is", null)
           .forShare()
           .execute();
   const before = errors.length;
@@ -82,7 +84,9 @@ export function sameSupplyLines(
 }
 
 /** "Printer paper × 10 at 450": a line as History names it, its price in the minor unit. */
-function supplyLineText(line: SupplyLine): string {
+export function supplyLineText(
+  line: Pick<SupplyLine, "quantity" | "price"> & { supply: Pick<SupplyLine["supply"], "name"> },
+): string {
   return `${line.supply.name} × ${String(line.quantity)} at ${String(line.price)}`;
 }
 

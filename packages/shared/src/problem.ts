@@ -54,6 +54,11 @@ export const problemNameSchema = z.enum([
   "deal-decided",
   /** An ongoing Contract that has ended (its last line removed) can't be changed any more. */
   "contract-ended",
+  /**
+   * Two Supplies that a Contract both lists can't be merged: the Contract would list one Supply
+   * twice. One of its lines has to go first.
+   */
+  "supplies-on-one-contract",
   "rate-limited",
   "internal-error",
   /** Sign-in can't start right now. */
@@ -84,6 +89,7 @@ export const PROBLEM_STATUS = {
   "cannot-remove-stage": 409,
   "deal-decided": 409,
   "contract-ended": 409,
+  "supplies-on-one-contract": 409,
   "rate-limited": 429,
   "internal-error": 500,
   "sign-in-unavailable": 503,
@@ -151,6 +157,7 @@ const problemSchemas = {
   "cannot-remove-stage": fixed("cannot-remove-stage"),
   "deal-decided": fixed("deal-decided"),
   "contract-ended": fixed("contract-ended"),
+  "supplies-on-one-contract": fixed("supplies-on-one-contract"),
   "rate-limited": fixed("rate-limited"),
   "internal-error": fixed("internal-error"),
   "sign-in-unavailable": fixed("sign-in-unavailable"),
@@ -174,6 +181,7 @@ export const problemSchema = z.discriminatedUnion("type", [
   problemSchemas["cannot-remove-stage"],
   problemSchemas["deal-decided"],
   problemSchemas["contract-ended"],
+  problemSchemas["supplies-on-one-contract"],
   problemSchemas["rate-limited"],
   problemSchemas["internal-error"],
   problemSchemas["sign-in-unavailable"],

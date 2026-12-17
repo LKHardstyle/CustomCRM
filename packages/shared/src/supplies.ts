@@ -1,5 +1,9 @@
 import { z } from "zod";
+import { currencySchema, priceSchema } from "./catalogue.ts";
 import { idSchema, listQuerySchema, versionSchema, type ListQuery } from "./contacts.ts";
+import { contractTermSchema } from "./contracts.ts";
+import { amountSchema, quantitySchema } from "./deals.ts";
+import { calendarDateSchema } from "./follow-ups.ts";
 
 /*
  * Supplies (see GLOSSARY.md, Supply): what the Team buys from its Suppliers, from one shared list.
@@ -70,12 +74,25 @@ export const supplyUpdateSchema = z
       edit.unit !== undefined ||
       edit.addNames !== undefined ||
       edit.removeNames !== undefined,
-    { message: "Send a name, a unit, names to add or names to remove." },
+    { error: "Send a name, a unit, names to add or names to remove." },
   );
 /** What a client sends. */
 export type SupplyUpdate = z.input<typeof supplyUpdateSchema>;
 /** What the server works with after validation and normalisation. */
 export type SupplyUpdateData = z.output<typeof supplyUpdateSchema>;
+
+/**
+ * Merges another Supply (`supplyId`) into this one, at the `version` of this one the client loaded.
+ * Admins only. Every Contract line and every name of the other moves to this one, which keeps its
+ * own name and unit; the other is gone. Both have to have the same unit.
+ */
+export const supplyMergeSchema = z.strictObject({
+  version: versionSchema,
+  supplyId: idSchema,
+});
+/** What a client sends. */
+export type SupplyMerge = z.input<typeof supplyMergeSchema>;
+export type SupplyMergeData = z.output<typeof supplyMergeSchema>;
 
 export const supplySchema = z.object({
   id: idSchema,
@@ -100,3 +117,46 @@ export const supplyListQuerySchema = listQuerySchema;
 /** What a client sends (as query-string parameters). */
 export type SupplyListQuery = ListQuery;
 export type SupplyListQueryData = z.output<typeof supplyListQuerySchema>;
+
+/**
+ * One supplier Contract's line of a Supply: what the Team buys of it from that Supplier, and at
+ * what price, so that Suppliers compare.
+ */
+export const supplyLineItemSchema = z.object({
+  contract: z.object({
+    id: idSchema,
+    term: contractTermSchema,
+    startDate: calendarDateSchema,
+    endDate: calendarDateSchema.nullable(),
+    runsUntil: calendarDateSchema.nullable(),
+    /** Whether the Contract runs on the server's today. */
+    running: z.boolean(),
+  }),
+  /** The Company the Contract is with. */
+  supplier: z.object({ id: idSchema, name: z.string() }),
+  quantity: quantitySchema,
+  /** The price agreed with the Supplier, per unit, in the minor unit. */
+  price: priceSchema,
+  /** Price × quantity, rounded half up to the minor unit. */
+  amount: amountSchema,
+});
+export type SupplyLineItem = z.infer<typeof supplyLineItemSchema>;
+
+/**
+ * A Supply's lines across Suppliers, on Contracts at active Companies: those running first, then
+ * by price, cheapest first.
+ */
+export const supplyLinePageSchema = z.object({
+  supply: supplySchema,
+  /** The currency of the prices. */
+  currency: currencySchema,
+  items: z.array(supplyLineItemSchema),
+  total: z.number().int().min(0),
+});
+export type SupplyLinePage = z.infer<typeof supplyLinePageSchema>;
+
+/** A page of a Supply's lines. */
+export const supplyLineQuerySchema = listQuerySchema.omit({ search: true });
+/** What a client sends (as query-string parameters). */
+export type SupplyLineQuery = z.input<typeof supplyLineQuerySchema>;
+export type SupplyLineQueryData = z.output<typeof supplyLineQuerySchema>;

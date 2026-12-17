@@ -13,7 +13,10 @@ import {
   stageSchema,
   stageUpdateSchema,
   supplyCreateSchema,
+  supplyLinePageSchema,
+  supplyLineQuerySchema,
   supplyListQuerySchema,
+  supplyMergeSchema,
   supplyPageSchema,
   supplySchema,
   supplyUpdateSchema,
@@ -22,6 +25,7 @@ import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { actor, admin, member } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
+import { serverToday } from "../today.ts";
 import * as repo from "./repository.ts";
 import * as supplies from "./supplies.ts";
 
@@ -30,8 +34,13 @@ import * as supplies from "./supplies.ts";
  * add Supplies and names to them too.
  *
  * @param currency The one currency the CRM uses (ISO 4217); prices are in its minor unit.
+ * @param clock The server's clock, whose today decides which Contracts are running.
  */
-export function catalogueRoutes(db: Db, currency: string): FastifyPluginCallbackZod {
+export function catalogueRoutes(
+  db: Db,
+  currency: string,
+  clock: () => Date,
+): FastifyPluginCallbackZod {
   return (app, _options, done) => {
     app.get(
       "/products",
@@ -152,6 +161,41 @@ export function catalogueRoutes(db: Db, currency: string): FastifyPluginCallback
         },
       },
       (request) => supplies.updateSupply(db, request.params.id, request.body, actor(request)),
+    );
+
+    // Merges another Supply (`supplyId`) into this one.
+    app.post(
+      "/supplies/:id/merge",
+      {
+        config: admin("not-found", "stale-version", "supplies-on-one-contract"),
+        schema: {
+          params: idParamsSchema,
+          body: supplyMergeSchema,
+          response: { 200: supplySchema },
+        },
+      },
+      (request) => supplies.mergeSupply(db, request.params.id, request.body, actor(request)),
+    );
+
+    // What the Team buys of it, from every Supplier.
+    app.get(
+      "/supplies/:id/lines",
+      {
+        config: member("not-found"),
+        schema: {
+          params: idParamsSchema,
+          querystring: supplyLineQuerySchema,
+          response: { 200: supplyLinePageSchema },
+        },
+      },
+      (request) =>
+        supplies.listSupplyLines(
+          db,
+          request.params.id,
+          request.query,
+          currency,
+          serverToday(clock()),
+        ),
     );
 
     app.get(
