@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { currencySchema } from "./catalogue.ts";
-import { idSchema, versionSchema } from "./contacts.ts";
+import { archiveSchema, idSchema, versionSchema } from "./contacts.ts";
 import {
   amountSchema,
   dealLineSchema,
@@ -9,7 +9,7 @@ import {
   type DealQuery,
 } from "./deals.ts";
 import { calendarDateSchema } from "./follow-ups.ts";
-import { historyQuerySchema } from "./history.ts";
+import { historyQuerySchema, type HistoryQuery } from "./history.ts";
 
 /*
  * Contracts (see GLOSSARY.md, Contract): agreements between the Team and one Company. A sales
@@ -116,3 +116,46 @@ export const contractQuerySchema = historyQuerySchema;
 /** What a client sends (as query-string parameters). */
 export type ContractQuery = DealQuery;
 export type ContractQueryData = z.output<typeof contractQuerySchema>;
+
+// ---------- Archiving ----------
+
+/**
+ * Archives a Contract of any kind on its own, or restores it: `version` and an optional Note. Only
+ * Admins and the Owners of its Company may.
+ */
+export const contractArchiveSchema = archiveSchema;
+/** What a client sends. */
+export type ContractArchive = z.input<typeof contractArchiveSchema>;
+/** What the server works with after validation and normalisation. */
+export type ContractArchiveData = z.output<typeof contractArchiveSchema>;
+
+/**
+ * What the Archived view adds to a Contract: whether its Company is archived, when it was archived,
+ * and whether that was along with its Company. While its Company is archived it can't be restored
+ * on its own: restoring the Company restores those archived along with it.
+ */
+const archivedFields = {
+  company: z.object({ id: idSchema, name: z.string(), archived: z.boolean() }),
+  archivedAt: z.iso.datetime({ offset: true }),
+  /** Archived along with its Company (true) or on its own (false). */
+  archivedAlongWithCompany: z.boolean(),
+};
+
+/** An archived Contract, as the Archived view lists it. Each kind of Contract adds its own. */
+export const archivedContractSchema = z.discriminatedUnion("kind", [
+  salesContractSchema.extend(archivedFields),
+]);
+export type ArchivedContract = z.infer<typeof archivedContractSchema>;
+
+export const archivedContractPageSchema = z.object({
+  /** Most recently archived first. */
+  items: z.array(archivedContractSchema),
+  total: z.number().int().min(0),
+});
+export type ArchivedContractPage = z.infer<typeof archivedContractPageSchema>;
+
+/** A page of the Archived view's Contracts, most recently archived first. */
+export const archivedContractQuerySchema = historyQuerySchema;
+/** What a client sends (as query-string parameters). */
+export type ArchivedContractQuery = HistoryQuery;
+export type ArchivedContractQueryData = z.output<typeof archivedContractQuerySchema>;

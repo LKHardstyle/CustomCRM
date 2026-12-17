@@ -1,4 +1,7 @@
 import {
+  archivedDealPageSchema,
+  archivedDealQuerySchema,
+  dealArchiveSchema,
   dealCreateSchema,
   dealLoseSchema,
   dealPageSchema,
@@ -12,13 +15,15 @@ import {
   idParamsSchema,
 } from "@customcrm/shared";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
-import { actor, member, userId } from "../auth/route-access.ts";
+import { z } from "zod";
+import { actor, adminPowers, member, userId } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
 import { serverToday } from "../today.ts";
 import * as repo from "./repository.ts";
 
 /**
- * Deals: any User opens, reads and edits them; the Company's Owners and Admins lose them.
+ * Deals: any User opens, reads and edits them; the Company's Owners and Admins lose, archive and
+ * restore them.
  *
  * @param currency The one currency the CRM uses (ISO 4217); every amount is in its minor unit.
  * @param clock The server's clock: when a Deal was won or lost, and the today that decides which
@@ -75,7 +80,7 @@ export function dealsRoutes(db: Db, currency: string, clock: () => Date): Fastif
         config: member("not-found"),
         schema: { params: idParamsSchema, response: { 200: dealSchema } },
       },
-      (request) => repo.getDeal(db, request.params.id, currency),
+      (request) => repo.getDeal(db, request.params.id, actor(request), currency),
     );
 
     app.patch(
@@ -114,7 +119,58 @@ export function dealsRoutes(db: Db, currency: string, clock: () => Date): Fastif
           response: { 200: historyPageSchema },
         },
       },
-      (request) => repo.dealHistory(db, request.params.id, request.query, currency),
+      (request) => repo.dealHistory(db, request.params.id, request.query, actor(request), currency),
+    );
+
+    // Admins, and the Owners of its Company; any other Member gets 403, its Users included.
+    app.post(
+      "/deals/:id/archive",
+      {
+        config: adminPowers("not-found", "stale-version"),
+        schema: { params: idParamsSchema, body: dealArchiveSchema, response: { 204: z.null() } },
+      },
+      async (request, reply) => {
+        await repo.archiveDeal(
+          db,
+          request.params.id,
+          request.body,
+          actor(request),
+          serverToday(clock()),
+        );
+        return reply.code(204).send(null);
+      },
+    );
+
+    // Refused (409 company-archived) while its Company is archived: restore the Company instead.
+    app.post(
+      "/deals/:id/restore",
+      {
+        config: adminPowers("not-found", "stale-version", "company-archived"),
+        schema: { params: idParamsSchema, body: dealArchiveSchema, response: { 200: dealSchema } },
+      },
+      (request) =>
+        repo.restoreDeal(
+          db,
+          request.params.id,
+          request.body,
+          actor(request),
+          currency,
+          serverToday(clock()),
+        ),
+    );
+
+    // The Archived view: archived Deals, most recently archived first, of the Companies the User
+    // has an Admin's powers at.
+    app.get(
+      "/archived/deals",
+      {
+        config: member(),
+        schema: {
+          querystring: archivedDealQuerySchema,
+          response: { 200: archivedDealPageSchema },
+        },
+      },
+      (request) => repo.listArchivedDeals(db, request.query, actor(request), currency),
     );
 
     done();

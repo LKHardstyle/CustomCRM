@@ -208,7 +208,7 @@ export interface SettingsTable {
   updated_at: Timestamp;
 }
 
-/** Mirrors migrations/0015_deals.sql and 0018_deal_decisions.sql. */
+/** Mirrors migrations/0015_deals.sql, 0018_deal_decisions.sql and 0022_archived_deals_and_contracts.sql. */
 export interface DealsTable {
   id: Generated<string>;
   company_id: string;
@@ -224,6 +224,13 @@ export interface DealsTable {
   /** Who won or lost it, and when: set exactly when it is no longer open. */
   decided_by: ColumnType<string | null, string | null | undefined, string | null>;
   decided_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  archived_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** Set when archived: on its own (false) or along with its Company (true). */
+  archived_along_with_company: ColumnType<
+    boolean | null,
+    boolean | null | undefined,
+    boolean | null
+  >;
   created_by: string;
   created_at: Generated<Date>;
   updated_at: Timestamp;
@@ -244,7 +251,7 @@ export interface DealLinesTable {
   price: number;
 }
 
-/** Mirrors migrations/0016_contracts.sql. */
+/** Mirrors migrations/0016_contracts.sql and 0022_archived_deals_and_contracts.sql. */
 export interface ContractsTable {
   id: Generated<string>;
   company_id: string;
@@ -261,6 +268,13 @@ export interface ContractsTable {
   about: ColumnType<string | null, string | null | undefined, string | null>;
   accomplishes: ColumnType<string | null, string | null | undefined, string | null>;
   deal_id: ColumnType<string | null, string | null | undefined, string | null>;
+  archived_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** Set when archived: on its own (false) or along with its Company (true). */
+  archived_along_with_company: ColumnType<
+    boolean | null,
+    boolean | null | undefined,
+    boolean | null
+  >;
   created_by: string;
   created_at: Generated<Date>;
   updated_at: Timestamp;

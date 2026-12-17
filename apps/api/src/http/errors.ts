@@ -160,7 +160,7 @@ export const restoreClash = (
 /** Restoring an Interaction or a Follow-up on its own while its Company is archived. */
 export const companyArchived = (
   companyName: string,
-  record: "Interaction" | "Follow-up",
+  record: "Interaction" | "Follow-up" | "Deal" | "Contract",
 ): HttpProblem =>
   new HttpProblem({
     type: problemType("company-archived"),

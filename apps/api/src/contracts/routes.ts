@@ -1,4 +1,7 @@
 import {
+  archivedContractPageSchema,
+  archivedContractQuerySchema,
+  contractArchiveSchema,
   contractCreateSchema,
   contractPageSchema,
   contractQuerySchema,
@@ -9,14 +12,15 @@ import {
   idParamsSchema,
 } from "@customcrm/shared";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
+import { z } from "zod";
 import { actor, adminPowers, member } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
 import { serverToday } from "../today.ts";
 import * as repo from "./repository.ts";
 
 /**
- * Contracts: any User reads them; only a Company's current Owners and Admins enter and edit them
- * (ADR 0006, ADR 0007).
+ * Contracts: any User reads them; only a Company's current Owners and Admins enter, edit, archive
+ * and restore them (ADR 0006, ADR 0007).
  *
  * @param currency The one currency the CRM uses (ISO 4217); every amount is in its minor unit.
  * @param clock The server's clock, whose today decides which Contracts are running.
@@ -72,7 +76,7 @@ export function contractsRoutes(
         config: member("not-found"),
         schema: { params: idParamsSchema, response: { 200: contractSchema } },
       },
-      (request) => repo.getContract(db, request.params.id, currency, today()),
+      (request) => repo.getContract(db, request.params.id, actor(request), currency, today()),
     );
 
     app.patch(
@@ -99,7 +103,68 @@ export function contractsRoutes(
           response: { 200: historyPageSchema },
         },
       },
-      (request) => repo.contractHistory(db, request.params.id, request.query, currency, today()),
+      (request) =>
+        repo.contractHistory(
+          db,
+          request.params.id,
+          request.query,
+          actor(request),
+          currency,
+          today(),
+        ),
+    );
+
+    // Any kind of Contract. Admins, and the Owners of its Company; any other Member gets 403.
+    app.post(
+      "/contracts/:id/archive",
+      {
+        config: adminPowers("not-found", "stale-version"),
+        schema: {
+          params: idParamsSchema,
+          body: contractArchiveSchema,
+          response: { 204: z.null() },
+        },
+      },
+      async (request, reply) => {
+        await repo.archiveContract(db, request.params.id, request.body, actor(request), today());
+        return reply.code(204).send(null);
+      },
+    );
+
+    // Refused (409 company-archived) while its Company is archived: restore the Company instead.
+    app.post(
+      "/contracts/:id/restore",
+      {
+        config: adminPowers("not-found", "stale-version", "company-archived"),
+        schema: {
+          params: idParamsSchema,
+          body: contractArchiveSchema,
+          response: { 200: contractSchema },
+        },
+      },
+      (request) =>
+        repo.restoreContract(
+          db,
+          request.params.id,
+          request.body,
+          actor(request),
+          currency,
+          today(),
+        ),
+    );
+
+    // The Archived view: archived Contracts, most recently archived first, of the Companies the
+    // User has an Admin's powers at.
+    app.get(
+      "/archived/contracts",
+      {
+        config: member(),
+        schema: {
+          querystring: archivedContractQuerySchema,
+          response: { 200: archivedContractPageSchema },
+        },
+      },
+      (request) => repo.listArchivedContracts(db, request.query, actor(request), currency, today()),
     );
 
     done();

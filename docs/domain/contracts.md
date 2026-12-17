@@ -1,6 +1,6 @@
 # Contracts
 
-A **Contract** is an agreement between the Team and exactly one **Company** (see `GLOSSARY.md`). A **sales Contract** sells **Products**; it is entered by hand for a Company that bought before Deals existed. Supplier and partnership Contracts, Contracts won from Deals, the expiry sweep and archiving come with later tickets; see #81 for the whole of Deals and Contracts, [deals.md](deals.md) for Deals, and [catalogue.md](catalogue.md) for Products and the one-time period.
+A **Contract** is an agreement between the Team and exactly one **Company** (see `GLOSSARY.md`). A **sales Contract** sells **Products**; it is entered by hand for a Company that bought before Deals existed. Supplier and partnership Contracts, Contracts won from Deals and the expiry sweep come with later tickets; see #81 for the whole of Deals and Contracts, [deals.md](deals.md) for Deals, and [catalogue.md](catalogue.md) for Products and the one-time period.
 
 ## Rules
 
@@ -14,7 +14,7 @@ A **Contract** is an agreement between the Team and exactly one **Company** (see
   - one or more **lines**, one per Product: the Product, a **quantity** and the **price** the Product had when the line was added (an ended ongoing Contract has none);
   - optionally a **Discount**;
   - who entered it and when, and `version`.
-- Only the Company's current **Owners** and **Admins** may enter and edit its Contracts (ADR 0006, ADR 0007), checked in the same transaction as the change. Any other Member gets `403` (`role-required`). Any User may read them.
+- Only the Company's current **Owners** and **Admins** may enter, edit, archive and restore its Contracts (ADR 0006, ADR 0007), checked in the same transaction as the change. Any other Member gets `403` (`role-required`). Any User may read them.
 - A Contract is entered (`POST /api/companies/:id/contracts`) at an active Company (`404` otherwise) with `kind: "sales"`, `term`, `startDate`, `lines` and an optional `discount`. Every Product must be active, not retired (`400` at `/lines/0/productId` otherwise). Lines, quantities and the Discount follow the rules of Deals: a quantity has up to three decimals, a Product is on one line only, at most 100 lines (see [deals.md](deals.md#money-and-the-discount)).
 - The start date may be in the past, for a Company that bought before Deals existed, or in the future.
 
@@ -23,7 +23,8 @@ A **Contract** is an agreement between the Team and exactly one **Company** (see
 - `running` says whether a Contract runs on the server's **today**, the UTC calendar day of the server's clock:
   - an **ongoing** Contract runs from its start date until the day before its end date;
   - a **one-time** Contract runs from its start date to `runsUntil`, both included;
-  - a Contract whose start date hasn't come yet isn't running, and counts for nothing until that day.
+  - a Contract whose start date hasn't come yet isn't running, and counts for nothing until that day;
+  - a Contract archived on its own counts for nothing, whatever its dates (see [Archiving and restoring](#archiving-and-restoring)).
 - A one-time Contract's `runsUntil` is the day before its start date plus the **one-time period** as it is when the Contract is entered: 12 months from 2026-01-15 runs until 2027-01-14; 6 months from 31 August runs until 27 February (the end of a shorter month counts as the same day). Changing the period later moves no Contract. Changing a one-time Contract's start date recomputes `runsUntil` with the period as it is then.
 
 ## Money and the Discount
@@ -47,7 +48,7 @@ A Company's sales Relationships follow from its sales Contracts and Deals (ADR 0
 - It is a **Former customer** once a sales Contract has started and none is running: an ongoing one has ended, or a one-time one has run past `runsUntil`. That holds while it has an open Deal too: a win-back isn't a Prospect.
 - A Company that has had a sales Contract is never a **Prospect**. One with an open Deal and no started sales Contract is.
 - A Contract whose start date hasn't come yet counts for nothing: a Company whose only sales Contract starts tomorrow keeps its sales Relationships as they are. Relationships are judged on the day of the change; a later ticket (the expiry sweep) brings them up to date when a start date arrives or a one-time Contract runs out with nobody changing anything.
-- As for Deals, a group in which a Company has no Deal or started Contract keeps what was set by hand, and once it has one the rules replace the hand-set value. Each change is an `edited` entry in the Company's History listing the Relationships removed and added, with `cause: { "kind": "contract", "id": … }`.
+- As for Deals, a group in which a Company has no Deal or started Contract that counts keeps what was set by hand and loses what followed from records, and once it has one the rules replace the hand-set value. Each change is an `edited` entry in the Company's History listing the Relationships removed and added, with `cause: { "kind": "contract", "id": … }`.
 
 ## History
 
@@ -56,11 +57,23 @@ Each Contract has its own **History**, newest first (`GET /api/contracts/:id/his
 - Entering it is a `created` entry by the User who entered it, listing `kind`, `term`, `startDate`, `runsUntil` if one-time, `discount` if it has one, and each line.
 - Each edit that changes something is an `edited` entry by the User who made it, with each changed field's old and new value: `startDate`, `runsUntil`, `endDate` and `discount` (`12.5%` for a percentage, the amount in the minor unit such as `500` for an amount).
 - Each line added, removed or given another quantity is a change of its own (`lines`), written as `Licence × 2.5`, as on Deals.
+- Archiving and restoring it are `archived` and `restored` entries by the Admin or Owner who did it, with their Note. One made along with its Company points to the Company's entry (`alongWithCompany`) and shows the Company's Note.
 - As for every History, nobody can change or remove an entry once it is written (ADR 0005).
+
+## Archiving and restoring
+
+These work alike for Contracts of every kind, since they share one table.
+
+- An **Admin**, or an **Owner** of its Company, archives a Contract on its own (`POST /api/contracts/:id/archive`) or restores it (`POST /api/contracts/:id/restore`), running or ended, with the `version` it was loaded at (`409` if stale) and an optional Note (at most 500 characters, `400` if longer). Any other Member gets `403` (`role-required`). The Owners check is made in the same transaction as the change.
+- A Contract archived on its own **stops counting** for its Company's Relationships, as if it had never been entered, and they are recomputed with it as the cause. A Customer whose only sales Contract it was has no sales Relationship left; one that also has an ended sales Contract becomes a Former customer. Restoring it recomputes them again.
+- Archiving a **Company** archives all its active Contracts in the same transaction, each with a History entry that points to the Company's. A Contract archived along with its Company counts as it did before, so the Company's Relationships don't change. Restoring the Company restores those, but not Contracts archived on their own, and again changes no Relationship.
+- A Contract can't be restored on its own while its Company is archived (`409`, `company-archived`, whatever the version): restore the Company.
+- Archived Contracts disappear from the Company's Contracts. An archived one can't be edited (`404`). It and its History are for Admins and the Owners of its Company: any other Member gets `404`.
+- The **Archived view** lists archived Contracts too (`GET /api/archived/contracts`), most recently archived first, in pages (`limit` up to 100, `offset`), with whether each was archived along with its Company and whether that Company is archived. An Admin sees all of them, a Member those of the Companies they own.
 
 ## Lists
 
-- **A Company's Contracts** (`GET /api/companies/:id/contracts`): running and ended, newest start date first, in pages (`limit` up to 100, `offset`), at an active Company (`404` otherwise).
+- **A Company's Contracts** (`GET /api/companies/:id/contracts`): active ones, running and ended, newest start date first, in pages (`limit` up to 100, `offset`), at an active Company (`404` otherwise).
 
 ## Web app
 
@@ -79,5 +92,8 @@ Every route needs a signed-in User. The Role column is the lowest Role allowed; 
 | GET    | `/api/contracts/:id`           | Member | One Contract, with its totals and whether it is running                |
 | PATCH  | `/api/contracts/:id`           | Member | Edit its start date, lines and Discount (Owners and Admins, `version`) |
 | GET    | `/api/contracts/:id/history`   | Member | A Contract's History, newest first (`limit`, `offset`)                 |
+| POST   | `/api/contracts/:id/archive`   | Member | Archive a Contract on its own (Owners and Admins, `version`, `note`)   |
+| POST   | `/api/contracts/:id/restore`   | Member | Restore an archived Contract (Owners and Admins, `version`, `note`)    |
+| GET    | `/api/archived/contracts`      | Member | The Archived view's Contracts of the companies one may see             |
 
 Errors are RFC 9457 problem responses; validation errors list the offending fields. A stale `version` answers `409` with the `stale-version` problem, and a change to an ended Contract `409` with `contract-ended`.

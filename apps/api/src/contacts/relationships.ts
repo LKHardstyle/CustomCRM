@@ -5,7 +5,7 @@ import {
   type HistoryChange,
   type Relationship,
 } from "@customcrm/shared";
-import type { Transaction } from "kysely";
+import type { ExpressionBuilder, Transaction } from "kysely";
 import type { Database, Db } from "../db/database.ts";
 import { recordChange } from "../history/history.ts";
 
@@ -98,6 +98,15 @@ export async function changeRelationships(
   ];
 }
 
+/**
+ * Whether a Deal or Contract counts for the Relationships: unless it is archived on its own. One
+ * archived along with its Company counts as it did before (`archived_along_with_company` is null
+ * while it is active, true along with its Company, false on its own).
+ */
+function counts(eb: ExpressionBuilder<Database, "deals" | "contracts">) {
+  return eb.or([eb("archived_at", "is", null), eb("archived_along_with_company", "=", true)]);
+}
+
 /** The Relationships of each group, which the rules decide together. */
 const GROUPS = {
   sales: ["prospect", "customer", "former-customer"],
@@ -108,13 +117,16 @@ const GROUPS = {
 /**
  * Works out the Company's Relationships from its Deals and Contracts, writes the difference, and
  * records it in the Company's History with its cause and author. A group in which the Company has
- * no Deal or Contract keeps what was set by hand; once it has one, the rules decide the group and
- * replace anything set by hand in it. Returns the changes, which are empty if nothing changed (and
+ * no Deal or Contract that counts keeps what was set by hand, and loses any value that followed
+ * from them; once it has one, the rules decide the group and replace anything set by hand in it. Returns the changes, which are empty if nothing changed (and
  * then nothing is recorded).
  *
  * The sales group: a Customer while a sales Contract is running, a Former customer once one has
  * started and none is running, otherwise a Prospect while a Deal is open. A Contract whose start
  * date hasn't come yet counts for nothing until that day.
+ *
+ * Only Deals and Contracts that aren't archived on their own count. One archived along with its
+ * Company counts as it did before, so archiving or restoring a Company changes nothing.
  *
  * Call inside the transaction that makes the change, holding the Company row `for update`, so
  * that two recomputes for one Company run one after the other.
@@ -137,6 +149,7 @@ export async function recomputeRelationships(
       eb.fn.countAll<string>().filterWhere("state", "=", "open").as("open"),
     ])
     .where("company_id", "=", companyId)
+    .where(counts)
     .executeTakeFirstOrThrow();
   const sales = await trx
     .selectFrom("contracts")
@@ -154,10 +167,11 @@ export async function recomputeRelationships(
     ])
     .where("company_id", "=", companyId)
     .where("kind", "=", "sales")
+    .where(counts)
     .where("starts_on", "<=", today)
     .executeTakeFirstOrThrow();
 
-  // Group by group: undefined leaves the group as it is.
+  // Group by group: undefined leaves only what was set by hand in the group.
   const decided: Partial<Record<keyof typeof GROUPS, readonly Relationship[]>> = {};
   if (Number(sales.running) > 0) decided.sales = ["customer"];
   else if (Number(sales.started) > 0) decided.sales = ["former-customer"];
@@ -171,8 +185,17 @@ export async function recomputeRelationships(
   const removed: Relationship[] = [];
   const added: Relationship[] = [];
   const nowFollowing: Relationship[] = [];
-  for (const [group, wanted] of Object.entries(decided)) {
-    const members: readonly Relationship[] = GROUPS[group as keyof typeof GROUPS];
+  for (const group of Object.keys(GROUPS) as (keyof typeof GROUPS)[]) {
+    const members: readonly Relationship[] = GROUPS[group];
+    const wanted = decided[group];
+    if (wanted === undefined) {
+      // No Deal or Contract counts in it (any there was has been archived on its own): what
+      // followed from them goes, what was set by hand stays.
+      for (const row of current) {
+        if (members.includes(row.relationship) && !row.set_by_hand) removed.push(row.relationship);
+      }
+      continue;
+    }
     for (const row of current) {
       if (!members.includes(row.relationship)) continue;
       if (!wanted.includes(row.relationship)) removed.push(row.relationship);

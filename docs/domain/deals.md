@@ -1,6 +1,6 @@
 # Deals
 
-A **Deal** is an attempt by the Team to sell one or more **Products** to exactly one **Company**. While it is **open** it stands in a **Stage** of the pipeline; it ends **won** or **lost** as a whole. See `GLOSSARY.md` for the terms, [catalogue.md](catalogue.md) for Products and Stages, and #81 for the whole of Deals and Contracts. Winning and archiving come with later tickets.
+A **Deal** is an attempt by the Team to sell one or more **Products** to exactly one **Company**. While it is **open** it stands in a **Stage** of the pipeline; it ends **won** or **lost** as a whole. See `GLOSSARY.md` for the terms, [catalogue.md](catalogue.md) for Products and Stages, and #81 for the whole of Deals and Contracts. Winning comes with a later ticket.
 
 ## Rules
 
@@ -40,7 +40,7 @@ A **Deal** is an attempt by the Team to sell one or more **Products** to exactly
 - Only an **Admin** or a current **Owner** of the Deal's Company loses an open Deal (`POST /api/deals/:id/lose`, with `version`), checked in the same transaction (ADR 0006). Anyone else, even a User the Deal is for, gets `403` (`cannot-decide-deal`), and the web app tells them to ask an Owner.
 - A lost Deal leaves its Stage (`stage: null`) and says who lost it and when (`decided: { by, at }`).
 - A won or lost Deal stays as it was, and is never reopened: trying again is a new Deal. Editing it, moving it to a Stage or losing it again is `409` (`deal-decided`). That check comes before the `version` check, so a client with an old copy learns that it was decided; a stale `version` on an open Deal is `409` (`stale-version`).
-- A Deal at an archived Company, or no Deal at all, is `404`.
+- A Deal at an archived Company, an archived Deal, or no Deal at all, is `404`.
 
 ## Relationships
 
@@ -48,7 +48,8 @@ A Company's **Relationships** start to follow from its Deals (ADR 0007). The Rel
 
 - Opening a Deal makes its Company a **Prospect** if it has never had a sales Contract (see [contracts.md](contracts.md#relationships)). Any other sales Relationship set by hand (Customer, Former customer) is replaced. A Company that has had a sales Contract stays a Customer or Former customer.
 - Losing a Deal recomputes them: a Prospect whose last open Deal is lost has no sales Relationship left, while one with another open Deal stays a Prospect.
-- A group in which a Company has no Deal or Contract keeps its Relationships as they were set by hand: today the supplier group (Supplier, Former supplier) and Partner always do, as does the sales group of a Company without a Deal or sales Contract.
+- A group in which a Company has no Deal or Contract that counts keeps its Relationships as they were set by hand, and loses any that followed from its Deals and Contracts: today the supplier group (Supplier, Former supplier) and Partner always keep theirs, as does the sales group of a Company without a Deal or sales Contract.
+- A Deal archived on its own counts for nothing (see [Archiving and restoring](#archiving-and-restoring)).
 - Each Relationship is **set by hand** or **follows from records**. Every Relationship there was before Deals came through set by hand. Company responses list those still set by hand as `relationshipsSetByHand`; the web app doesn't show it yet. A Prospect set by hand that a Deal then makes a Prospect follows from records from then on, with no History entry, since nothing about its value changed.
 - Each change is an `edited` entry in the Company's History by the User who changed the Deal, listing the Relationships removed and added, with `cause: { "kind": "deal", "id": … }`. Entries made by hand have `cause: null`. Editing a Deal changes no Relationship.
 - Until ticket "Relationships become read-only", Users can still set a Company's Relationships by hand on the Company, whatever its Deals.
@@ -61,13 +62,23 @@ Each Deal has its own **History**, newest first (`GET /api/deals/:id/history`, `
 - Each edit that changes something is an `edited` entry by the User who made it, with each changed field's old and new value: `title`, `expectedCloseDate`, `stage` (by its name at the time) and `discount` (`12.5%` for a percentage, the amount in the minor unit such as `500` for an amount).
 - Each User added or removed is a change of its own (`users`), by name as it was then. So is each line added, removed or given another quantity (`lines`), written as `Licence × 2.5`: a removed one as the old value, an added one as the new, and a changed one as both.
 - Losing it is an `edited` entry by the User who lost it, with `state` from `open` to `lost` and `stage` from its name to nothing.
+- Archiving and restoring it are `archived` and `restored` entries by the Admin or Owner who did it, with their Note. One made along with its Company points to the Company's entry (`alongWithCompany`) and shows the Company's Note.
 - As for every History, nobody can change or remove an entry once it is written (ADR 0005).
+
+## Archiving and restoring
+
+- An **Admin**, or an **Owner** of its Company, archives a Deal on its own (`POST /api/deals/:id/archive`) or restores it (`POST /api/deals/:id/restore`), open, won or lost, with the `version` it was loaded at (`409` if stale) and an optional Note (at most 500 characters, `400` if longer; see [contacts.md](contacts.md#notes-on-archiving-and-restoring)). Any other Member gets `403` (`role-required`), including the Users it is for. The Owners check is made in the same transaction as the change. Archiving or restoring it changes nothing else about it: a lost Deal stays lost.
+- A Deal archived on its own **stops counting** for its Company's Relationships, which are recomputed with it as the cause: a Prospect whose only open Deal it was has no sales Relationship left. Restoring it recomputes them again, so that Company is a Prospect again.
+- Archiving a **Company** archives all its active Deals in the same transaction. Each records that it was archived along with its Company, and gets a History entry that points to the Company's entry and shows its Note. A Deal archived along with its Company counts as it did before, so the Company's Relationships don't change. Restoring the Company restores those, with an entry each, but not Deals archived on their own, and again changes no Relationship.
+- A Deal can't be restored on its own while its Company is archived (`409`, `company-archived`, whatever the version): restore the Company.
+- Archived Deals disappear from the pipeline and the Company's Deals. An archived one can't be edited, moved or lost (`404`). It and its History are for Admins and the Owners of its Company: any other Member gets `404`, as for any archived record.
+- The **Archived view** lists archived Deals too (`GET /api/archived/deals`), most recently archived first, in pages (`limit` up to 100, `offset`), with whether each was archived along with its Company and whether that Company is archived. An Admin sees all of them, a Member those of the Companies they own.
 
 ## Lists
 
-- **The pipeline** (`GET /api/deals`): Deals at active Companies, open ones unless `state` asks for others (`open`, `won`, `lost`, repeatable: `state=won&state=lost`). `stageId` narrows to the Deals in one Stage (so open ones only), `userId` to the Deals one User is for. In pages (`limit` up to 100, `offset`), with `total` counting them all: the open ones first, by Stage in the Stages' order and then by expected close date; then the won and lost ones, most recently decided first.
+- **The pipeline** (`GET /api/deals`): active Deals at active Companies, open ones unless `state` asks for others (`open`, `won`, `lost`, repeatable: `state=won&state=lost`). `stageId` narrows to the Deals in one Stage (so open ones only), `userId` to the Deals one User is for. In pages (`limit` up to 100, `offset`), with `total` counting them all: the open ones first, by Stage in the Stages' order and then by expected close date; then the won and lost ones, most recently decided first.
   - `stages` lists every Stage, in order, with `count` and `total` (the sum of the Deals' totals, in the minor unit) of the Deals asked for that stand in it, across all pages. A Stage nobody stands in shows `0`. Won and lost Deals stand in none.
-- **A Company's Deals** (`GET /api/companies/:id/deals`): newest first, in pages (`limit` up to 100, `offset`), at an active Company (`404` otherwise).
+- **A Company's Deals** (`GET /api/companies/:id/deals`): active ones, newest first, in pages (`limit` up to 100, `offset`), at an active Company (`404` otherwise).
 
 ## Web app
 
@@ -89,6 +100,9 @@ Every route needs a signed-in User. The Role column is the lowest Role allowed; 
 | GET    | `/api/deals/:id`           | Member | One Deal, with its totals                                                              |
 | PATCH  | `/api/deals/:id`           | Member | Edit an open Deal or move it to another Stage (`version`)                              |
 | POST   | `/api/deals/:id/lose`      | Member | Lose an open Deal (Owners and Admins, `version`)                                       |
+| POST   | `/api/deals/:id/archive`   | Member | Archive a Deal on its own (Owners and Admins, `version`, optional `note`)              |
+| POST   | `/api/deals/:id/restore`   | Member | Restore an archived Deal (Owners and Admins, `version`, optional `note`)               |
+| GET    | `/api/archived/deals`      | Member | The Archived view's Deals of the companies one may see (`limit`, `offset`)             |
 | GET    | `/api/deals/:id/history`   | Member | A Deal's History, newest first (`limit`, `offset`)                                     |
 
 Errors are RFC 9457 problem responses; validation errors list the offending fields. A stale `version` answers `409` with the `stale-version` problem.
