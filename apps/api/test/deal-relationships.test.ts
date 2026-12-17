@@ -57,6 +57,18 @@ describe.runIf(url)("Relationships from Deals", () => {
     });
   });
 
+  it("names the Deal its History gives as a cause", async () => {
+    const globex = await companyWith("Globex", []);
+    const opening = await openDeal(globex.id);
+
+    const res = await call("GET", `/companies/${globex.id}/history`);
+
+    expect(historyPageSchema.parse(res.json()).causes).toEqual({
+      deals: { [opening.id]: { title: "Licences" } },
+      contracts: {},
+    });
+  });
+
   it("replaces a sales Relationship set by hand, and keeps the other groups as they are", async () => {
     const globex = await companyWith("Globex", ["former-customer", "supplier", "partner"]);
 

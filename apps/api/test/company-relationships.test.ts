@@ -238,7 +238,7 @@ describe.runIf(url)("Relationships on Companies", () => {
           ],
         ],
       ]);
-      expect(history.items[0]?.author.id).toBe(t.ada.id);
+      expect(history.items[0]?.author?.id).toBe(t.ada.id);
     });
 
     it("records nothing when the Relationships sent are the ones it has", async () => {

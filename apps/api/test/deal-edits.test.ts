@@ -177,7 +177,7 @@ describe.runIf(url)("Editing Deals", () => {
 
     const entries = (await history(opening.id)).items;
     expect(
-      entries.map(({ kind, author, changes }) => ({ kind, author: author.displayName, changes })),
+      entries.map(({ kind, author, changes }) => ({ kind, author: author?.displayName, changes })),
     ).toEqual([
       {
         kind: "edited",

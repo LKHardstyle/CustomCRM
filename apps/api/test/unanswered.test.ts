@@ -217,7 +217,7 @@ describe.runIf(url)("Unanswered Interactions", () => {
       expect(
         history.items.map((entry) => ({
           kind: entry.kind,
-          author: entry.author.displayName,
+          author: entry.author?.displayName,
           changes: entry.changes,
         })),
       ).toEqual([

@@ -37,6 +37,10 @@ export interface InteractionsBed {
   readonly ada: User;
   /** The session cookie every call sends. */
   cookies: Record<string, string>;
+  /** The server's clock now: NOW, unless a test moved it with `travelTo`. */
+  readonly now: Date;
+  /** Moves the server's clock to this moment, for the rest of the test. */
+  travelTo: (moment: Date) => void;
   call: (
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
@@ -66,7 +70,7 @@ export interface InteractionsBed {
 }
 
 /**
- * Builds the app once for the file, with the server's clock at NOW, and empties the database and
+ * Builds the app once for the file, with the server's clock at NOW (each test may move it), and empties the database and
  * signs Ada in before each test. Each file gets its own app, and so its own rate limit.
  */
 export function interactionsBed(url: string): InteractionsBed {
@@ -74,6 +78,7 @@ export function interactionsBed(url: string): InteractionsBed {
   let db: Db | undefined;
   let cleanup: (() => Promise<void>) | undefined;
   let ada: User | undefined;
+  let now = NOW;
 
   const theApp = (): FastifyInstance => {
     if (app === undefined) throw new Error("The app is not built yet");
@@ -99,6 +104,12 @@ export function interactionsBed(url: string): InteractionsBed {
       return ada;
     },
     cookies: {},
+    get now() {
+      return now;
+    },
+    travelTo: (moment) => {
+      now = moment;
+    },
 
     call: (method, path, payload) =>
       theApp().inject({
@@ -169,7 +180,7 @@ export function interactionsBed(url: string): InteractionsBed {
     app = await buildApp({
       env: { LOG_LEVEL: "silent", NODE_ENV: "test", DEV_SIGN_IN: true },
       db,
-      clock: () => NOW,
+      clock: () => now,
     });
   });
   afterAll(async () => {
@@ -177,6 +188,7 @@ export function interactionsBed(url: string): InteractionsBed {
     await cleanup?.();
   });
   beforeEach(async () => {
+    now = NOW;
     await resetDatabase(bed.db);
     bed.cookies = await signIn(theApp(), ADA);
     ada = await me(bed.cookies);

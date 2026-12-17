@@ -296,7 +296,7 @@ describe.runIf(url)("Owners on Companies", () => {
           ],
         ],
       ]);
-      expect(history.items[0]?.author.id).toBe(ben.id);
+      expect(history.items[0]?.author?.id).toBe(ben.id);
     });
 
     it("records nothing when the Owners sent are the ones it has", async () => {
