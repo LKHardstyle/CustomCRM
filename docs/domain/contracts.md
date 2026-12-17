@@ -1,6 +1,6 @@
 # Contracts
 
-A **Contract** is an agreement between the Team and exactly one **Company** (see `GLOSSARY.md`). A **sales Contract** sells **Products**; it is entered by hand for a Company that bought before Deals existed. Supplier and partnership Contracts, Contracts won from Deals, the expiry sweep and archiving come with later tickets; see #81 for the whole of Deals and Contracts, [deals.md](deals.md) for Deals, and [catalogue.md](catalogue.md) for Products and the one-time period.
+A **Contract** is an agreement between the Team and exactly one **Company** (see `GLOSSARY.md`). A **sales Contract** sells **Products**; winning a Deal creates one (see [deals.md](deals.md#winning)), and one is entered by hand for a Company that bought before Deals existed. Supplier and partnership Contracts, the expiry sweep and archiving come with later tickets; see #81 for the whole of Deals and Contracts, [deals.md](deals.md) for Deals, and [catalogue.md](catalogue.md) for Products and the one-time period.
 
 ## Rules
 
@@ -13,9 +13,11 @@ A **Contract** is an agreement between the Team and exactly one **Company** (see
   - if one-time, `runsUntil`, the last day it runs;
   - one or more **lines**, one per Product: the Product, a **quantity** and the **price** the Product had when the line was added (an ended ongoing Contract has none);
   - optionally a **Discount**;
+  - if it was won from a Deal, that Deal (`deal: { id, title }`; `null` for one entered by hand);
   - who entered it and when, and `version`.
 - Only the Company's current **Owners** and **Admins** may enter and edit its Contracts (ADR 0006, ADR 0007), checked in the same transaction as the change. Any other Member gets `403` (`role-required`). Any User may read them.
 - A Contract is entered (`POST /api/companies/:id/contracts`) at an active Company (`404` otherwise) with `kind: "sales"`, `term`, `startDate`, `lines` and an optional `discount`. Every Product must be active, not retired (`400` at `/lines/0/productId` otherwise). Lines, quantities and the Discount follow the rules of Deals: a quantity has up to three decimals, a Product is on one line only, at most 100 lines (see [deals.md](deals.md#money-and-the-discount)).
+- A Contract won from a Deal is a sales Contract like any other once it exists: it is edited, ended and counted the same way.
 - The start date may be in the past, for a Company that bought before Deals existed, or in the future.
 
 ## Running
@@ -53,7 +55,7 @@ A Company's sales Relationships follow from its sales Contracts and Deals (ADR 0
 
 Each Contract has its own **History**, newest first (`GET /api/contracts/:id/history`, `limit` up to 100, `offset`).
 
-- Entering it is a `created` entry by the User who entered it, listing `kind`, `term`, `startDate`, `runsUntil` if one-time, `discount` if it has one, and each line.
+- Entering it, or winning the Deal it comes from, is a `created` entry by the User who did, listing `kind`, `term`, `startDate`, `runsUntil` if one-time, `discount` if it has one, and each line.
 - Each edit that changes something is an `edited` entry by the User who made it, with each changed field's old and new value: `startDate`, `runsUntil`, `endDate` and `discount` (`12.5%` for a percentage, the amount in the minor unit such as `500` for an amount).
 - Each line added, removed or given another quantity is a change of its own (`lines`), written as `Licence × 2.5`, as on Deals.
 - As for every History, nobody can change or remove an entry once it is written (ADR 0005).
@@ -64,7 +66,7 @@ Each Contract has its own **History**, newest first (`GET /api/contracts/:id/his
 
 ## Web app
 
-- The Company page has a **Contracts** tab listing the Company's Contracts, each with its term, start date, end date or `runsUntil`, whether it is running or ended, its lines and its total.
+- The Company page has a **Contracts** tab listing the Company's Contracts, each with its term, start date, end date or `runsUntil`, whether it is running or ended, its lines and its total. One won from a Deal names the Deal ("Won from the Deal …") and offers **Deal history**, which shows that Deal's History in place.
 - Owners and Admins see **Enter contract**, which opens the sales Contract form: the term (ongoing or one-time), the start date, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount, with the subtotal, Discount and total worked out as the User types. **Edit** opens the same form on a Contract that hasn't ended, without the term; a one-time Contract can't lose its last line. Removing every line of an ongoing Contract ends it.
 - Other Members see the same list, read-only, with a note that only the Company's Owners and Admins can enter and change Contracts. Everyone can open a Contract's **History**.
 

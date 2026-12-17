@@ -42,6 +42,7 @@ describe.runIf(url)("Entering sales Contracts", () => {
       endDate: null,
       runsUntil: null,
       running: true,
+      deal: null,
       lines: [
         {
           product: { id: support.id, name: "Support plan", retired: false },

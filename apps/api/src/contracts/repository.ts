@@ -1,6 +1,8 @@
 import type {
   Contract,
   ContractCreateData,
+  ContractTerm,
+  Discount,
   ContractPage,
   ContractQueryData,
   ContractUpdateData,
@@ -68,32 +70,71 @@ export async function enterContract(
     const lines = await priceLines(trx, input.lines, new Map(), errors);
     if (errors.length > 0) throw invalidRequest(400, errors);
 
-    const { id } = await trx
-      .insertInto("contracts")
-      .values({
-        company_id: company.id,
-        kind: input.kind,
-        term: input.term,
-        starts_on: input.startDate,
-        runs_until: input.term === "one-time" ? await runsUntil(trx, input.startDate) : null,
-        ...discountColumns(input.discount ?? null),
-        created_by: actor.id,
-      })
-      .returning("id")
-      .executeTakeFirstOrThrow();
-    await replaceLines(trx, id, lines);
-
-    const contract = await findContract(trx, id, currency, today);
-    if (contract === undefined) throw new Error("The entered Contract could not be read back");
-    await recordChange(trx, {
-      record: { contractId: id },
-      kind: "created",
-      userId: actor.id,
-      changes: contractChanges(null, contract),
+    const contract = await createSalesContract(trx, {
+      companyId: company.id,
+      term: input.term,
+      startDate: input.startDate,
+      lines,
+      discount: input.discount ?? null,
+      dealId: null,
+      createdBy: actor.id,
+      currency,
+      today,
     });
-    await recomputeRelationships(trx, company.id, { kind: "contract", id }, actor.id, today);
+    const cause = { kind: "contract", id: contract.id } as const;
+    await recomputeRelationships(trx, company.id, cause, actor.id, today);
     return contract;
   });
+}
+
+/**
+ * Creates a sales Contract at a Company whose row the caller has locked, with these lines at the
+ * prices given, and records it in its History as `created` by `createdBy`. A one-time Contract runs
+ * until the day before its start date plus the one-time period at this moment. The caller has
+ * checked who may, and recomputes the Company's Relationships with the cause it knows.
+ *
+ * @param dealId The Deal it is won from, or null for one entered by hand.
+ * @param today The server's today, which decides whether it is running.
+ */
+export async function createSalesContract(
+  trx: Transaction<Database>,
+  input: {
+    companyId: string;
+    term: ContractTerm;
+    startDate: string;
+    lines: readonly PricedLine[];
+    discount: Discount | null;
+    dealId: string | null;
+    createdBy: string;
+    currency: string;
+    today: string;
+  },
+): Promise<Contract> {
+  const { id } = await trx
+    .insertInto("contracts")
+    .values({
+      company_id: input.companyId,
+      kind: "sales",
+      term: input.term,
+      starts_on: input.startDate,
+      runs_until: input.term === "one-time" ? await runsUntil(trx, input.startDate) : null,
+      ...discountColumns(input.discount),
+      deal_id: input.dealId,
+      created_by: input.createdBy,
+    })
+    .returning("id")
+    .executeTakeFirstOrThrow();
+  await replaceLines(trx, id, input.lines);
+
+  const contract = await findContract(trx, id, input.currency, input.today);
+  if (contract === undefined) throw new Error("The new Contract could not be read back");
+  await recordChange(trx, {
+    record: { contractId: id },
+    kind: "created",
+    userId: input.createdBy,
+    changes: contractChanges(null, contract),
+  });
+  return contract;
 }
 
 /**
@@ -319,6 +360,7 @@ function contractRows(db: Db | Transaction<Database>) {
     .selectFrom("contracts as k")
     .innerJoin("companies as c", "c.id", "k.company_id")
     .innerJoin("users as creator", "creator.id", "k.created_by")
+    .leftJoin("deals as won", "won.id", "k.deal_id")
     .select([
       "k.id",
       "k.company_id",
@@ -330,6 +372,8 @@ function contractRows(db: Db | Transaction<Database>) {
       sql<string | null>`to_char(k.runs_until, 'YYYY-MM-DD')`.as("runs_until"),
       "k.discount_percent",
       "k.discount_amount",
+      "won.id as deal_id",
+      "won.title as deal_title",
       "creator.id as creator_id",
       "creator.display_name as creator_name",
       "creator.deactivated_at as creator_deactivated_at",
@@ -413,6 +457,10 @@ async function withDetails(
       term: row.term,
       ...dates,
       running: runs(dates, today),
+      deal:
+        row.deal_id === null || row.deal_title === null
+          ? null
+          : { id: row.deal_id, title: row.deal_title },
       lines: priced.lines,
       discount,
       currency,
