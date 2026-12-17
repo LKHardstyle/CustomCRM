@@ -3635,6 +3635,116 @@ describe("Deals", () => {
     });
   });
 
+  describe("winning", () => {
+    const wonAs = (item: Deal): Deal =>
+      deal({
+        ...item,
+        state: "won",
+        stage: null,
+        decided: { by: ada, at: "2026-12-09T14:00:00.000Z" },
+        version: item.version + 1,
+      });
+
+    async function openWinDialog(): Promise<HTMLElement> {
+      await userEvent
+        .setup()
+        .click(within(await listed("Licences for 2027")).getByRole("button", { name: "Win" }));
+      return screen.getByRole("dialog", { name: "Win this Deal?" });
+    }
+
+    it("lets an Admin win an open Deal into a one-time Contract starting on a day they choose", async () => {
+      const item = deal({ version: 3 });
+      mockCompany([item], {
+        [`POST /api/deals/${item.id}/win`]: () => Response.json(wonAs(item)),
+      });
+      await dealsTab();
+      const user = userEvent.setup();
+
+      const dialog = await openWinDialog();
+      expect(dialog.textContent).toContain("Licence × 2");
+      await user.selectOptions(within(dialog).getByLabelText("Term"), "One-time");
+      fireEvent.change(within(dialog).getByLabelText("Start date"), {
+        target: { value: "2026-12-15" },
+      });
+      expect(calls.some((c) => c.method === "POST")).toBe(false);
+      await user.click(within(dialog).getByRole("button", { name: "Win deal" }));
+
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(calls.find((c) => c.method === "POST")).toMatchObject({
+        path: `/api/deals/${item.id}/win`,
+        body: { version: 3, term: "one-time", startDate: "2026-12-15" },
+      });
+    });
+
+    it("wins into an ongoing Contract starting today unless told otherwise", async () => {
+      const item = deal({});
+      mockCompany([item], {
+        [`POST /api/deals/${item.id}/win`]: () => Response.json(wonAs(item)),
+      });
+      await dealsTab();
+
+      const dialog = await openWinDialog();
+      expect(within(dialog).getByLabelText<HTMLSelectElement>("Term").value).toBe("ongoing");
+      await userEvent.setup().click(within(dialog).getByRole("button", { name: "Win deal" }));
+
+      await vi.waitFor(() => {
+        expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+          version: 1,
+          term: "ongoing",
+        });
+      });
+    });
+
+    it("lets an Owner of the Company win it, and offers no Win to a Member who isn't one", async () => {
+      mockCompany([deal({})], {
+        "GET /api/auth/me": () =>
+          Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])),
+      });
+      await dealsTab();
+      expect(
+        within(await listed("Licences for 2027")).getByRole("button", { name: "Win" }),
+      ).toBeDefined();
+      cleanup();
+
+      mockCompany([deal({})], {
+        "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
+      });
+      await dealsTab();
+      const item = await listed("Licences for 2027");
+      expect(within(item).getByRole("button", { name: "Edit" })).toBeDefined();
+      expect(within(item).queryByRole("button", { name: "Win" })).toBeNull();
+    });
+
+    it("tells someone the API refuses to ask an Owner", async () => {
+      const item = deal({});
+      mockCompany([item], {
+        [`POST /api/deals/${item.id}/win`]: () => problem("cannot-decide-deal"),
+      });
+      await dealsTab();
+
+      const dialog = await openWinDialog();
+      await userEvent.setup().click(within(dialog).getByRole("button", { name: "Win deal" }));
+
+      expect(
+        await within(dialog).findByText(
+          `Only an Owner of ${COMPANY.name} or an Admin can win its Deals. Ask an Owner.`,
+        ),
+      ).toBeDefined();
+    });
+
+    it("shows a won Deal as won, with neither Edit, Win nor Lose", async () => {
+      mockCompany([wonAs(deal({}))]);
+      await dealsTab();
+      const item = await listed("Licences for 2027");
+      expect(item.textContent).toContain("Won by Ada Lovelace on 9 Dec 2026");
+      for (const name of ["Edit", "Win", "Lose"]) {
+        expect(within(item).queryByRole("button", { name })).toBeNull();
+      }
+    });
+  });
+
   describe("the Pipeline page", () => {
     const GLOBEX = { id: "55555555-5555-4555-8555-555555555555", name: "Globex" };
     const pipeline = (items: Deal[], counts: [number, number][]): DealPipeline => ({
@@ -3773,6 +3883,7 @@ describe("Contracts", () => {
     endDate: null,
     runsUntil: null,
     running: true,
+    deal: null,
     lines: [
       {
         product: { id: LICENCE.id, name: "Licence", retired: false },
@@ -3992,6 +4103,40 @@ describe("Contracts", () => {
     const item = await listed("Ongoing sales Contract from 1 Mar 2025");
     expect(within(item).getByRole("button", { name: "Edit" })).toBeDefined();
     expect(screen.getByRole("button", { name: "Enter contract" })).toBeDefined();
+  });
+
+  it("names the Deal a Contract was won from, and shows that Deal's History", async () => {
+    const dealId = "77777777-7777-4777-8777-777777777771";
+    const item = contract({ deal: { id: dealId, title: "Licences for 2027" } });
+    mockCompany([item], {
+      [`GET /api/deals/${dealId}/history`]: () =>
+        Response.json({
+          startsAt: "2026-12-01T00:00:00.000Z",
+          total: 1,
+          companyNames: {},
+          items: [
+            {
+              id: crypto.randomUUID(),
+              kind: "edited",
+              at: "2026-12-09T10:00:00.000Z",
+              author: ada,
+              changes: [{ field: "state", old: "open", new: "won" }],
+              note: null,
+              alongWithCompany: null,
+              contactPersons: [],
+              cause: null,
+            },
+          ],
+        } satisfies HistoryPage),
+    });
+    await contractsTab();
+    const listedItem = await listed("Ongoing sales Contract from 1 Mar 2025");
+    expect(listedItem.textContent).toContain("Won from the Deal Licences for 2027");
+
+    await userEvent.setup().click(within(listedItem).getByRole("button", { name: "Deal history" }));
+
+    const rows = (await within(listedItem).findAllByRole("row")).map((row) => row.textContent);
+    expect(rows).toContain("StateOpenWon");
   });
 
   it("shows a Contract's History, with dates, terms and Discounts in words", async () => {

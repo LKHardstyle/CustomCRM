@@ -101,7 +101,8 @@ function status(contract: Contract): string {
 
 /**
  * One Contract: its term and start date, whether it runs, until when, its lines and what it is
- * worth. One that hasn't ended can be edited by those who may. Its History is shown on request.
+ * worth, and the Deal it was won from. One that hasn't ended can be edited by those who may. Its
+ * History, and that Deal's, are shown on request.
  */
 function ContractItem({
   contract,
@@ -114,7 +115,9 @@ function ContractItem({
 }): ReactElement {
   const [editing, setEditing] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [showDealHistory, setShowDealHistory] = useState(false);
   const historyId = useId();
+  const dealHistoryId = useId();
 
   return (
     <li className="card">
@@ -128,6 +131,7 @@ function ContractItem({
           </>
         )}
       </p>
+      {contract.deal === null ? null : <p>Won from the Deal {contract.deal.title}</p>}
       {contract.lines.length === 0 ? null : (
         <p>
           {(contract.kind === "sales"
@@ -162,6 +166,19 @@ function ContractItem({
         >
           History
         </button>
+        {contract.deal === null ? null : (
+          <button
+            type="button"
+            className="secondary"
+            aria-expanded={showDealHistory}
+            aria-controls={dealHistoryId}
+            onClick={() => {
+              setShowDealHistory((shown) => !shown);
+            }}
+          >
+            Deal history
+          </button>
+        )}
       </div>
       {editing ? (
         <ContractDialog
@@ -175,6 +192,13 @@ function ContractItem({
       <div id={historyId}>
         {showHistory ? <HistoryList contractId={contract.id} currency={contract.currency} /> : null}
       </div>
+      {contract.deal === null ? null : (
+        <div id={dealHistoryId}>
+          {showDealHistory ? (
+            <HistoryList dealId={contract.deal.id} currency={contract.currency} />
+          ) : null}
+        </div>
+      )}
     </li>
   );
 }

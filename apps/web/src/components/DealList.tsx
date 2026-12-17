@@ -12,6 +12,7 @@ import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryList } from "./HistoryList.tsx";
 import { userName } from "./InteractionDialog.tsx";
 import { LoseDealDialog } from "./LoseDealDialog.tsx";
+import { WinDealDialog } from "./WinDealDialog.tsx";
 
 /** A Company's Deals, newest first, with a button to open one. */
 export function DealList({ company }: { company: { id: string; name: string } }): ReactElement {
@@ -80,7 +81,7 @@ export function DealList({ company }: { company: { id: string; name: string } })
 
 /**
  * One Deal: its title, where it stands, when it is expected to close, who it is for and what it
- * is worth. An open one can be edited, and lost by the Company's Owners and Admins; a won or lost
+ * is worth. An open one can be edited, and won or lost by the Company's Owners and Admins; a won or lost
  * one says who decided it and when. Its History is shown on request.
  */
 function DealItem({
@@ -91,6 +92,7 @@ function DealItem({
   company: { id: string; name: string };
 }): ReactElement {
   const [editing, setEditing] = useState(false);
+  const [winning, setWinning] = useState(false);
   const [losing, setLosing] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const historyId = useId();
@@ -122,15 +124,26 @@ function DealItem({
           </button>
         ) : null}
         {open && mayDecide ? (
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              setLosing(true);
-            }}
-          >
-            Lose
-          </button>
+          <>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setWinning(true);
+              }}
+            >
+              Win
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setLosing(true);
+              }}
+            >
+              Lose
+            </button>
+          </>
         ) : null}
         <button
           type="button"
@@ -150,6 +163,14 @@ function DealItem({
           editing={deal}
           onClose={() => {
             setEditing(false);
+          }}
+        />
+      ) : null}
+      {winning ? (
+        <WinDealDialog
+          deal={deal}
+          onClose={() => {
+            setWinning(false);
           }}
         />
       ) : null}

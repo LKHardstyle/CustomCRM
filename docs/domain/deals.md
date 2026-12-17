@@ -1,6 +1,6 @@
 # Deals
 
-A **Deal** is an attempt by the Team to sell one or more **Products** to exactly one **Company**. While it is **open** it stands in a **Stage** of the pipeline; it ends **won** or **lost** as a whole. See `GLOSSARY.md` for the terms, [catalogue.md](catalogue.md) for Products and Stages, and #81 for the whole of Deals and Contracts. Winning and archiving come with later tickets.
+A **Deal** is an attempt by the Team to sell one or more **Products** to exactly one **Company**. While it is **open** it stands in a **Stage** of the pipeline; it ends **won** or **lost** as a whole. See `GLOSSARY.md` for the terms, [catalogue.md](catalogue.md) for Products and Stages, and #81 for the whole of Deals and Contracts. Archiving comes with a later ticket.
 
 ## Rules
 
@@ -35,6 +35,16 @@ A **Deal** is an attempt by the Team to sell one or more **Products** to exactly
 - An edit is checked as opening is, except that Users and Products already on the Deal may stay though they have since been Deactivated or retired. They are shown marked as such (`deactivated`, `retired`).
 - A Stage an open Deal stands in can't be removed (`409`, `cannot-remove-stage`): the Deal refers to it with `on delete restrict`.
 
+## Winning
+
+- Only an **Admin** or a current **Owner** of the Deal's Company wins an open Deal (`POST /api/deals/:id/win`), as a whole, checked in the same transaction (ADR 0006). It takes `version`, `term` (`ongoing` or `one-time`) and an optional `startDate` (a calendar day; the server's today, its UTC day, if left out). Anyone else gets `403` (`cannot-decide-deal`).
+- A Deal is won as a whole. Users first remove the lines the Company didn't take (`PATCH`), then win it. A Deal with no lines is `400` at `/lines`; the API never lets a Deal lose its last line, so this is a safeguard rather than something a client meets.
+- In one transaction, winning:
+  - marks the Deal won: it leaves its Stage (`stage: null`) and says who won it and when (`decided: { by, at }`);
+  - creates a **sales Contract** with the Deal's lines, their quantities and the prices they kept (a Product repriced or retired since changes nothing), and its Discount, of the `term` asked for and starting on `startDate`, linked to the Deal (`deal: { id, title }` on the Contract; see [contracts.md](contracts.md)). It is created by the User who won the Deal;
+  - recomputes the Company's Relationships with the Deal as the cause.
+- The `403`, `409` (`deal-decided`, then `stale-version`) and `404` rules are those of losing, below.
+
 ## Losing
 
 - Only an **Admin** or a current **Owner** of the Deal's Company loses an open Deal (`POST /api/deals/:id/lose`, with `version`), checked in the same transaction (ADR 0006). Anyone else, even a User the Deal is for, gets `403` (`cannot-decide-deal`), and the web app tells them to ask an Owner.
@@ -47,6 +57,7 @@ A **Deal** is an attempt by the Team to sell one or more **Products** to exactly
 A Company's **Relationships** start to follow from its Deals (ADR 0007). The Relationships module recomputes them, in the transaction that changes a Deal, with that Deal as the **cause** and the User who changed it as the author.
 
 - Opening a Deal makes its Company a **Prospect** if it has never had a sales Contract (see [contracts.md](contracts.md#relationships)). Any other sales Relationship set by hand (Customer, Former customer) is replaced. A Company that has had a sales Contract stays a Customer or Former customer.
+- Winning a Deal makes its Company a **Customer** while the new Contract runs: a Prospect becomes a Customer, and so does a Former customer whose win-back Deal is won. A Contract starting later counts for nothing until that day, so a Prospect whose Deal is won into one has no sales Relationship until then (the expiry sweep brings it up to date on the day).
 - Losing a Deal recomputes them: a Prospect whose last open Deal is lost has no sales Relationship left, while one with another open Deal stays a Prospect.
 - A group in which a Company has no Deal or Contract keeps its Relationships as they were set by hand: today the supplier group (Supplier, Former supplier) and Partner always do, as does the sales group of a Company without a Deal or sales Contract.
 - Each Relationship is **set by hand** or **follows from records**. Every Relationship there was before Deals came through set by hand. Company responses list those still set by hand as `relationshipsSetByHand`; the web app doesn't show it yet. A Prospect set by hand that a Deal then makes a Prospect follows from records from then on, with no History entry, since nothing about its value changed.
@@ -60,7 +71,7 @@ Each Deal has its own **History**, newest first (`GET /api/deals/:id/history`, `
 - Opening it is a `created` entry by the User who opened it, listing `title`, `expectedCloseDate`, `stage` (by name), `discount` if it has one, and each User and line.
 - Each edit that changes something is an `edited` entry by the User who made it, with each changed field's old and new value: `title`, `expectedCloseDate`, `stage` (by its name at the time) and `discount` (`12.5%` for a percentage, the amount in the minor unit such as `500` for an amount).
 - Each User added or removed is a change of its own (`users`), by name as it was then. So is each line added, removed or given another quantity (`lines`), written as `Licence × 2.5`: a removed one as the old value, an added one as the new, and a changed one as both.
-- Losing it is an `edited` entry by the User who lost it, with `state` from `open` to `lost` and `stage` from its name to nothing.
+- Winning or losing it is an `edited` entry by the User who decided it, with `state` from `open` to `won` or `lost` and `stage` from its name to nothing. The Contract won from it has its own History, starting with a `created` entry by the same User.
 - As for every History, nobody can change or remove an entry once it is written (ADR 0005).
 
 ## Lists
@@ -74,7 +85,7 @@ Each Deal has its own **History**, newest first (`GET /api/deals/:id/history`, `
 - The **Pipeline** page, in the navigation, shows the open Deals in a column per Stage, each with its count and total, and each Deal with its Company, expected close date, Users and total. **My Deals** narrows it to the signed-in User's Deals. Below, **Won and lost** lists the decided Deals, most recent first.
 - The Company page has a **Deals** tab listing the Company's Deals, each with its title, Stage, expected close date, Users and total, and **Open deal**.
 - The Deal form asks for the title, the expected close date, the Stage, the Users, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount (none, a percentage or an amount). It shows the subtotal, the Discount and the total as the User types, worked out as the API does.
-- A Company's Owners and Admins see **Lose** on each open Deal, which asks for confirmation. Nobody else sees it; if the API refuses anyway, the web app says to ask an Owner. A won or lost Deal shows neither Edit nor Lose.
+- A Company's Owners and Admins see **Win** and **Lose** on each open Deal. **Win** asks whether the Contract is ongoing or one-time and for its start date (today unless changed), and reminds them to remove the lines the Company didn't take first; **Lose** asks for confirmation. Nobody else sees either; if the API refuses anyway, the web app says to ask an Owner. A won or lost Deal shows neither Edit, Win nor Lose.
 - **Edit** opens the same form on an open Deal, with retired Products and Deactivated Users already on it kept and marked. **History** shows the Deal's History, the Discount amount in the currency.
 
 ## API
@@ -88,6 +99,7 @@ Every route needs a signed-in User. The Role column is the lowest Role allowed; 
 | GET    | `/api/deals`               | Member | The pipeline, and won and lost Deals (`state`, `stageId`, `userId`, `limit`, `offset`) |
 | GET    | `/api/deals/:id`           | Member | One Deal, with its totals                                                              |
 | PATCH  | `/api/deals/:id`           | Member | Edit an open Deal or move it to another Stage (`version`)                              |
+| POST   | `/api/deals/:id/win`       | Member | Win an open Deal into a sales Contract (Owners and Admins, `version`, `term`)          |
 | POST   | `/api/deals/:id/lose`      | Member | Lose an open Deal (Owners and Admins, `version`)                                       |
 | GET    | `/api/deals/:id/history`   | Member | A Deal's History, newest first (`limit`, `offset`)                                     |
 
