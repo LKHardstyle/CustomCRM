@@ -1,0 +1,179 @@
+import type { Contract } from "@customcrm/shared";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { useId, useState, type ReactElement } from "react";
+import { api } from "../api.ts";
+import { contractHeading } from "../contracts.ts";
+import { formatDueDate } from "../follow-ups.ts";
+import { formatPrice } from "../money.ts";
+import { nextOffset, PAGE_SIZE } from "../paging.ts";
+import { useMayArchiveAt } from "../signedInUser.ts";
+import { ContractDialog } from "./ContractDialog.tsx";
+import { ErrorMessage } from "./ErrorMessage.tsx";
+import { HistoryList } from "./HistoryList.tsx";
+
+/**
+ * A Company's Contracts, running and ended, newest start date first. Its Owners and Admins enter
+ * and edit them (the same rule the API enforces, ADR 0006); everyone else reads them.
+ */
+export function ContractList({ company }: { company: { id: string; name: string } }): ReactElement {
+  const [entering, setEntering] = useState(false);
+  const mayChange = useMayArchiveAt(company.id);
+  const contracts = useInfiniteQuery({
+    queryKey: ["contracts", "company", company.id],
+    queryFn: ({ pageParam, signal }) =>
+      api.companyContracts(company.id, { limit: PAGE_SIZE, offset: pageParam }, signal),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
+  });
+
+  return (
+    <section>
+      <header className="page-header">
+        <h2>Contracts</h2>
+        {mayChange ? (
+          <button
+            type="button"
+            onClick={() => {
+              setEntering(true);
+            }}
+          >
+            Enter contract
+          </button>
+        ) : null}
+      </header>
+      {mayChange ? null : (
+        <p className="muted">
+          Only this Company&apos;s Owners and Admins can enter and change its Contracts.
+        </p>
+      )}
+      {entering ? (
+        <ContractDialog
+          company={company}
+          onClose={() => {
+            setEntering(false);
+          }}
+        />
+      ) : null}
+      {contracts.isPending ? <p>Loading…</p> : null}
+      <ErrorMessage message={contracts.isError ? "Could not load Contracts." : undefined} />
+      {contracts.data === undefined ? null : (
+        <>
+          {contracts.data.pages[0]?.total === 0 ? (
+            <p className="muted">No Contracts yet.</p>
+          ) : (
+            <ol className="contracts">
+              {contracts.data.pages
+                .flatMap((page) => page.items)
+                .map((contract) => (
+                  <ContractItem
+                    key={contract.id}
+                    contract={contract}
+                    company={company}
+                    mayChange={mayChange}
+                  />
+                ))}
+            </ol>
+          )}
+          {contracts.hasNextPage ? (
+            <button
+              type="button"
+              className="secondary"
+              disabled={contracts.isFetchingNextPage}
+              onClick={() => {
+                void contracts.fetchNextPage();
+              }}
+            >
+              Show more
+            </button>
+          ) : null}
+        </>
+      )}
+    </section>
+  );
+}
+
+/** Whether it runs, has ended, or doesn't run (not started yet, or a one-time one run out). */
+function status(contract: Contract): string {
+  if (contract.running) return "Running";
+  if (contract.endDate !== null) return `Ended ${formatDueDate(contract.endDate)}`;
+  return "Not running";
+}
+
+/**
+ * One Contract: its term and start date, whether it runs, until when, its lines and what it is
+ * worth. One that hasn't ended can be edited by those who may. Its History is shown on request.
+ */
+function ContractItem({
+  contract,
+  company,
+  mayChange,
+}: {
+  contract: Contract;
+  company: { id: string; name: string };
+  mayChange: boolean;
+}): ReactElement {
+  const [editing, setEditing] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const historyId = useId();
+
+  return (
+    <li className="card">
+      <h3>{contractHeading(contract)}</h3>
+      <p>
+        {status(contract)}
+        {contract.runsUntil === null ? null : (
+          <>
+            {" · runs until "}
+            <time dateTime={contract.runsUntil}>{formatDueDate(contract.runsUntil)}</time>
+          </>
+        )}
+      </p>
+      {contract.lines.length === 0 ? null : (
+        <p>
+          {contract.lines
+            .map((line) => `${line.product.name} × ${String(line.quantity)}`)
+            .join(", ")}
+        </p>
+      )}
+      <p>
+        <strong>{formatPrice(contract.total, contract.currency)}</strong>
+      </p>
+      <div className="actions">
+        {mayChange && contract.endDate === null ? (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setEditing(true);
+            }}
+          >
+            Edit
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="secondary"
+          aria-expanded={showHistory}
+          aria-controls={historyId}
+          onClick={() => {
+            setShowHistory((shown) => !shown);
+          }}
+        >
+          History
+        </button>
+      </div>
+      {editing ? (
+        <ContractDialog
+          company={company}
+          editing={contract}
+          onClose={() => {
+            setEditing(false);
+          }}
+        />
+      ) : null}
+      <div id={historyId}>
+        {showHistory ? <HistoryList contractId={contract.id} currency={contract.currency} /> : null}
+      </div>
+    </li>
+  );
+}

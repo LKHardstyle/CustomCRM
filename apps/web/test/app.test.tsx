@@ -7,6 +7,8 @@ import {
   type ArchivedInteraction,
   type Company,
   type ContactPerson,
+  type Contract,
+  type ContractPage,
   type Deal,
   type DealPage,
   type DealPipeline,
@@ -3746,6 +3748,293 @@ describe("Deals", () => {
         calls.some((c) => c.path === "/api/deals" && c.search.includes("state=won&state=lost")),
       ).toBe(true);
     });
+  });
+});
+
+describe("Contracts", () => {
+  const LICENCE = { id: "99999999-9999-4999-8999-999999999991", name: "Licence", price: 49_900 };
+  const SUPPORT = {
+    id: "99999999-9999-4999-8999-999999999992",
+    name: "Support plan",
+    price: 12_000,
+  };
+  const ada = { id: ADA.id, displayName: ADA.displayName, deactivated: false };
+
+  const contract = (overrides: Partial<Contract>): Contract => ({
+    id: crypto.randomUUID(),
+    company: { id: COMPANY.id, name: COMPANY.name },
+    kind: "sales",
+    term: "ongoing",
+    startDate: "2025-03-01",
+    endDate: null,
+    runsUntil: null,
+    running: true,
+    lines: [
+      {
+        product: { id: LICENCE.id, name: "Licence", retired: false },
+        quantity: 2,
+        price: 49_900,
+        amount: 99_800,
+      },
+    ],
+    discount: null,
+    currency: "EUR",
+    subtotal: 99_800,
+    discountAmount: 0,
+    total: 99_800,
+    createdBy: ada,
+    createdAt: "2026-12-02T09:05:00.000Z",
+    updatedAt: "2026-12-02T09:05:00.000Z",
+    version: 1,
+    ...overrides,
+  });
+
+  function mockCompany(
+    contracts: Contract[],
+    handlers: Record<string, Handler> = {},
+    me: Response = Response.json(session()),
+  ): void {
+    mockApi({
+      "GET /api/auth/me": () => me.clone(),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
+      [`GET /api/companies/${COMPANY.id}/contracts`]: () =>
+        Response.json({ items: contracts, total: contracts.length } satisfies ContractPage),
+      "GET /api/products": () =>
+        Response.json({
+          currency: "EUR",
+          items: [LICENCE, SUPPORT].map((p) => ({ ...p, retired: false, version: 1 })),
+        }),
+      ...handlers,
+    });
+  }
+
+  /** Opens the Company's Contracts tab. */
+  async function contractsTab(): Promise<void> {
+    renderAt(`/companies/${COMPANY.id}`);
+    await userEvent.setup().click(await screen.findByRole("tab", { name: "Contracts" }));
+  }
+
+  /** The listed Contract whose heading this is. */
+  const listed = async (heading: string): Promise<HTMLElement> => {
+    const found = await screen.findByRole("heading", { name: heading });
+    const item = found.closest("li");
+    if (item === null) throw new Error(`${heading} is not listed`);
+    return item;
+  };
+
+  it("lists a Company's Contracts, running and ended, with their dates, lines and totals", async () => {
+    mockCompany([
+      contract({
+        term: "one-time",
+        startDate: "2026-08-31",
+        runsUntil: "2027-02-27",
+        discount: { kind: "percent", value: 10 },
+        discountAmount: 9_980,
+        total: 89_820,
+      }),
+      contract({
+        startDate: "2024-01-15",
+        endDate: "2026-06-30",
+        running: false,
+        lines: [],
+        subtotal: 0,
+        total: 0,
+      }),
+    ]);
+    await contractsTab();
+
+    const once = await listed("One-time sales Contract from 31 Aug 2026");
+    expect(once.textContent).toContain("Running");
+    expect(once.textContent).toContain("runs until 27 Feb 2027");
+    expect(once.textContent).toContain("Licence × 2");
+    expect(within(once).getByText("€898.20")).toBeDefined();
+
+    const ended = await listed("Ongoing sales Contract from 15 Jan 2024");
+    expect(ended.textContent).toContain("Ended 30 Jun 2026");
+    expect(within(ended).getByText("€0.00")).toBeDefined();
+    // An ended Contract can't be changed.
+    expect(within(ended).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(within(once).getByRole("button", { name: "Edit" })).toBeDefined();
+  });
+
+  it("says when a Company has no Contracts", async () => {
+    mockCompany([]);
+    await contractsTab();
+    expect(await screen.findByText("No Contracts yet.")).toBeDefined();
+  });
+
+  it("enters a one-time sales Contract with a Discount, showing the total as the User types", async () => {
+    mockCompany([], {
+      [`POST /api/companies/${COMPANY.id}/contracts`]: () =>
+        Response.json(contract({}), { status: 201 }),
+    });
+    await contractsTab();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Enter contract" }));
+    const dialog = screen.getByRole("dialog", { name: "Enter contract" });
+
+    await user.click(within(dialog).getByRole("button", { name: "Enter contract" }));
+    expect(within(dialog).getByText("Choose the day it started.")).toBeDefined();
+    expect(within(dialog).getByText("Choose a Product.")).toBeDefined();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+
+    await user.selectOptions(within(dialog).getByLabelText("Term"), "One-time");
+    fireEvent.change(within(dialog).getByLabelText("Start date *"), {
+      target: { value: "2026-08-31" },
+    });
+    await within(dialog).findByRole("option", { name: "Licence (€499.00)" });
+    await user.selectOptions(within(dialog).getByLabelText("Product 1"), "Licence (€499.00)");
+    await user.clear(within(dialog).getByLabelText("Quantity 1"));
+    await user.type(within(dialog).getByLabelText("Quantity 1"), "2");
+    await user.selectOptions(within(dialog).getByLabelText("Discount"), "Percentage");
+    await user.type(within(dialog).getByLabelText("Discount %"), "10");
+    const totals = within(dialog).getByRole("group", { name: "Total" });
+    expect(totals.textContent).toContain("Subtotal€998.00");
+    expect(totals.textContent).toContain("Total€898.20");
+
+    await user.click(within(dialog).getByRole("button", { name: "Enter contract" }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+      kind: "sales",
+      term: "one-time",
+      startDate: "2026-08-31",
+      lines: [{ productId: LICENCE.id, quantity: 2 }],
+      discount: { kind: "percent", value: 10 },
+    });
+  });
+
+  it("ends an ongoing Contract by removing its last line, telling the User so", async () => {
+    const running = contract({ version: 3 });
+    mockCompany([running], {
+      [`PATCH /api/contracts/${running.id}`]: () =>
+        Response.json(contract({ version: 4, endDate: "2026-12-09", running: false })),
+    });
+    await contractsTab();
+    const user = userEvent.setup();
+    await user.click(
+      within(await listed("Ongoing sales Contract from 1 Mar 2025")).getByRole("button", {
+        name: "Edit",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Edit Contract" });
+    // The term is never changed.
+    expect(within(dialog).queryByLabelText("Term")).toBeNull();
+    expect(within(dialog).getByLabelText<HTMLInputElement>("Start date *").value).toBe(
+      "2025-03-01",
+    );
+
+    await user.click(within(dialog).getByRole("button", { name: "Remove line 1" }));
+    expect(
+      within(dialog).getByText("Saving with no Products ends this Contract today."),
+    ).toBeDefined();
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({
+      version: 3,
+      startDate: "2025-03-01",
+      lines: [],
+      discount: null,
+    });
+  });
+
+  it("keeps a one-time Contract's last line", async () => {
+    const once = contract({ term: "one-time", runsUntil: "2026-02-28" });
+    mockCompany([once]);
+    await contractsTab();
+    const user = userEvent.setup();
+    await user.click(
+      within(await listed("One-time sales Contract from 1 Mar 2025")).getByRole("button", {
+        name: "Edit",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Edit Contract" });
+    await user.click(within(dialog).getByRole("button", { name: "Remove line 1" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    expect(
+      within(dialog).getByText("A one-time Contract keeps at least one Product."),
+    ).toBeDefined();
+    expect(calls.some((c) => c.method === "PATCH")).toBe(false);
+  });
+
+  it("shows a Member who doesn't own the Company its Contracts, read-only", async () => {
+    mockCompany([contract({})], {}, Response.json(session({ ...ADA, role: "member" })));
+    await contractsTab();
+
+    const item = await listed("Ongoing sales Contract from 1 Mar 2025");
+    expect(within(item).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(within(item).getByRole("button", { name: "History" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Enter contract" })).toBeNull();
+    expect(
+      screen.getByText("Only this Company's Owners and Admins can enter and change its Contracts."),
+    ).toBeDefined();
+  });
+
+  it("lets a Member who owns the Company enter and edit them", async () => {
+    mockCompany(
+      [contract({})],
+      {},
+      Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])),
+    );
+    await contractsTab();
+
+    const item = await listed("Ongoing sales Contract from 1 Mar 2025");
+    expect(within(item).getByRole("button", { name: "Edit" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Enter contract" })).toBeDefined();
+  });
+
+  it("shows a Contract's History, with dates, terms and Discounts in words", async () => {
+    const item = contract({});
+    mockCompany([item], {
+      [`GET /api/contracts/${item.id}/history`]: () =>
+        Response.json({
+          startsAt: "2026-12-01T00:00:00.000Z",
+          total: 1,
+          companyNames: {},
+          items: [
+            {
+              id: crypto.randomUUID(),
+              kind: "created",
+              at: "2026-12-09T10:00:00.000Z",
+              author: ada,
+              changes: [
+                { field: "kind", old: null, new: "sales" },
+                { field: "term", old: null, new: "one-time" },
+                { field: "startDate", old: null, new: "2026-08-31" },
+                { field: "runsUntil", old: null, new: "2027-02-27" },
+                { field: "discount", old: null, new: "500" },
+                { field: "lines", old: null, new: "Licence × 2" },
+              ],
+              note: null,
+              alongWithCompany: null,
+              contactPersons: [],
+              cause: null,
+            },
+          ],
+        } satisfies HistoryPage),
+    });
+    await contractsTab();
+    const user = userEvent.setup();
+    await user.click(
+      within(await listed("Ongoing sales Contract from 1 Mar 2025")).getByRole("button", {
+        name: "History",
+      }),
+    );
+
+    const rows = (await screen.findAllByRole("row")).map((row) => row.textContent);
+    expect(rows).toContain("Kind–Sales");
+    expect(rows).toContain("Term–One-time");
+    expect(rows).toContain("Start date–31 Aug 2026");
+    expect(rows).toContain("Runs until–27 Feb 2027");
+    expect(rows).toContain("Discount–€5.00");
+    expect(rows).toContain("Product–Licence × 2");
   });
 });
 

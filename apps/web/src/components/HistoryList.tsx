@@ -6,6 +6,7 @@ import {
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { api } from "../api.ts";
+import { contractFieldValue } from "../contracts.ts";
 import { dealFieldValue } from "../deals.ts";
 import { followUpFieldValue } from "../follow-ups.ts";
 import { interactionFieldValue } from "../interactions.ts";
@@ -14,7 +15,7 @@ import { relationshipLabel } from "../relationships.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 
 /** Whose History it is. */
-type RecordKind = "company" | "contact-person" | "interaction" | "follow-up" | "deal";
+type RecordKind = "company" | "contact-person" | "interaction" | "follow-up" | "deal" | "contract";
 
 /**
  * How History names and shows each field of each kind of record, as the forms label them. Kept
@@ -24,7 +25,7 @@ const FIELDS: Record<
   RecordKind,
   {
     labels: Readonly<Record<string, string>>;
-    /** `currency`: the one a Deal's amounts are in. */
+    /** `currency`: the one a Deal's or Contract's amounts are in. */
     value: (field: string, text: string, currency: string) => string | undefined;
   }
 > = {
@@ -96,6 +97,19 @@ const FIELDS: Record<
     },
     value: dealFieldValue,
   },
+  contract: {
+    // Each line added, removed or changed is a change of its own.
+    labels: {
+      kind: "Kind",
+      term: "Term",
+      startDate: "Start date",
+      runsUntil: "Runs until",
+      endDate: "End date",
+      discount: "Discount",
+      lines: "Product",
+    },
+    value: contractFieldValue,
+  },
 };
 
 const KIND_LABELS: Record<HistoryKind, string> = {
@@ -110,8 +124,9 @@ const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long" });
 const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
 /**
- * The History of a Company, a Contact person, an Interaction, a Follow-up or a Deal, newest first,
- * with older changes on request. A Deal's comes with the currency its amounts are in.
+ * The History of a Company, a Contact person, an Interaction, a Follow-up, a Deal or a Contract,
+ * newest first, with older changes on request. A Deal's or Contract's comes with the currency its
+ * amounts are in.
  */
 export function HistoryList(
   props:
@@ -119,7 +134,8 @@ export function HistoryList(
     | { contactPersonId: string }
     | { interactionId: string }
     | { followUpId: string }
-    | { dealId: string; currency: string },
+    | { dealId: string; currency: string }
+    | { contractId: string; currency: string },
 ): ReactElement {
   const [of, id]: [RecordKind, string] =
     "companyId" in props
@@ -130,7 +146,9 @@ export function HistoryList(
           ? ["interaction", props.interactionId]
           : "followUpId" in props
             ? ["follow-up", props.followUpId]
-            : ["deal", props.dealId];
+            : "dealId" in props
+              ? ["deal", props.dealId]
+              : ["contract", props.contractId];
   const currency = "currency" in props ? props.currency : "";
   const history = useInfiniteQuery({
     queryKey: ["history", of, id],
@@ -147,6 +165,8 @@ export function HistoryList(
           return api.followUpHistory(id, params, signal);
         case "deal":
           return api.dealHistory(id, params, signal);
+        case "contract":
+          return api.contractHistory(id, params, signal);
       }
     },
     initialPageParam: 0,

@@ -1,0 +1,37 @@
+import type { Contract, ContractTerm } from "@customcrm/shared";
+import { dealFieldValue } from "./deals.ts";
+import { formatDueDate } from "./follow-ups.ts";
+
+/* Contracts as the web app shows them. */
+
+export const TERM_LABELS: Record<ContractTerm, string> = {
+  ongoing: "Ongoing",
+  "one-time": "One-time",
+};
+
+/** "Ongoing sales Contract from 1 Mar 2025": a Contract as its list names it. */
+export function contractHeading(contract: Contract): string {
+  return `${TERM_LABELS[contract.term]} sales Contract from ${formatDueDate(contract.startDate)}`;
+}
+
+/** A value of a Contract's field as History stores it, in words; undefined for others. */
+export function contractFieldValue(
+  field: string,
+  text: string,
+  currency: string,
+): string | undefined {
+  switch (field) {
+    case "kind":
+      return text === "sales" ? "Sales" : undefined;
+    case "term":
+      return text === "ongoing" || text === "one-time" ? TERM_LABELS[text] : undefined;
+    case "startDate":
+    case "runsUntil":
+    case "endDate":
+      return formatDueDate(text);
+    case "discount":
+      return dealFieldValue(field, text, currency);
+    default:
+      return undefined;
+  }
+}

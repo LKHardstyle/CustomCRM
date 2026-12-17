@@ -1,4 +1,5 @@
 import type {
+  ContractTerm,
   DealState,
   HistoryChange,
   HistoryKind,
@@ -54,7 +55,7 @@ export interface ContactPersonsTable {
 
 /**
  * Mirrors migrations/0004_history.sql, 0006_history_notes.sql, 0008_interaction_history.sql,
- * 0013_follow_ups.sql and 0015_deals.sql.
+ * 0013_follow_ups.sql, 0015_deals.sql and 0016_contracts.sql.
  * Rows are never updated or deleted (ADR 0005). Exactly one of the record ids is set.
  */
 export interface HistoryEntriesTable {
@@ -64,6 +65,7 @@ export interface HistoryEntriesTable {
   interaction_id: string | null;
   follow_up_id: string | null;
   deal_id: string | null;
+  contract_id: string | null;
   kind: HistoryKind;
   user_id: string;
   seq: Generated<string>;
@@ -75,6 +77,8 @@ export interface HistoryEntriesTable {
   note: string | null;
   /** On a Company's entry: the Deal whose change changed its Relationships. */
   cause_deal_id: string | null;
+  /** On a Company's entry: the Contract whose change changed its Relationships. */
+  cause_contract_id: string | null;
 }
 
 /** Mirrors migrations/0007_interactions.sql, 0009_unanswered.sql and 0010_archived_interactions.sql. */
@@ -240,8 +244,44 @@ export interface DealLinesTable {
   price: number;
 }
 
+/** Mirrors migrations/0016_contracts.sql. */
+export interface ContractsTable {
+  id: Generated<string>;
+  company_id: string;
+  kind: "sales" | "supplier" | "partnership";
+  /** Sales and supplier Contracts only. */
+  term: ContractTerm | null;
+  /** Calendar days; read back as `YYYY-MM-DD` text, never as a Date. */
+  starts_on: ColumnType<string, string, string>;
+  ends_on: ColumnType<string | null, string | null | undefined, string | null>;
+  runs_until: ColumnType<string | null, string | null | undefined, string | null>;
+  /** numeric(5, 2): read back as text. */
+  discount_percent: ColumnType<string | null, string | null, string | null>;
+  discount_amount: number | null;
+  about: ColumnType<string | null, string | null | undefined, string | null>;
+  accomplishes: ColumnType<string | null, string | null | undefined, string | null>;
+  deal_id: ColumnType<string | null, string | null | undefined, string | null>;
+  created_by: string;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+  version: Generated<number>;
+}
+
+export interface ContractLinesTable {
+  contract_id: string;
+  product_id: string | null;
+  /** Supplier Contracts only, which come with a later ticket. */
+  supply_id: ColumnType<string | null, string | null | undefined, string | null>;
+  position: number;
+  /** numeric(12, 3): read back as text. */
+  quantity: ColumnType<string, string, string>;
+  price: number;
+}
+
 export interface Database {
   companies: CompaniesTable;
+  contracts: ContractsTable;
+  contract_lines: ContractLinesTable;
   deals: DealsTable;
   deal_lines: DealLinesTable;
   deal_users: DealUsersTable;

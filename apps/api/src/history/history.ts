@@ -1,4 +1,5 @@
 import type {
+  HistoryCause,
   HistoryChange,
   HistoryEntry,
   HistoryKind,
@@ -20,7 +21,8 @@ export type HistoryRecord =
   | { contactPersonId: string }
   | { interactionId: string }
   | { followUpId: string }
-  | { dealId: string };
+  | { dealId: string }
+  | { contractId: string };
 
 /** The record's id in each of the History table's record columns: one set, the others null. */
 function recordColumns(record: HistoryRecord): {
@@ -29,6 +31,7 @@ function recordColumns(record: HistoryRecord): {
   interaction_id: string | null;
   follow_up_id: string | null;
   deal_id: string | null;
+  contract_id: string | null;
 } {
   return {
     company_id: "companyId" in record ? record.companyId : null,
@@ -36,6 +39,7 @@ function recordColumns(record: HistoryRecord): {
     interaction_id: "interactionId" in record ? record.interactionId : null,
     follow_up_id: "followUpId" in record ? record.followUpId : null,
     deal_id: "dealId" in record ? record.dealId : null,
+    contract_id: "contractId" in record ? record.contractId : null,
   };
 }
 
@@ -44,6 +48,7 @@ function historyMigration(record: HistoryRecord): string {
   if ("interactionId" in record) return "0008_interaction_history.sql";
   if ("followUpId" in record) return "0013_follow_ups.sql";
   if ("dealId" in record) return "0015_deals.sql";
+  if ("contractId" in record) return "0016_contracts.sql";
   return "0004_history.sql";
 }
 
@@ -76,11 +81,8 @@ export async function recordChange(
     cascadedFrom?: string;
     /** An Admin's note on an archive or restore. A cascaded entry shows its parent's instead. */
     note?: string | null | undefined;
-    /**
-     * On a Company's entry: the Deal whose change changed its Relationships. Contracts, the other
-     * kind of cause, don't exist yet.
-     */
-    cause?: { kind: "deal"; id: string } | undefined;
+    /** On a Company's entry: the Deal or Contract whose change changed its Relationships. */
+    cause?: HistoryCause | undefined;
   },
 ): Promise<string> {
   const row = await trx
@@ -92,7 +94,8 @@ export async function recordChange(
       changes: JSON.stringify(entry.changes),
       cascaded_from: entry.cascadedFrom ?? null,
       note: entry.note ?? null,
-      cause_deal_id: entry.cause?.id ?? null,
+      cause_deal_id: entry.cause?.kind === "deal" ? entry.cause.id : null,
+      cause_contract_id: entry.cause?.kind === "contract" ? entry.cause.id : null,
     })
     .returning("id")
     .executeTakeFirstOrThrow();
@@ -138,7 +141,8 @@ export async function readHistory(
     }
     if ("interactionId" in record) return eb("h.interaction_id", "=", record.interactionId);
     if ("followUpId" in record) return eb("h.follow_up_id", "=", record.followUpId);
-    return eb("h.deal_id", "=", record.dealId);
+    if ("dealId" in record) return eb("h.deal_id", "=", record.dealId);
+    return eb("h.contract_id", "=", record.contractId);
   });
 
   const [rows, count, started] = await Promise.all([
@@ -152,6 +156,7 @@ export async function readHistory(
         "h.changes",
         "h.cascaded_from",
         "h.cause_deal_id",
+        "h.cause_contract_id",
         "parent.company_id as parent_company_id",
         // A cascaded entry shows the note of the Company's entry it was made along with.
         sql<string | null>`coalesce(h.note, parent.note)`.as("note"),
@@ -208,7 +213,12 @@ export async function readHistory(
     contactPersons: alongWith
       .filter((cp) => cp.cascaded_from === row.id)
       .map((cp) => ({ id: cp.id, firstName: cp.first_name, lastName: cp.last_name })),
-    cause: row.cause_deal_id === null ? null : { kind: "deal", id: row.cause_deal_id },
+    cause:
+      row.cause_deal_id !== null
+        ? { kind: "deal", id: row.cause_deal_id }
+        : row.cause_contract_id !== null
+          ? { kind: "contract", id: row.cause_contract_id }
+          : null,
   }));
 
   return {

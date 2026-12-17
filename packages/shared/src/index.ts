@@ -1,6 +1,7 @@
 export * from "./auth.ts";
 export * from "./catalogue.ts";
 export * from "./contacts.ts";
+export * from "./contracts.ts";
 export * from "./deal-totals.ts";
 export * from "./deals.ts";
 export * from "./follow-ups.ts";

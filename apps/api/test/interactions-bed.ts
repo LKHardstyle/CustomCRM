@@ -48,7 +48,7 @@ export interface InteractionsBed {
   asAdmin: (
     path: string,
     payload?: object,
-    method?: "POST" | "PATCH" | "DELETE",
+    method?: "POST" | "PATCH" | "PUT" | "DELETE",
   ) => Promise<LightMyRequestResponse>;
   deactivate: (user: User) => Promise<void>;
   createCompany: (name?: string) => Promise<Company>;

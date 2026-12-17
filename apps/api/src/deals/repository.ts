@@ -9,16 +9,27 @@ import {
   type DealPipelineQueryData,
   type DealQueryData,
   type DealUpdateData,
-  type Discount,
   type HistoryChange,
   type HistoryPage,
   type HistoryQueryData,
 } from "@customcrm/shared";
 import { sql, type Transaction } from "kysely";
 import type { Actor } from "../auth/actor.ts";
+import {
+  discountColumns,
+  discountOf,
+  discountText,
+  lineChanges,
+  priceLines,
+  sameDiscount,
+  sameLines,
+  withTotals,
+  type PricedLine,
+} from "../catalogue/product-lines.ts";
 import { userErrors } from "../contacts/people.ts";
 import { recomputeRelationships } from "../contacts/relationships.ts";
 import type { Database, Db } from "../db/database.ts";
+import { serverToday } from "../today.ts";
 import { changedFields, readHistory, recordChange } from "../history/history.ts";
 import {
   cannotDecideDeal,
@@ -50,6 +61,7 @@ export async function openDeal(
   input: DealCreateData,
   openedBy: string,
   currency: string,
+  today: string,
 ): Promise<Deal> {
   return db.transaction().execute(async (trx) => {
     const company = await trx
@@ -89,7 +101,7 @@ export async function openDeal(
       userId: openedBy,
       changes: dealChanges(null, deal),
     });
-    await recomputeRelationships(trx, company.id, { kind: "deal", id }, openedBy);
+    await recomputeRelationships(trx, company.id, { kind: "deal", id }, openedBy, today);
     return deal;
   });
 }
@@ -247,7 +259,7 @@ export async function loseDeal(
       userId: actor.id,
       changes: [{ field: "state", old: "open", new: "lost" }, ...dealChanges(before, after)],
     });
-    await recomputeRelationships(trx, company.id, { kind: "deal", id }, actor.id);
+    await recomputeRelationships(trx, company.id, { kind: "deal", id }, actor.id, serverToday(now));
     return after;
   });
 }
@@ -281,13 +293,6 @@ interface Kept {
 
 const NOTHING_KEPT: Kept = { userIds: new Set(), prices: new Map() };
 
-/** A line as it is stored: its Product, quantity and the price it keeps. */
-interface PricedLine {
-  productId: string;
-  quantity: number;
-  price: number;
-}
-
 /**
  * Checks what is given of a Deal being opened or edited, and answers 400 naming every problem at
  * its place. What is in `kept` is already on it and may stay. Locks the Users and Products it
@@ -315,63 +320,11 @@ async function checkInput(
     if (stage === undefined) errors.push({ path: "/stageId", message: "There is no such Stage." });
   }
 
-  let priced: PricedLine[] | undefined;
-  if (input.lines !== undefined) {
-    const lines = input.lines;
-    const products = await trx
-      .selectFrom("products")
-      .select(["id", "name", "price", "retired_at"])
-      .where(
-        "id",
-        "in",
-        lines.map((line) => line.productId),
-      )
-      .forShare()
-      .execute();
-    const byId = new Map(products.map((row) => [row.id, row]));
-    priced = [];
-    lines.forEach((line, index) => {
-      const path = `/lines/${String(index)}/productId`;
-      const product = byId.get(line.productId);
-      if (product === undefined) {
-        errors.push({ path, message: "There is no such Product." });
-        return;
-      }
-      const keptPrice = kept.prices.get(line.productId);
-      if (keptPrice === undefined && product.retired_at !== null) {
-        errors.push({ path, message: `${product.name} has been retired.` });
-        return;
-      }
-      priced?.push({ ...line, price: keptPrice ?? product.price });
-    });
-    // Amounts travel as JSON numbers, so a Deal can't be worth more than they count exactly.
-    if (errors.length === 0) {
-      const { subtotal } = totals(
-        priced.map((line) => lineAmount(line.price, String(line.quantity))),
-        null,
-      );
-      if (subtotal > BigInt(Number.MAX_SAFE_INTEGER)) {
-        errors.push({
-          path: "/lines",
-          message: "These lines are worth more than the CRM can count.",
-        });
-      }
-    }
-  }
+  const priced =
+    input.lines === undefined ? undefined : await priceLines(trx, input.lines, kept.prices, errors);
 
   if (errors.length > 0) throw invalidRequest(400, errors);
   return priced;
-}
-
-/** The Discount's columns: a percentage, an amount, or neither. */
-function discountColumns(discount: Discount | null): {
-  discount_percent: string | null;
-  discount_amount: number | null;
-} {
-  return {
-    discount_percent: discount?.kind === "percent" ? String(discount.value) : null,
-    discount_amount: discount?.kind === "amount" ? discount.value : null,
-  };
 }
 
 /** Names exactly these Users on the Deal, keeping those who stay. */
@@ -421,39 +374,14 @@ function changesAnything(before: Deal, fields: Omit<DealUpdateData, "version">):
     fields.userIds === undefined ||
     (fields.userIds.length === before.users.length &&
       fields.userIds.every((id) => before.users.some((user) => user.id === id)));
-  const sameLines =
-    fields.lines === undefined ||
-    (fields.lines.length === before.lines.length &&
-      fields.lines.every(
-        (line, index) =>
-          before.lines[index]?.product.id === line.productId &&
-          before.lines[index].quantity === line.quantity,
-      ));
-  const sameDiscount =
-    fields.discount === undefined ||
-    (fields.discount === null
-      ? before.discount === null
-      : before.discount?.kind === fields.discount.kind &&
-        before.discount.value === fields.discount.value);
   return (
     differs(fields.title, before.title) ||
     differs(fields.expectedCloseDate, before.expectedCloseDate) ||
     differs(fields.stageId, before.stage?.id) ||
     !sameUsers ||
-    !sameLines ||
-    !sameDiscount
+    (fields.lines !== undefined && !sameLines(fields.lines, before.lines)) ||
+    (fields.discount !== undefined && !sameDiscount(fields.discount, before.discount))
   );
-}
-
-/** "10%" for a percentage; the amount in the minor unit ("500") for an amount. */
-function discountText(discount: Discount | null): string | null {
-  if (discount === null) return null;
-  return discount.kind === "percent" ? `${String(discount.value)}%` : String(discount.value);
-}
-
-/** "Licence × 2.5": a line as History names it. */
-function lineText(line: Deal["lines"][number]): string {
-  return `${line.product.name} × ${String(line.quantity)}`;
 }
 
 /** The fields of a Deal that History lists by value, named as the API names them. */
@@ -473,7 +401,6 @@ function dealChanges(before: Deal | null, after: Deal): HistoryChange[] {
     discount: discountText(deal.discount),
   });
   const wasUsers = before?.users ?? [];
-  const wasLines = before?.lines ?? [];
   return [
     ...changedFields(DEAL_FIELDS, before === null ? null : values(before), values(after)),
     ...wasUsers
@@ -482,17 +409,7 @@ function dealChanges(before: Deal | null, after: Deal): HistoryChange[] {
     ...after.users
       .filter((user) => !wasUsers.some((other) => other.id === user.id))
       .map((user) => ({ field: "users", old: null, new: user.displayName })),
-    ...wasLines
-      .filter((line) => !after.lines.some((other) => other.product.id === line.product.id))
-      .map((line) => ({ field: "lines", old: lineText(line), new: null })),
-    ...after.lines.flatMap((line): HistoryChange[] => {
-      const was = wasLines.find((other) => other.product.id === line.product.id);
-      if (was === undefined) return [{ field: "lines", old: null, new: lineText(line) }];
-      if (was.quantity !== line.quantity) {
-        return [{ field: "lines", old: lineText(was), new: lineText(line) }];
-      }
-      return [];
-    }),
+    ...lineChanges(before?.lines ?? [], after.lines),
   ];
 }
 
@@ -624,17 +541,6 @@ export async function dealPipeline(
 
 // ---------- Reading ----------
 
-/** A Deal's Discount from its columns. */
-function discountOf(row: {
-  discount_percent: string | null;
-  discount_amount: number | null;
-}): Discount | null {
-  if (row.discount_percent !== null)
-    return { kind: "percent", value: Number(row.discount_percent) };
-  if (row.discount_amount !== null) return { kind: "amount", value: row.discount_amount };
-  return null;
-}
-
 /** Deals at active Companies, with their Company, Stage and who opened them. */
 function dealRows(db: Db | Transaction<Database>) {
   return db
@@ -718,17 +624,9 @@ async function withDetails(
   ]);
 
   return rows.map((row): Deal => {
-    const dealLines = lines
-      .filter((line) => line.deal_id === row.id)
-      .map((line) => ({
-        product: { id: line.id, name: line.name, retired: line.retired_at !== null },
-        quantity: Number(line.quantity),
-        price: line.price,
-        amount: lineAmount(line.price, line.quantity),
-      }));
     const discount = discountOf(row);
-    const sums = totals(
-      dealLines.map((line) => line.amount),
+    const priced = withTotals(
+      lines.filter((line) => line.deal_id === row.id),
       discount,
     );
     return {
@@ -748,12 +646,12 @@ async function withDetails(
         row.stage_id === null || row.stage_name === null || row.stage_position === null
           ? null
           : { id: row.stage_id, name: row.stage_name, position: row.stage_position },
-      lines: dealLines.map((line) => ({ ...line, amount: Number(line.amount) })),
+      lines: priced.lines,
       discount,
       currency,
-      subtotal: Number(sums.subtotal),
-      discountAmount: Number(sums.discountAmount),
-      total: Number(sums.total),
+      subtotal: priced.subtotal,
+      discountAmount: priced.discountAmount,
+      total: priced.total,
       decided:
         row.decider_id === null || row.decider_name === null || row.decided_at === null
           ? null
