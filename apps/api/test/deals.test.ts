@@ -46,6 +46,7 @@ describe.runIf(url)("Opening Deals", () => {
       subtotal: 99_800,
       discountAmount: 0,
       total: 99_800,
+      decided: null,
       createdBy: ada,
       createdAt: opening.createdAt,
       updatedAt: opening.updatedAt,

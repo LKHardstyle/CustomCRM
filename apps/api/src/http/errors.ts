@@ -91,6 +91,15 @@ export const cannotChangeFollowUp = (): HttpProblem =>
       "Only the Users this Follow-up is for, an Owner of its Company or an Admin can change it.",
   });
 
+/** Only the Company's current Owners and Admins may win or lose its Deals (ADR 0006). */
+export const cannotDecideDeal = (): HttpProblem =>
+  new HttpProblem({
+    type: problemType("cannot-decide-deal"),
+    title: "Forbidden",
+    status: 403,
+    detail: "Only an Owner of this Company or an Admin can win or lose its Deals. Ask an Owner.",
+  });
+
 /** Only an Admin or a current Owner may change a Company's Owners; `detail` says which rule. */
 export const cannotChangeOwners = (detail: string): HttpProblem =>
   new HttpProblem({
@@ -158,6 +167,15 @@ export const companyArchived = (
     title: "Conflict",
     status: 409,
     detail: `${companyName} is archived. Restore ${companyName} first, then this ${record}.`,
+  });
+
+/** A won or lost Deal stays as it was: it can't be edited, moved, won or lost again. */
+export const dealDecided = (state: "won" | "lost"): HttpProblem =>
+  new HttpProblem({
+    type: problemType("deal-decided"),
+    title: "Conflict",
+    status: 409,
+    detail: `This Deal was ${state} and can't be changed. To try again, open a new Deal.`,
   });
 
 /** A Stage can't be removed while an open Deal stands in it, nor if it is the last one. */

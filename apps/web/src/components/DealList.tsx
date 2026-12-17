@@ -2,13 +2,16 @@ import type { Deal } from "@customcrm/shared";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactElement } from "react";
 import { api } from "../api.ts";
+import { dealStanding } from "../deals.ts";
 import { formatDueDate } from "../follow-ups.ts";
 import { formatPrice } from "../money.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
+import { useMayArchiveAt } from "../signedInUser.ts";
 import { DealDialog } from "./DealDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryList } from "./HistoryList.tsx";
 import { userName } from "./InteractionDialog.tsx";
+import { LoseDealDialog } from "./LoseDealDialog.tsx";
 
 /** A Company's Deals, newest first, with a button to open one. */
 export function DealList({ company }: { company: { id: string; name: string } }): ReactElement {
@@ -77,7 +80,8 @@ export function DealList({ company }: { company: { id: string; name: string } })
 
 /**
  * One Deal: its title, where it stands, when it is expected to close, who it is for and what it
- * is worth. An open one can be edited. Its History is shown on request.
+ * is worth. An open one can be edited, and lost by the Company's Owners and Admins; a won or lost
+ * one says who decided it and when. Its History is shown on request.
  */
 function DealItem({
   deal,
@@ -87,15 +91,17 @@ function DealItem({
   company: { id: string; name: string };
 }): ReactElement {
   const [editing, setEditing] = useState(false);
+  const [losing, setLosing] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const historyId = useId();
-  const where = deal.stage?.name ?? (deal.state === "won" ? "Won" : "Lost");
+  const mayDecide = useMayArchiveAt(company.id);
+  const open = deal.state === "open";
 
   return (
     <li className="card">
       <h3>{deal.title}</h3>
       <p>
-        {where} · closes{" "}
+        {dealStanding(deal)} · closes{" "}
         <time dateTime={deal.expectedCloseDate}>{formatDueDate(deal.expectedCloseDate)}</time>
         {" · "}
         {deal.users.map(userName).join(", ")}
@@ -104,7 +110,7 @@ function DealItem({
         <strong>{formatPrice(deal.total, deal.currency)}</strong>
       </p>
       <div className="actions">
-        {deal.state === "open" ? (
+        {open ? (
           <button
             type="button"
             className="secondary"
@@ -113,6 +119,17 @@ function DealItem({
             }}
           >
             Edit
+          </button>
+        ) : null}
+        {open && mayDecide ? (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setLosing(true);
+            }}
+          >
+            Lose
           </button>
         ) : null}
         <button
@@ -133,6 +150,14 @@ function DealItem({
           editing={deal}
           onClose={() => {
             setEditing(false);
+          }}
+        />
+      ) : null}
+      {losing ? (
+        <LoseDealDialog
+          deal={deal}
+          onClose={() => {
+            setLosing(false);
           }}
         />
       ) : null}

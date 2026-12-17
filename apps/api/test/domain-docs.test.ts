@@ -60,7 +60,7 @@ it.each([
   { file: "interactions.md", routes: (db: Db) => interactionsRoutes(db, () => new Date()) },
   { file: "follow-ups.md", routes: (db: Db) => followUpsRoutes(db, () => new Date()) },
   { file: "catalogue.md", routes: (db: Db) => catalogueRoutes(db, "EUR") },
-  { file: "deals.md", routes: (db: Db) => dealsRoutes(db, "EUR") },
+  { file: "deals.md", routes: (db: Db) => dealsRoutes(db, "EUR", () => new Date()) },
 ])(
   "lists every route, with its Role, in the API table of docs/domain/$file",
   async ({ file, routes }) => {

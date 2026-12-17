@@ -204,7 +204,7 @@ export interface SettingsTable {
   updated_at: Timestamp;
 }
 
-/** Mirrors migrations/0015_deals.sql. */
+/** Mirrors migrations/0015_deals.sql and 0018_deal_decisions.sql. */
 export interface DealsTable {
   id: Generated<string>;
   company_id: string;
@@ -217,6 +217,9 @@ export interface DealsTable {
   /** numeric(5, 2): read back as text. */
   discount_percent: ColumnType<string | null, string | null, string | null>;
   discount_amount: number | null;
+  /** Who won or lost it, and when: set exactly when it is no longer open. */
+  decided_by: ColumnType<string | null, string | null | undefined, string | null>;
+  decided_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   created_by: string;
   created_at: Generated<Date>;
   updated_at: Timestamp;

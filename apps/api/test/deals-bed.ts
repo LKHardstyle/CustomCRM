@@ -28,6 +28,10 @@ export interface DealHelpers {
   edit: (id: string, body: object) => Promise<LightMyRequestResponse>;
   /** Edits one and expects it to be edited. */
   edited: (id: string, body: object) => Promise<Deal>;
+  /** Loses one, as whoever is signed in. */
+  lose: (id: string, body: object) => Promise<LightMyRequestResponse>;
+  /** Loses one and expects it to be lost. */
+  lost: (id: string, body: object) => Promise<Deal>;
   deal: (id: string) => Promise<Deal>;
   deals: (companyId: string) => Promise<DealPage>;
   history: (id: string) => Promise<HistoryPage>;
@@ -59,6 +63,12 @@ export function dealHelpers(t: InteractionsBed): DealHelpers {
     edit: (id, body) => t.call("PATCH", `/deals/${id}`, body),
     edited: async (id, body) => {
       const res = await helpers.edit(id, body);
+      expect(res.statusCode).toBe(200);
+      return dealSchema.parse(res.json());
+    },
+    lose: (id, body) => t.call("POST", `/deals/${id}/lose`, body),
+    lost: async (id, body) => {
+      const res = await helpers.lose(id, body);
       expect(res.statusCode).toBe(200);
       return dealSchema.parse(res.json());
     },
