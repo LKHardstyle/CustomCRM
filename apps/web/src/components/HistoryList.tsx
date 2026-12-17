@@ -2,11 +2,13 @@ import {
   RELATIONSHIPS_HISTORY_FIELD,
   type HistoryEntry,
   type HistoryKind,
+  type HistoryPage,
 } from "@customcrm/shared";
 import { useInfiniteQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import type { ReactElement } from "react";
 import { api } from "../api.ts";
-import { contractFieldValue } from "../contracts.ts";
+import { causeContractName, contractFieldValue } from "../contracts.ts";
 import { dealFieldValue } from "../deals.ts";
 import { followUpFieldValue } from "../follow-ups.ts";
 import { interactionFieldValue } from "../interactions.ts";
@@ -179,6 +181,10 @@ export function HistoryList(
   const companyNames = Object.fromEntries(
     pages.flatMap((page) => Object.entries(page.companyNames)),
   );
+  const causes: HistoryPage["causes"] = {
+    deals: Object.fromEntries(pages.flatMap((page) => Object.entries(page.causes.deals))),
+    contracts: Object.fromEntries(pages.flatMap((page) => Object.entries(page.causes.contracts))),
+  };
   const startsAt = pages[0]?.startsAt;
   return (
     <>
@@ -189,8 +195,10 @@ export function HistoryList(
             <HistoryItem
               key={entry.id}
               of={of}
+              recordId={id}
               entry={entry}
               companyNames={companyNames}
+              causes={causes}
               currency={currency}
             />
           ))}
@@ -216,13 +224,18 @@ export function HistoryList(
 
 function HistoryItem({
   of,
+  recordId,
   entry,
   companyNames,
+  causes,
   currency,
 }: {
   of: RecordKind;
+  /** Whose History it is: the Company's id, on a Company's. */
+  recordId: string;
   entry: HistoryEntry;
   companyNames: Readonly<Record<string, string>>;
+  causes: HistoryPage["causes"];
   currency: string;
 }): ReactElement {
   const companyName = (id: string | null): string =>
@@ -245,9 +258,13 @@ function HistoryItem({
     entry.alongWithCompany === null
       ? ""
       : ` along with ${companyName(entry.alongWithCompany.companyId)}`;
-  const author = entry.author.deactivated
-    ? `${entry.author.displayName} (no longer has access)`
-    : entry.author.displayName;
+  // No User: the CRM itself made the change, because time passed.
+  const author =
+    entry.author === null
+      ? "CRM"
+      : entry.author.deactivated
+        ? `${entry.author.displayName} (no longer has access)`
+        : entry.author.displayName;
 
   return (
     <li className="card">
@@ -259,6 +276,9 @@ function HistoryItem({
       <p className="muted">
         <time dateTime={entry.at}>{moment.format(new Date(entry.at))}</time>
       </p>
+      {of === "company" && entry.cause !== null ? (
+        <Cause companyId={recordId} cause={entry.cause} causes={causes} />
+      ) : null}
       {/* The Admin's note on an archive or restore: plain text, which React escapes. */}
       {entry.note === null ? null : <blockquote className="note">{entry.note}</blockquote>}
       {entry.changes.length === 0 ? null : (
@@ -289,5 +309,40 @@ function HistoryItem({
         </p>
       )}
     </li>
+  );
+}
+
+/**
+ * The Deal or Contract whose change changed a Company's Relationships, linking to it on the
+ * Company's page.
+ */
+function Cause({
+  companyId,
+  cause,
+  causes,
+}: {
+  companyId: string;
+  cause: NonNullable<HistoryEntry["cause"]>;
+  causes: HistoryPage["causes"];
+}): ReactElement {
+  if (cause.kind === "deal") {
+    const deal = causes.deals[cause.id];
+    return (
+      <p>
+        Because of{" "}
+        <Link to="/companies/$companyId" params={{ companyId }} search={{ deal: cause.id }}>
+          {deal === undefined ? "a Deal" : `Deal ${deal.title}`}
+        </Link>
+      </p>
+    );
+  }
+  const contract = causes.contracts[cause.id];
+  return (
+    <p>
+      Because of{" "}
+      <Link to="/companies/$companyId" params={{ companyId }} search={{ contract: cause.id }}>
+        {contract === undefined ? "a Contract" : causeContractName(contract)}
+      </Link>
+    </p>
   );
 }

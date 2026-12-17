@@ -317,7 +317,7 @@ describe.runIf(url)("Editing Follow-ups", () => {
 
     const { items, total } = await history(followUp.id);
     expect(total).toBe(3);
-    expect(items.map((entry) => [entry.kind, entry.author.displayName, entry.changes])).toEqual([
+    expect(items.map((entry) => [entry.kind, entry.author?.displayName, entry.changes])).toEqual([
       ["edited", "Ben Bauer", [{ field: "done", old: "false", new: "true" }]],
       [
         "edited",

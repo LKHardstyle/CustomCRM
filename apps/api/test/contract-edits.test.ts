@@ -252,7 +252,7 @@ describe.runIf(url)("Editing sales Contracts", () => {
     });
 
     const { items } = await history(sale.id);
-    expect(items.map((entry) => [entry.kind, entry.author.id, entry.changes])).toEqual([
+    expect(items.map((entry) => [entry.kind, entry.author?.id, entry.changes])).toEqual([
       [
         "edited",
         t.ada.id,

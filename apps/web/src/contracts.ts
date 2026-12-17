@@ -1,4 +1,4 @@
-import type { Contract, ContractTerm } from "@customcrm/shared";
+import type { Contract, ContractTerm, HistoryPage } from "@customcrm/shared";
 import { dealFieldValue } from "./deals.ts";
 import { formatDueDate } from "./follow-ups.ts";
 
@@ -12,6 +12,17 @@ export const TERM_LABELS: Record<ContractTerm, string> = {
 /** "Ongoing sales Contract from 1 Mar 2025": a Contract as its list names it. */
 export function contractHeading(contract: Contract): string {
   return `${TERM_LABELS[contract.term]} sales Contract from ${formatDueDate(contract.startDate)}`;
+}
+
+const KIND_NAMES: Record<HistoryPage["causes"]["contracts"][string]["kind"], string> = {
+  sales: "Sales",
+  supplier: "Supplier",
+  partnership: "Partnership",
+};
+
+/** "Sales Contract from 15 Jan 2026": a Contract as the History names it as a cause. */
+export function causeContractName(contract: HistoryPage["causes"]["contracts"][string]): string {
+  return `${KIND_NAMES[contract.kind]} Contract from ${formatDueDate(contract.startDate)}`;
 }
 
 /** A value of a Contract's field as History stores it, in words; undefined for others. */

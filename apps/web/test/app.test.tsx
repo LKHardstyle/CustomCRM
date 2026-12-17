@@ -765,11 +765,16 @@ describe("History", () => {
     ...overrides,
   });
 
-  const page = (items: HistoryEntry[], companyNames: Record<string, string> = {}): HistoryPage => ({
+  const page = (
+    items: HistoryEntry[],
+    companyNames: Record<string, string> = {},
+    causes: HistoryPage["causes"] = { deals: {}, contracts: {} },
+  ): HistoryPage => ({
     startsAt: "2026-12-01T12:00:00.000Z",
     items,
     total: items.length,
     companyNames,
+    causes,
   });
 
   it("shows a Company's History: who changed what, from what to what, since when", async () => {
@@ -1512,6 +1517,7 @@ describe("Interactions", () => {
             ],
             total: 1,
             companyNames: {},
+            causes: { deals: {}, contracts: {} },
           }),
       });
       renderAt(`/companies/${COMPANY.id}`);
@@ -1985,6 +1991,7 @@ describe("Archived view", () => {
           ],
           total: 1,
           companyNames: {},
+          causes: { deals: {}, contracts: {} },
         }),
     });
     renderAt("/archived");
@@ -2192,6 +2199,7 @@ describe("Archived view", () => {
             ],
             total: 1,
             companyNames: {},
+            causes: { deals: {}, contracts: {} },
           }),
         // The API answers with the Interaction; the client ignores what it doesn't know.
         [`POST /api/interactions/${ARCHIVED_CALL.id}/restore`]: () =>
@@ -2331,6 +2339,7 @@ describe("Archived view", () => {
             ],
             total: 1,
             companyNames: {},
+            causes: { deals: {}, contracts: {} },
           }),
         [`POST /api/follow-ups/${ARCHIVED_FOLLOW_UP.id}/restore`]: () =>
           Response.json({ ...ARCHIVED_FOLLOW_UP, version: 3 }),
@@ -3160,6 +3169,7 @@ describe("Follow-ups", () => {
           startsAt: "2026-12-01T00:00:00.000Z",
           total: 1,
           companyNames: {},
+          causes: { deals: {}, contracts: {} },
           items: [
             {
               id: crypto.randomUUID(),
@@ -3507,6 +3517,7 @@ describe("Deals", () => {
           startsAt: "2026-12-01T00:00:00.000Z",
           total: 1,
           companyNames: {},
+          causes: { deals: {}, contracts: {} },
           items: [
             {
               id: crypto.randomUUID(),
@@ -3859,6 +3870,44 @@ describe("Deals", () => {
       ).toBe(true);
     });
   });
+  it("links a Relationship change in the Company's History to the Deal behind it", async () => {
+    const opened = deal({ title: "Licences for 2027" });
+    mockCompany([opened, deal({ title: "Support" })], {
+      [`GET /api/companies/${COMPANY.id}/history`]: () =>
+        Response.json({
+          startsAt: "2026-12-01T12:00:00.000Z",
+          total: 1,
+          companyNames: {},
+          causes: { deals: { [opened.id]: { title: "Licences for 2027" } }, contracts: {} },
+          items: [
+            {
+              id: crypto.randomUUID(),
+              kind: "edited",
+              at: "2026-12-02T09:05:00.000Z",
+              author: ada,
+              changes: [{ field: "relationships", old: null, new: "prospect" }],
+              note: null,
+              alongWithCompany: null,
+              contactPersons: [],
+              cause: { kind: "deal", id: opened.id },
+            },
+          ],
+        } satisfies HistoryPage),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "History" }));
+
+    const history = await screen.findByRole("tabpanel", { name: "History" });
+    expect(
+      await within(history).findByRole("heading", { name: "Edited by Ada Lovelace" }),
+    ).toBeDefined();
+    await user.click(within(history).getByRole("link", { name: "Deal Licences for 2027" }));
+
+    expect(await screen.findByRole("tab", { name: "Deals", selected: true })).toBeDefined();
+    expect((await listed("Licences for 2027")).getAttribute("aria-current")).toBe("true");
+    expect((await listed("Support")).getAttribute("aria-current")).toBe(null);
+  });
 });
 
 describe("Contracts", () => {
@@ -4110,6 +4159,7 @@ describe("Contracts", () => {
           startsAt: "2026-12-01T00:00:00.000Z",
           total: 1,
           companyNames: {},
+          causes: { deals: {}, contracts: {} },
           items: [
             {
               id: crypto.randomUUID(),
@@ -4143,6 +4193,7 @@ describe("Contracts", () => {
           startsAt: "2026-12-01T00:00:00.000Z",
           total: 1,
           companyNames: {},
+          causes: { deals: {}, contracts: {} },
           items: [
             {
               id: crypto.randomUUID(),
@@ -4180,6 +4231,62 @@ describe("Contracts", () => {
     expect(rows).toContain("Runs until–27 Feb 2027");
     expect(rows).toContain("Discount–€5.00");
     expect(rows).toContain("Product–Licence × 2");
+  });
+  it("shows the CRM as the author of a Relationship change, with a link to the Contract behind it", async () => {
+    const ranOut = contract({
+      term: "one-time",
+      startDate: "2026-01-15",
+      runsUntil: "2027-01-14",
+      running: false,
+    });
+    const older = contract({ startDate: "2024-01-15" });
+    mockCompany([ranOut, older], {
+      [`GET /api/companies/${COMPANY.id}/history`]: () =>
+        Response.json({
+          startsAt: "2026-12-01T12:00:00.000Z",
+          total: 1,
+          companyNames: {},
+          causes: {
+            deals: {},
+            contracts: { [ranOut.id]: { kind: "sales", startDate: "2026-01-15" } },
+          },
+          items: [
+            {
+              id: crypto.randomUUID(),
+              kind: "edited",
+              at: "2027-01-15T00:30:00.000Z",
+              author: null,
+              changes: [
+                { field: "relationships", old: "customer", new: null },
+                { field: "relationships", old: null, new: "former-customer" },
+              ],
+              note: null,
+              alongWithCompany: null,
+              contactPersons: [],
+              cause: { kind: "contract", id: ranOut.id },
+            },
+          ],
+        } satisfies HistoryPage),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "History" }));
+
+    const history = await screen.findByRole("tabpanel", { name: "History" });
+    expect(await within(history).findByRole("heading", { name: "Edited by CRM" })).toBeDefined();
+    expect(within(history).getByText(/Because of/).textContent).toBe(
+      "Because of Sales Contract from 15 Jan 2026",
+    );
+    await user.click(
+      within(history).getByRole("link", { name: "Sales Contract from 15 Jan 2026" }),
+    );
+
+    expect(await screen.findByRole("tab", { name: "Contracts", selected: true })).toBeDefined();
+    const shown = await listed("One-time sales Contract from 15 Jan 2026");
+    expect(shown.getAttribute("aria-current")).toBe("true");
+    expect(
+      (await listed("Ongoing sales Contract from 15 Jan 2024")).getAttribute("aria-current"),
+    ).toBe(null);
   });
 });
 
