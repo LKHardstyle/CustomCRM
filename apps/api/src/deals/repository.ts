@@ -74,7 +74,7 @@ export async function openDeal(
   db: Db,
   companyId: string,
   input: DealCreateData,
-  openedBy: string,
+  actor: Actor,
   currency: string,
   today: string,
 ): Promise<Deal> {
@@ -88,7 +88,7 @@ export async function openDeal(
       .executeTakeFirst();
     if (company === undefined) throw notFound("The company");
 
-    const userIds = input.userIds ?? [openedBy];
+    const userIds = input.userIds ?? [actor.id];
     const stageId = input.stageId ?? (await firstStage(trx));
     const lines = await checkInput(trx, { userIds, stageId, lines: input.lines }, NOTHING_KEPT);
     if (lines === undefined) throw new Error("A Deal is opened with its lines");
@@ -101,7 +101,7 @@ export async function openDeal(
         expected_close_on: input.expectedCloseDate,
         stage_id: stageId,
         ...discountColumns(input.discount ?? null),
-        created_by: openedBy,
+        created_by: actor.id,
       })
       .returning("id")
       .executeTakeFirstOrThrow();
@@ -113,10 +113,10 @@ export async function openDeal(
     await recordChange(trx, {
       record: { dealId: id },
       kind: "created",
-      userId: openedBy,
+      userId: actor.id,
       changes: dealChanges(null, deal),
     });
-    await recomputeRelationships(trx, company.id, { kind: "deal", id }, openedBy, today);
+    await recomputeRelationships(trx, company.id, { kind: "deal", id }, actor.id, today);
     return deal;
   });
 }
@@ -170,7 +170,7 @@ export async function updateDeal(
   db: Db,
   id: string,
   input: DealUpdateData,
-  editedBy: string,
+  actor: Actor,
   currency: string,
 ): Promise<Deal> {
   const { version, ...fields } = input;
@@ -229,7 +229,7 @@ export async function updateDeal(
     await recordChange(trx, {
       record: { dealId: id },
       kind: "edited",
-      userId: editedBy,
+      userId: actor.id,
       changes: dealChanges(before, after),
     });
     return after;
