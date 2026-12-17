@@ -62,7 +62,7 @@ Each Deal has its own **History**, newest first (`GET /api/deals/:id/history`, `
 
 - The Company page has a **Deals** tab listing the Company's Deals, each with its title, Stage, expected close date, Users and total, and **Open deal**.
 - The Deal form asks for the title, the expected close date, the Stage, the Users, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount (none, a percentage or an amount). It shows the subtotal, the Discount and the total as the User types, worked out as the API does.
-- **Edit** opens the same form on an open Deal, and the Deal's History is shown under it.
+- **Edit** opens the same form on an open Deal, with retired Products and Deactivated Users already on it kept and marked. **History** shows the Deal's History, the Discount amount in the currency.
 
 ## API
 

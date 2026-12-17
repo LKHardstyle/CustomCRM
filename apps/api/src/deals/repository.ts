@@ -1,13 +1,15 @@
-import type {
-  Deal,
-  DealCreateData,
-  DealPage,
-  DealQueryData,
-  DealUpdateData,
-  Discount,
-  HistoryChange,
-  HistoryPage,
-  HistoryQueryData,
+import {
+  lineAmount,
+  totals,
+  type Deal,
+  type DealCreateData,
+  type DealPage,
+  type DealQueryData,
+  type DealUpdateData,
+  type Discount,
+  type HistoryChange,
+  type HistoryPage,
+  type HistoryQueryData,
 } from "@customcrm/shared";
 import { sql, type Transaction } from "kysely";
 import { userErrors } from "../contacts/people.ts";
@@ -15,7 +17,6 @@ import { recomputeRelationships } from "../contacts/relationships.ts";
 import type { Database, Db } from "../db/database.ts";
 import { changedFields, readHistory, recordChange } from "../history/history.ts";
 import { invalidRequest, notFound, staleVersion, type FieldErrors } from "../http/errors.ts";
-import { lineAmount, totals } from "./totals.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 

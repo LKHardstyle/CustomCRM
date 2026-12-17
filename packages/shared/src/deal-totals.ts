@@ -1,7 +1,8 @@
-import type { Discount } from "@customcrm/shared";
+import type { Discount } from "./deals.ts";
 
 /*
- * What a Deal is worth, worked out when it is read, on integers only: prices in the minor unit,
+ * What a Deal is worth, on integers only, the same in the API (when a Deal is read) and in the web
+ * app (as a User types): prices in the minor unit,
  * quantities in thousandths, percentages in hundredths. Never through floats.
  */
 
