@@ -44,7 +44,7 @@ A company's **Relationships** say what it is to the Team (see `GLOSSARY.md`, Rel
 - They can't be changed while the company is archived: it can't be edited then (`404`). Archiving and restoring keep them unchanged.
 - The web app's picker offers each of the two groups as a choice of one (with "None"), and Partner as a checkbox, so it can't offer a forbidden combination.
 - Migration 0012 added Relationships. Companies created before it started with none, and no History was written for them.
-- A company's Relationships start to follow from its Deals and sales Contracts: opening a Deal makes the company a Prospect (see [deals.md](deals.md#relationships)), and a running sales Contract a Customer, or a Former customer once none is running (see [contracts.md](contracts.md#relationships)). Each company response also lists `relationshipsSetByHand`, those of its Relationships still set by hand, in the same order. Migration 0015 marked every Relationship there was as set by hand, with no History.
+- A company's Relationships start to follow from its Deals and sales Contracts: opening a Deal makes the company a Prospect (see [deals.md](deals.md#relationships)), a running sales Contract a Customer, or a Former customer once none is running, and a running supplier Contract a Supplier, or a Former supplier once none is running (see [contracts.md](contracts.md#relationships)). Each company response also lists `relationshipsSetByHand`, those of its Relationships still set by hand, in the same order. Migration 0015 marked every Relationship there was as set by hand, with no History.
 
 ## What Owners may do
 

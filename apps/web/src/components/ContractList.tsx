@@ -2,7 +2,7 @@ import type { Contract } from "@customcrm/shared";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useId, useState, type ReactElement } from "react";
 import { api } from "../api.ts";
-import { contractHeading } from "../contracts.ts";
+import { contractHeading, supplyLineText } from "../contracts.ts";
 import { formatDueDate } from "../follow-ups.ts";
 import { formatPrice } from "../money.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
@@ -130,9 +130,10 @@ function ContractItem({
       </p>
       {contract.lines.length === 0 ? null : (
         <p>
-          {contract.lines
-            .map((line) => `${line.product.name} × ${String(line.quantity)}`)
-            .join(", ")}
+          {(contract.kind === "sales"
+            ? contract.lines.map((line) => `${line.product.name} × ${String(line.quantity)}`)
+            : contract.lines.map((line) => supplyLineText(line, contract.currency))
+          ).join(", ")}
         </p>
       )}
       <p>

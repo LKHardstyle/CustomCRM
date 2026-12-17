@@ -107,6 +107,8 @@ const FIELDS: Record<
       endDate: "End date",
       discount: "Discount",
       lines: "Product",
+      // A supplier Contract's lines, each with its price.
+      supplies: "Supply",
     },
     value: contractFieldValue,
   },

@@ -48,6 +48,28 @@ export const newLine = (productId = "", quantity = "1"): LineValues => ({
   quantity,
 });
 
+/** No Discount, as the form holds it. */
+export const noDiscount = (): Pick<LinesValues, "discountKind" | "discountValue"> => ({
+  discountKind: "none",
+  discountValue: "",
+});
+
+/** The form's values for a Discount there is. */
+export function discountValuesOf(
+  discount: Discount | null,
+  currency: string,
+): Pick<LinesValues, "discountKind" | "discountValue"> {
+  return {
+    discountKind: discount?.kind ?? "none",
+    discountValue:
+      discount === null
+        ? ""
+        : discount.kind === "percent"
+          ? String(discount.value)
+          : priceInput(discount.value, currency),
+  };
+}
+
 /** One empty line and no Discount: what a new Deal or Contract starts with. */
 export const newLines = (): LinesValues => ({
   lines: [newLine()],
@@ -63,19 +85,13 @@ export function linesValuesOf(
 ): LinesValues {
   return {
     lines: lines.map((line) => newLine(line.product.id, String(line.quantity))),
-    discountKind: discount?.kind ?? "none",
-    discountValue:
-      discount === null
-        ? ""
-        : discount.kind === "percent"
-          ? String(discount.value)
-          : priceInput(discount.value, currency),
+    ...discountValuesOf(discount, currency),
   };
 }
 
 /** The Discount the form holds, or why it can't be one. */
 export function discountOf(
-  values: LinesValues,
+  values: Pick<LinesValues, "discountKind" | "discountValue">,
   currency: string,
 ): { ok: true; discount: Discount | null } | { ok: false; message: string } {
   switch (values.discountKind) {
@@ -92,6 +108,15 @@ export function discountOf(
       return { ok: true, discount: { kind: "amount", value: parsed.minor } };
     }
   }
+}
+
+/** The check of the Discount the browser can make before sending, keyed `discount`. */
+export function checkDiscount(
+  values: Pick<LinesValues, "discountKind" | "discountValue">,
+  currency: string,
+): FieldErrors {
+  const discount = discountOf(values, currency);
+  return discount.ok ? {} : { discount: discount.message };
 }
 
 /**
@@ -116,9 +141,7 @@ export function checkLines(
     const quantity = parseQuantity(line.quantity);
     if (!quantity.ok) errors[`${at}-quantity`] = quantity.message;
   });
-  const discount = discountOf(values, currency);
-  if (!discount.ok) errors["discount"] = discount.message;
-  return errors;
+  return { ...errors, ...checkDiscount(values, currency) };
 }
 
 /** The lines as the API takes them; call once `checkLines` has found nothing. */
@@ -171,11 +194,6 @@ export function ProductLinesFields({
     const quantity = parseQuantity(line.quantity);
     return price === undefined || !quantity.ok ? undefined : lineAmount(price, quantity.text);
   });
-  const discount = discountOf(values, currency);
-  const sums = totals(
-    amounts.filter((amount) => amount !== undefined),
-    discount.ok ? discount.discount : null,
-  );
   const money = (minor: bigint | number): string => formatPrice(Number(minor), currency);
   const setLine = (key: number, change: Partial<LineValues>): void => {
     update((v) => ({
@@ -251,6 +269,42 @@ export function ProductLinesFields({
         </button>
       </fieldset>
 
+      <DiscountFields
+        values={values}
+        update={update}
+        errors={errors}
+        currency={currency}
+        amounts={amounts}
+      />
+    </>
+  );
+}
+
+/**
+ * The Discount of a Deal or Contract, and the subtotal, Discount and total of these line amounts
+ * (undefined for a line not yet filled in), worked out as the User types.
+ */
+export function DiscountFields({
+  values,
+  update,
+  errors,
+  currency,
+  amounts,
+}: {
+  values: Pick<LinesValues, "discountKind" | "discountValue">;
+  update: (change: () => Partial<LinesValues>) => void;
+  errors: FieldErrors;
+  currency: string;
+  amounts: readonly (bigint | undefined)[];
+}): ReactElement {
+  const discount = discountOf(values, currency);
+  const sums = totals(
+    amounts.filter((amount) => amount !== undefined),
+    discount.ok ? discount.discount : null,
+  );
+  const money = (minor: bigint): string => formatPrice(Number(minor), currency);
+  return (
+    <>
       <Choice
         label="Discount"
         value={values.discountKind}

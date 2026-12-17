@@ -1,11 +1,13 @@
 import { z } from "zod";
-import { currencySchema } from "./catalogue.ts";
+import { currencySchema, priceSchema } from "./catalogue.ts";
 import { idSchema, versionSchema } from "./contacts.ts";
 import {
   amountSchema,
+  DEAL_LINES_MAX,
   dealLineSchema,
   discountSchema,
   productLinesSchema,
+  quantitySchema,
   type DealQuery,
 } from "./deals.ts";
 import { calendarDateSchema } from "./follow-ups.ts";
@@ -14,8 +16,9 @@ import { historyQuerySchema } from "./history.ts";
 /*
  * Contracts (see GLOSSARY.md, Contract): agreements between the Team and one Company. A sales
  * Contract sells Products; it is entered by hand for a Company that bought before Deals existed.
- * Supplier and partnership Contracts come with later tickets. Money is in the minor unit of the
- * CRM's one currency, never in floats.
+ * A supplier Contract lists the Supplies the Team buys from a Supplier, each at the price agreed
+ * with it. Partnership Contracts come with a later ticket. Money is in the minor unit of the CRM's
+ * one currency, never in floats.
  */
 
 /**
@@ -38,23 +41,105 @@ export const salesContractCreateSchema = z.strictObject({
   discount: discountSchema.nullable().optional(),
 });
 
-/** Enters a Contract by hand. Only sales Contracts so far. */
-export const contractCreateSchema = z.discriminatedUnion("kind", [salesContractCreateSchema]);
+/**
+ * Adds a message at `path` of each line after the first that names what an earlier line already
+ * names (`key` of the line), so that each Product or Supply is on one line only.
+ */
+function oneLineEach<Line>(
+  key: (line: Line) => string | undefined,
+  field: string,
+  message: string,
+): (lines: Line[], ctx: z.RefinementCtx) => void {
+  return (lines, ctx) => {
+    const seen = new Set<string>();
+    lines.forEach((line, index) => {
+      const value = key(line);
+      if (value === undefined) return;
+      if (seen.has(value)) ctx.addIssue({ code: "custom", path: [index, field], message });
+      seen.add(value);
+    });
+  };
+}
+
+const ON_ANOTHER_SUPPLY_LINE = "This Supply is already on another line; change that line instead.";
+
+/**
+ * The lines of a supplier Contract, one per Supply: the Supply, a quantity and the price agreed
+ * with that Supplier, which Owners and Admins may change while the Contract runs. At most
+ * `DEAL_LINES_MAX` of them.
+ */
+export const supplyLinesSchema = z
+  .array(z.strictObject({ supplyId: idSchema, quantity: quantitySchema, price: priceSchema }))
+  .max(DEAL_LINES_MAX)
+  .superRefine(oneLineEach((line) => line.supplyId, "supplyId", ON_ANOTHER_SUPPLY_LINE));
+
+/**
+ * Enters a supplier Contract at an active Company: its term, start date, one or more Supply lines
+ * and an optional Discount. Only the Company's current Owners and Admins may.
+ */
+export const supplierContractCreateSchema = z.strictObject({
+  kind: z.literal("supplier"),
+  term: contractTermSchema,
+  startDate: calendarDateSchema,
+  lines: supplyLinesSchema.min(1),
+  discount: discountSchema.nullable().optional(),
+});
+
+/** Enters a sales or supplier Contract by hand. */
+export const contractCreateSchema = z.discriminatedUnion("kind", [
+  salesContractCreateSchema,
+  supplierContractCreateSchema,
+]);
 /** What a client sends. */
 export type ContractCreate = z.input<typeof contractCreateSchema>;
 /** What the server works with after validation and normalisation. */
 export type ContractCreateData = z.output<typeof contractCreateSchema>;
 
 /**
+ * A line as an edit sends it: on a sales Contract a Product and a quantity, on a supplier Contract
+ * a Supply, a quantity and its price. The API checks that the lines suit the Contract's kind.
+ */
+const contractLineUpdateSchema = z
+  .strictObject({
+    productId: idSchema.optional(),
+    supplyId: idSchema.optional(),
+    quantity: quantitySchema,
+    price: priceSchema.optional(),
+  })
+  .superRefine((line, ctx) => {
+    if ((line.productId === undefined) === (line.supplyId === undefined)) {
+      ctx.addIssue({ code: "custom", path: [], message: "Name either a Product or a Supply." });
+    } else if (line.supplyId !== undefined && line.price === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["price"],
+        message: "Give the price agreed with the Supplier.",
+      });
+    }
+  });
+
+/**
  * Edits a running Contract: its start date, its lines and its Discount. Fields left out stay as
- * they are; `discount: null` removes the Discount; `lines` replaces every line. A Product already
- * on it keeps its line's price and may stay though it has been retired; one added takes its current
- * price. No lines ends an ongoing Contract that day; a one-time Contract keeps at least one.
+ * they are; `discount: null` removes the Discount; `lines` replaces every line. On a sales Contract
+ * a Product already on it keeps its line's price and may stay though it has been retired; one added
+ * takes its current price. On a supplier Contract each line carries its price, which may change. No
+ * lines ends an ongoing Contract that day; a one-time Contract keeps at least one.
  */
 export const contractUpdateSchema = z.strictObject({
   version: versionSchema,
   startDate: calendarDateSchema.optional(),
-  lines: productLinesSchema.optional(),
+  lines: z
+    .array(contractLineUpdateSchema)
+    .max(DEAL_LINES_MAX)
+    .superRefine(
+      oneLineEach(
+        (line) => line.productId,
+        "productId",
+        "This Product is already on another line; change that line's quantity.",
+      ),
+    )
+    .superRefine(oneLineEach((line) => line.supplyId, "supplyId", ON_ANOTHER_SUPPLY_LINE))
+    .optional(),
   discount: discountSchema.nullable().optional(),
 });
 /** What a client sends. */
@@ -100,8 +185,33 @@ export const salesContractSchema = z.object({
 });
 export type SalesContract = z.infer<typeof salesContractSchema>;
 
-/** A Contract of any kind. Only sales Contracts so far. */
-export const contractSchema = z.discriminatedUnion("kind", [salesContractSchema]);
+export const supplyLineSchema = z.object({
+  supply: z.object({
+    id: idSchema,
+    /** Its primary name. */
+    name: z.string(),
+    unit: z.string(),
+  }),
+  quantity: quantitySchema,
+  /** The price agreed with the Supplier, per unit. */
+  price: priceSchema,
+  /** Price × quantity, rounded half up to the minor unit. */
+  amount: amountSchema,
+});
+export type SupplyLine = z.infer<typeof supplyLineSchema>;
+
+export const supplierContractSchema = salesContractSchema.extend({
+  kind: z.literal("supplier"),
+  /** In the order they were sent, each with the price agreed with the Supplier. */
+  lines: z.array(supplyLineSchema),
+});
+export type SupplierContract = z.infer<typeof supplierContractSchema>;
+
+/** A Contract of any kind: sales or supplier so far. */
+export const contractSchema = z.discriminatedUnion("kind", [
+  salesContractSchema,
+  supplierContractSchema,
+]);
 export type Contract = z.infer<typeof contractSchema>;
 
 export const contractPageSchema = z.object({

@@ -19,8 +19,12 @@ import {
   type Interaction,
   type InteractionPage,
   type ProblemName,
+  type SalesContract,
   type Product,
   type Stage,
+  type SupplierContract,
+  type Supply,
+  type SupplyPage,
   type User,
 } from "@customcrm/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -3760,7 +3764,7 @@ describe("Contracts", () => {
   };
   const ada = { id: ADA.id, displayName: ADA.displayName, deactivated: false };
 
-  const contract = (overrides: Partial<Contract>): Contract => ({
+  const contract = (overrides: Partial<SalesContract>): SalesContract => ({
     id: crypto.randomUUID(),
     company: { id: COMPANY.id, name: COMPANY.name },
     kind: "sales",
@@ -4035,6 +4039,251 @@ describe("Contracts", () => {
     expect(rows).toContain("Runs until–27 Feb 2027");
     expect(rows).toContain("Discount–€5.00");
     expect(rows).toContain("Product–Licence × 2");
+  });
+
+  describe("supplier Contracts and the Supply picker", () => {
+    const PAPER: Supply = {
+      id: "88888888-8888-4888-8888-888888888881",
+      name: "Printer paper",
+      otherNames: ["A4 paper"],
+      unit: "box",
+      version: 1,
+    };
+    const TONER: Supply = {
+      id: "88888888-8888-4888-8888-888888888882",
+      name: "Toner",
+      otherNames: [],
+      unit: "piece",
+      version: 2,
+    };
+
+    const supplierContract = (overrides: Partial<SupplierContract> = {}): SupplierContract => ({
+      ...contract({}),
+      kind: "supplier",
+      lines: [
+        {
+          supply: { id: PAPER.id, name: PAPER.name, unit: PAPER.unit },
+          quantity: 10,
+          price: 450,
+          amount: 4_500,
+        },
+      ],
+      subtotal: 4_500,
+      total: 4_500,
+      ...overrides,
+    });
+
+    /** The Supplies whose names contain the search, as the API finds them. */
+    const findSupplies = (supplies: Supply[]) => (url: URL) => {
+      const search = (url.searchParams.get("search") ?? "").toLowerCase();
+      const items = supplies.filter((s) =>
+        [s.name, ...s.otherNames].some((name) => name.toLowerCase().includes(search)),
+      );
+      return Response.json({ items, total: items.length } satisfies SupplyPage);
+    };
+
+    /** Opens the form for a new supplier Contract. */
+    async function enterSupplierContract(): Promise<HTMLElement> {
+      await contractsTab();
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Enter contract" }));
+      const dialog = screen.getByRole("dialog", { name: "Enter contract" });
+      await user.selectOptions(within(dialog).getByLabelText("Kind"), "Supplier");
+      fireEvent.change(within(dialog).getByLabelText("Start date *"), {
+        target: { value: "2026-01-01" },
+      });
+      return dialog;
+    }
+
+    it("lists a supplier Contract with its Supplies, units and prices", async () => {
+      mockCompany([supplierContract()]);
+      await contractsTab();
+
+      const item = await listed("Ongoing supplier Contract from 1 Mar 2025");
+      expect(item.textContent).toContain("Printer paper × 10 box at €4.50");
+      expect(within(item).getByText("€45.00")).toBeDefined();
+    });
+
+    it("enters a supplier Contract, finding a Supply by another of its names", async () => {
+      mockCompany([], {
+        "GET /api/supplies": findSupplies([PAPER, TONER]),
+        [`POST /api/companies/${COMPANY.id}/contracts`]: () =>
+          Response.json(supplierContract(), { status: 201 }),
+      });
+      const dialog = await enterSupplierContract();
+      const user = userEvent.setup();
+      expect(within(dialog).getByText("Supplier Contract with Acme GmbH")).toBeDefined();
+
+      await user.click(within(dialog).getByRole("button", { name: "Enter contract" }));
+      expect(within(dialog).getByText("Choose a Supply.")).toBeDefined();
+      expect(within(dialog).getByText("Enter the agreed price")).toBeDefined();
+
+      await user.type(within(dialog).getByLabelText("Supply 1"), "a4");
+      await user.click(
+        await within(dialog).findByRole("button", { name: /^Printer paper \(box\)/ }),
+      );
+      expect(within(dialog).getByText("Printer paper (box)")).toBeDefined();
+      await user.clear(within(dialog).getByLabelText("Quantity 1"));
+      await user.type(within(dialog).getByLabelText("Quantity 1"), "10");
+      await user.type(within(dialog).getByLabelText("Price 1"), "4.50");
+      const totals = within(dialog).getByRole("group", { name: "Total" });
+      expect(totals.textContent).toContain("Total€45.00");
+
+      await user.click(within(dialog).getByRole("button", { name: "Enter contract" }));
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+        kind: "supplier",
+        term: "ongoing",
+        startDate: "2026-01-01",
+        lines: [{ supplyId: PAPER.id, quantity: 10, price: 450 }],
+        discount: null,
+      });
+    });
+
+    it("adds a new Supply from the picker and puts it on the line", async () => {
+      const STAPLES: Supply = {
+        id: "88888888-8888-4888-8888-888888888883",
+        name: "Staples",
+        otherNames: [],
+        unit: "pack",
+        version: 1,
+      };
+      mockCompany([], {
+        "GET /api/supplies": findSupplies([PAPER, TONER]),
+        "POST /api/supplies": () => Response.json(STAPLES, { status: 201 }),
+      });
+      const dialog = await enterSupplierContract();
+      const user = userEvent.setup();
+
+      await user.type(within(dialog).getByLabelText("Supply 1"), "Staples");
+      await user.click(await within(dialog).findByRole("button", { name: "Add Supply" }));
+      await user.click(within(dialog).getByRole("button", { name: "Save Supply" }));
+      expect(within(dialog).getByText("Enter its unit, such as piece or kg.")).toBeDefined();
+      await user.type(within(dialog).getByLabelText("Unit of Staples"), "pack");
+      await user.click(within(dialog).getByRole("button", { name: "Save Supply" }));
+
+      expect(await within(dialog).findByText("Staples (pack)")).toBeDefined();
+      expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+        name: "Staples",
+        unit: "pack",
+      });
+    });
+
+    it("adds what was typed as another name of a Supply and puts that Supply on the line", async () => {
+      mockCompany([], {
+        "GET /api/supplies": findSupplies([PAPER, TONER]),
+        [`PATCH /api/supplies/${TONER.id}`]: () =>
+          Response.json({ ...TONER, otherNames: ["Ink"], version: 3 }),
+      });
+      const dialog = await enterSupplierContract();
+      const user = userEvent.setup();
+
+      await user.type(within(dialog).getByLabelText("Supply 1"), "Ink");
+      await user.click(await within(dialog).findByRole("button", { name: "Add as another name" }));
+      await user.type(within(dialog).getByLabelText("Another name of"), "ton");
+      await user.click(await within(dialog).findByRole("button", { name: "Add “Ink” to Toner" }));
+
+      expect(await within(dialog).findByText("Toner (piece)")).toBeDefined();
+      expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({
+        version: 2,
+        addNames: ["Ink"],
+      });
+    });
+
+    it("shows why a name can't be added", async () => {
+      mockCompany([], {
+        "GET /api/supplies": findSupplies([TONER]),
+        "POST /api/supplies": () =>
+          problem("duplicate", {
+            detail: "A4 paper is already a name of Printer paper.",
+            errors: [{ path: "/name", message: "A4 paper is already a name of Printer paper." }],
+          }),
+      });
+      const dialog = await enterSupplierContract();
+      const user = userEvent.setup();
+
+      await user.type(within(dialog).getByLabelText("Supply 1"), "A4 paper");
+      await user.click(await within(dialog).findByRole("button", { name: "Add Supply" }));
+      await user.type(within(dialog).getByLabelText("Unit of A4 paper"), "box");
+      await user.click(within(dialog).getByRole("button", { name: "Save Supply" }));
+
+      expect(
+        await within(dialog).findByText("A4 paper is already a name of Printer paper."),
+      ).toBeDefined();
+    });
+
+    it("changes a Supply's price on a running Contract", async () => {
+      const running = supplierContract({ version: 4 });
+      mockCompany([running], {
+        "GET /api/supplies": findSupplies([PAPER, TONER]),
+        [`PATCH /api/contracts/${running.id}`]: () =>
+          Response.json(supplierContract({ version: 5 })),
+      });
+      await contractsTab();
+      const user = userEvent.setup();
+      await user.click(
+        within(await listed("Ongoing supplier Contract from 1 Mar 2025")).getByRole("button", {
+          name: "Edit",
+        }),
+      );
+      const dialog = screen.getByRole("dialog", { name: "Edit Contract" });
+      expect(within(dialog).getByText("Printer paper (box)")).toBeDefined();
+      await user.clear(within(dialog).getByLabelText("Price 1"));
+      await user.type(within(dialog).getByLabelText("Price 1"), "4.80");
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({
+        version: 4,
+        startDate: "2025-03-01",
+        lines: [{ supplyId: PAPER.id, quantity: 10, price: 480 }],
+        discount: null,
+      });
+    });
+
+    it("shows a supplier Contract's History, with Supplies and their prices", async () => {
+      const item = supplierContract();
+      mockCompany([item], {
+        [`GET /api/contracts/${item.id}/history`]: () =>
+          Response.json({
+            startsAt: "2026-12-01T00:00:00.000Z",
+            total: 1,
+            companyNames: {},
+            items: [
+              {
+                id: crypto.randomUUID(),
+                kind: "edited",
+                at: "2026-12-09T10:00:00.000Z",
+                author: ada,
+                changes: [
+                  {
+                    field: "supplies",
+                    old: "Printer paper × 10 at 450",
+                    new: "Printer paper × 10 at 480",
+                  },
+                ],
+                note: null,
+                alongWithCompany: null,
+                contactPersons: [],
+                cause: null,
+              },
+            ],
+          } satisfies HistoryPage),
+      });
+      await contractsTab();
+      await userEvent.setup().click(
+        within(await listed("Ongoing supplier Contract from 1 Mar 2025")).getByRole("button", {
+          name: "History",
+        }),
+      );
+
+      const rows = (await screen.findAllByRole("row")).map((row) => row.textContent);
+      expect(rows).toContain("SupplyPrinter paper × 10 at €4.50Printer paper × 10 at €4.80");
+    });
   });
 });
 

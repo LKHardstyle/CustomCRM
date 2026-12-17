@@ -60,7 +60,7 @@ export interface Page<T> {
 type ListOptions = ListQueryData;
 
 /** Escapes LIKE wildcards so user input is matched literally. */
-function likePattern(search: string): string {
+export function likePattern(search: string): string {
   return `%${search.replaceAll(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 

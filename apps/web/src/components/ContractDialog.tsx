@@ -2,7 +2,7 @@ import type { Contract, ContractCreate, ContractTerm, ContractUpdate } from "@cu
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactElement } from "react";
 import { api } from "../api.ts";
-import { TERM_LABELS } from "../contracts.ts";
+import { KIND_LABELS, TERM_LABELS } from "../contracts.ts";
 import { toFailure, type FieldErrors } from "../forms.ts";
 import { Dialog } from "./Dialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
@@ -18,8 +18,18 @@ import {
   ProductLinesFields,
   type LinesValues,
 } from "./ProductLines.tsx";
+import {
+  checkSupplyLines,
+  newSupplyLines,
+  SupplyLinesFields,
+  supplyLinesToSend,
+  supplyLinesValuesOf,
+  type SupplyLinesValues,
+} from "./SupplyLines.tsx";
 
-interface Values extends LinesValues {
+/** A sales Contract's Product lines and a supplier Contract's Supply lines, both kept as typed. */
+interface Values extends LinesValues, SupplyLinesValues {
+  kind: Contract["kind"];
   term: ContractTerm;
   startDate: string;
 }
@@ -30,22 +40,28 @@ interface Values extends LinesValues {
  * being edited may lose all of them, which ends it; a one-time one keeps one.
  */
 function check(values: Values, currency: string, editing: Contract | undefined): FieldErrors {
+  const what = values.kind === "sales" ? "Product" : "Supply";
   const noLines =
     editing === undefined
-      ? "Add at least one Product."
+      ? `Add at least one ${what}.`
       : editing.term === "one-time"
-        ? "A one-time Contract keeps at least one Product."
+        ? `A one-time Contract keeps at least one ${what}.`
         : undefined;
-  const errors = checkLines(values, currency, noLines);
+  const errors =
+    values.kind === "sales"
+      ? checkLines(values, currency, noLines)
+      : checkSupplyLines(values, currency, noLines);
   if (values.startDate === "") errors["startDate"] = "Choose the day it started.";
   return errors;
 }
 
 /**
- * Enters a sales Contract at a Company, or edits one that hasn't ended (`editing`): its start date,
- * lines and Discount, never its term. When editing, the lines are filled in as they are, Products
- * retired since included: they may stay, at their line's price. The subtotal, Discount and total
- * are worked out as the User types, the same way the API works them out.
+ * Enters a sales or supplier Contract at a Company, or edits one that hasn't ended (`editing`): its
+ * start date, lines and Discount, never its kind or term. When editing a sales Contract, the lines
+ * are filled in as they are, Products retired since included: they may stay, at their line's
+ * price. A supplier Contract's lines each carry the price agreed with the Supplier, which may
+ * change. The subtotal, Discount and total are worked out as the User types, the same way the API
+ * works them out.
  */
 export function ContractDialog({
   company,
@@ -57,15 +73,23 @@ export function ContractDialog({
   onClose: () => void;
 }): ReactElement {
   const queryClient = useQueryClient();
-  const [values, setValues] = useState<Values>(() =>
-    editing === undefined
-      ? { term: "ongoing", startDate: "", ...newLines() }
-      : {
-          term: editing.term,
-          startDate: editing.startDate,
+  const [values, setValues] = useState<Values>(() => {
+    if (editing === undefined) {
+      return { kind: "sales", term: "ongoing", startDate: "", ...newSupplyLines(), ...newLines() };
+    }
+    const common = { kind: editing.kind, term: editing.term, startDate: editing.startDate };
+    return editing.kind === "sales"
+      ? {
+          ...common,
+          ...newSupplyLines(),
           ...linesValuesOf(editing.lines, editing.discount, editing.currency),
-        },
-  );
+        }
+      : {
+          ...common,
+          ...newLines(),
+          ...supplyLinesValuesOf(editing.lines, editing.discount, editing.currency),
+        };
+  });
   const [errors, setErrors] = useState<FieldErrors>({});
 
   const products = useQuery({
@@ -73,7 +97,10 @@ export function ContractDialog({
     queryFn: ({ signal }) => api.listProducts({ includeRetired: false }, signal),
   });
   const currency = editing?.currency ?? products.data?.currency ?? "EUR";
-  const offered = offeredProducts(editing?.lines ?? [], products.data?.items);
+  const offered = offeredProducts(
+    editing?.kind === "sales" ? editing.lines : [],
+    products.data?.items,
+  );
   const discount = discountOf(values, currency);
 
   const save = useMutation({
@@ -99,15 +126,21 @@ export function ContractDialog({
     const found = check(values, currency, editing);
     setErrors(found);
     if (Object.keys(found).length > 0 || !discount.ok) return;
-    const fields = {
-      startDate: values.startDate,
-      lines: linesToSend(values),
-      discount: discount.discount,
-    };
-    if (editing === undefined) {
-      save.mutate({ enter: { kind: "sales", term: values.term, ...fields } });
+    const common = { startDate: values.startDate, discount: discount.discount };
+    if (values.kind === "sales") {
+      const lines = linesToSend(values);
+      if (editing === undefined) {
+        save.mutate({ enter: { kind: "sales", term: values.term, ...common, lines } });
+      } else {
+        save.mutate({ id: editing.id, edit: { version: editing.version, ...common, lines } });
+      }
     } else {
-      save.mutate({ id: editing.id, edit: { version: editing.version, ...fields } });
+      const lines = supplyLinesToSend(values, currency);
+      if (editing === undefined) {
+        save.mutate({ enter: { kind: "supplier", term: values.term, ...common, lines } });
+      } else {
+        save.mutate({ id: editing.id, edit: { version: editing.version, ...common, lines } });
+      }
     }
   }
 
@@ -124,7 +157,23 @@ export function ContractDialog({
           submit();
         }}
       >
-        <p>Sales Contract with {company.name}</p>
+        <p>
+          {KIND_LABELS[values.kind]} Contract with {company.name}
+        </p>
+        {editing === undefined ? (
+          <Choice
+            label="Kind"
+            value={values.kind}
+            options={[
+              ["sales", KIND_LABELS.sales],
+              ["supplier", KIND_LABELS.supplier],
+            ]}
+            onChange={(kind) => {
+              setValues((v) => ({ ...v, kind: kind === "supplier" ? "supplier" : "sales" }));
+              setErrors({});
+            }}
+          />
+        ) : null}
         {editing === undefined ? (
           <Choice
             label="Term"
@@ -150,18 +199,33 @@ export function ContractDialog({
             setValues((v) => ({ ...v, startDate }));
           }}
         />
-        <ProductLinesFields
-          values={values}
-          update={(change) => {
-            setValues((v) => ({ ...v, ...change(v) }));
-          }}
-          errors={errors}
-          offered={offered}
-          currency={currency}
-          productsFailed={products.isError}
-        />
-        {editing?.term === "ongoing" && values.lines.length === 0 ? (
-          <p className="muted">Saving with no Products ends this Contract today.</p>
+        {values.kind === "sales" ? (
+          <ProductLinesFields
+            values={values}
+            update={(change) => {
+              setValues((v) => ({ ...v, ...change(v) }));
+            }}
+            errors={errors}
+            offered={offered}
+            currency={currency}
+            productsFailed={products.isError}
+          />
+        ) : (
+          <SupplyLinesFields
+            values={values}
+            update={(change) => {
+              setValues((v) => ({ ...v, ...change(v) }));
+            }}
+            errors={errors}
+            currency={currency}
+          />
+        )}
+        {editing?.term === "ongoing" &&
+        (values.kind === "sales" ? values.lines : values.supplyLines).length === 0 ? (
+          <p className="muted">
+            Saving with no {values.kind === "sales" ? "Products" : "Supplies"} ends this Contract
+            today.
+          </p>
         ) : null}
 
         <ErrorMessage message={failure?.message} />

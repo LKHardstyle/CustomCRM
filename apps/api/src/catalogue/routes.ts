@@ -10,15 +10,22 @@ import {
   stageListSchema,
   stageSchema,
   stageUpdateSchema,
+  supplyCreateSchema,
+  supplyListQuerySchema,
+  supplyPageSchema,
+  supplySchema,
+  supplyUpdateSchema,
 } from "@customcrm/shared";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { admin, member } from "../auth/route-access.ts";
+import { actor, admin, member } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
 import * as repo from "./repository.ts";
+import * as supplies from "./supplies.ts";
 
 /**
- * The Catalogue: every User reads it, and only Admins change it.
+ * The Catalogue: every User reads it, and only Admins change it, except that Owners of any Company
+ * add Supplies and names to them too.
  *
  * @param currency The one currency the CRM uses (ISO 4217); prices are in its minor unit.
  */
@@ -108,6 +115,40 @@ export function catalogueRoutes(db: Db, currency: string): FastifyPluginCallback
         schema: { body: oneTimePeriodSchema, response: { 200: oneTimePeriodSchema } },
       },
       (request) => repo.setOneTimePeriod(db, request.body),
+    );
+
+    app.get(
+      "/supplies",
+      {
+        config: member(),
+        schema: { querystring: supplyListQuerySchema, response: { 200: supplyPageSchema } },
+      },
+      (request) => supplies.listSupplies(db, request.query),
+    );
+
+    // Owners of any Company and Admins: the repository checks, refusing others with 403.
+    app.post(
+      "/supplies",
+      {
+        config: member("role-required", "duplicate"),
+        schema: { body: supplyCreateSchema, response: { 201: supplySchema } },
+      },
+      async (request, reply) =>
+        reply.code(201).send(await supplies.addSupply(db, request.body, actor(request))),
+    );
+
+    // Adds other names (Owners of any Company and Admins).
+    app.patch(
+      "/supplies/:id",
+      {
+        config: member("role-required", "not-found", "stale-version", "duplicate"),
+        schema: {
+          params: idParamsSchema,
+          body: supplyUpdateSchema,
+          response: { 200: supplySchema },
+        },
+      },
+      (request) => supplies.addSupplyNames(db, request.params.id, request.body, actor(request)),
     );
 
     done();

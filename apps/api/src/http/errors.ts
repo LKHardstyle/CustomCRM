@@ -62,6 +62,18 @@ export const ownerOrAdminRequired = (): HttpProblem =>
     detail: "Only an Admin or one of this Company's Owners can do this.",
   });
 
+/**
+ * Adding a Supply, or a name to one, asked by a Member who owns no Company: only Owners, who
+ * enter supplier Contracts, and Admins may.
+ */
+export const ownerOfACompanyRequired = (): HttpProblem =>
+  new HttpProblem({
+    type: problemType("role-required"),
+    title: "Forbidden",
+    status: 403,
+    detail: "Only an Admin or an Owner of a Company can add Supplies and their names.",
+  });
+
 export const csrfHeaderMissing = (): HttpProblem =>
   new HttpProblem({
     type: problemType("csrf-header-missing"),

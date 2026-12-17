@@ -113,8 +113,9 @@ const GROUPS = {
  * then nothing is recorded).
  *
  * The sales group: a Customer while a sales Contract is running, a Former customer once one has
- * started and none is running, otherwise a Prospect while a Deal is open. A Contract whose start
- * date hasn't come yet counts for nothing until that day.
+ * started and none is running, otherwise a Prospect while a Deal is open. The supplier group: a
+ * Supplier while a supplier Contract is running, a Former supplier once one has started and none
+ * is running. A Contract whose start date hasn't come yet counts for nothing until that day.
  *
  * Call inside the transaction that makes the change, holding the Company row `for update`, so
  * that two recomputes for one Company run one after the other.
@@ -138,9 +139,10 @@ export async function recomputeRelationships(
     ])
     .where("company_id", "=", companyId)
     .executeTakeFirstOrThrow();
-  const sales = await trx
+  const contracts = await trx
     .selectFrom("contracts")
     .select((eb) => [
+      "kind",
       eb.fn.countAll<string>().as("started"),
       eb.fn
         .countAll<string>()
@@ -153,15 +155,24 @@ export async function recomputeRelationships(
         .as("running"),
     ])
     .where("company_id", "=", companyId)
-    .where("kind", "=", "sales")
+    .where("kind", "in", ["sales", "supplier"])
     .where("starts_on", "<=", today)
-    .executeTakeFirstOrThrow();
+    .groupBy("kind")
+    .execute();
+  const count = (kind: "sales" | "supplier") => {
+    const row = contracts.find((found) => found.kind === kind);
+    return { started: Number(row?.started ?? 0), running: Number(row?.running ?? 0) };
+  };
+  const sales = count("sales");
+  const supplier = count("supplier");
 
   // Group by group: undefined leaves the group as it is.
   const decided: Partial<Record<keyof typeof GROUPS, readonly Relationship[]>> = {};
-  if (Number(sales.running) > 0) decided.sales = ["customer"];
-  else if (Number(sales.started) > 0) decided.sales = ["former-customer"];
+  if (sales.running > 0) decided.sales = ["customer"];
+  else if (sales.started > 0) decided.sales = ["former-customer"];
   else if (Number(deals.all) > 0) decided.sales = Number(deals.open) > 0 ? ["prospect"] : [];
+  if (supplier.running > 0) decided.supplier = ["supplier"];
+  else if (supplier.started > 0) decided.supplier = ["former-supplier"];
 
   const current = await trx
     .selectFrom("company_relationships")

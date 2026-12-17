@@ -1,4 +1,4 @@
-import { isProblem, problemSchema } from "@customcrm/shared";
+import { isProblem, problemSchema, salesContractSchema } from "@customcrm/shared";
 import type { LightMyRequestResponse } from "fastify";
 import { describe, expect, it } from "vitest";
 import { contractHelpers } from "./contracts-bed.ts";
@@ -16,7 +16,13 @@ describe.runIf(url)("Editing sales Contracts", () => {
   const t = interactionsBed(url ?? "");
   const { createCompany, invalidPaths } = t;
   const { product, editProduct } = dealHelpers(t);
-  const { ownedCompany, entered, edit, edited, contract, history, setPeriod } = contractHelpers(t);
+  const contracts = contractHelpers(t);
+  const { ownedCompany, edit, contract, history, setPeriod } = contracts;
+  // Every Contract here is a sales Contract.
+  const entered = async (companyId: string, body: object) =>
+    salesContractSchema.parse(await contracts.entered(companyId, body));
+  const edited = async (id: string, body: object) =>
+    salesContractSchema.parse(await contracts.edited(id, body));
 
   function expectProblem(res: LightMyRequestResponse, status: number, name: string) {
     expect(res.statusCode).toBe(status);
