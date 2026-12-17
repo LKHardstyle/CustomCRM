@@ -1,5 +1,6 @@
 import {
   contractCreateSchema,
+  contractEndSchema,
   contractPageSchema,
   contractQuerySchema,
   contractSchema,
@@ -15,7 +16,7 @@ import { serverToday } from "../today.ts";
 import * as repo from "./repository.ts";
 
 /**
- * Contracts: any User reads them; only a Company's current Owners and Admins enter and edit them
+ * Contracts: any User reads them; only a Company's current Owners and Admins enter, edit and end them
  * (ADR 0006, ADR 0007).
  *
  * @param currency The one currency the CRM uses (ISO 4217); every amount is in its minor unit.
@@ -87,6 +88,20 @@ export function contractsRoutes(
       },
       (request) =>
         repo.updateContract(db, request.params.id, request.body, actor(request), currency, today()),
+    );
+
+    app.post(
+      "/contracts/:id/end",
+      {
+        config: adminPowers("not-found", "stale-version", "contract-ended"),
+        schema: {
+          params: idParamsSchema,
+          body: contractEndSchema,
+          response: { 200: contractSchema },
+        },
+      },
+      (request) =>
+        repo.endContract(db, request.params.id, request.body, actor(request), currency, today()),
     );
 
     app.get(

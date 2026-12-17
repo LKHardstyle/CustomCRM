@@ -8,6 +8,7 @@ import {
   type ContractPage,
   type HistoryEntry,
   type HistoryPage,
+  type SalesContract,
 } from "@customcrm/shared";
 import type { LightMyRequestResponse } from "fastify";
 import { expect } from "vitest";
@@ -25,11 +26,21 @@ export interface ContractHelpers {
   edit: (id: string, body: object) => Promise<LightMyRequestResponse>;
   /** Edits one and expects it to be edited. */
   edited: (id: string, body: object) => Promise<Contract>;
+  /** Ends a partnership Contract by hand. */
+  endIt: (id: string, body: object) => Promise<LightMyRequestResponse>;
+  /** Ends one and expects it to be ended. */
+  end: (id: string, body: object) => Promise<Contract>;
   contract: (id: string) => Promise<Contract>;
   contracts: (companyId: string) => Promise<ContractPage>;
   history: (id: string) => Promise<HistoryPage>;
   /** Sets the one-time period, as an Admin. */
   setPeriod: (months: number) => Promise<void>;
+}
+
+/** The Contract, which must be a sales Contract. */
+export function asSales(contract: Contract): SalesContract {
+  if (contract.kind !== "sales") throw new Error(`Expected a sales Contract, got ${contract.kind}`);
+  return contract;
 }
 
 export function contractHelpers(t: InteractionsBed): ContractHelpers {
@@ -58,6 +69,12 @@ export function contractHelpers(t: InteractionsBed): ContractHelpers {
     edit: (id, body) => t.call("PATCH", `/contracts/${id}`, body),
     edited: async (id, body) => {
       const res = await helpers.edit(id, body);
+      expect(res.statusCode).toBe(200);
+      return contractSchema.parse(res.json());
+    },
+    endIt: (id, body) => t.call("POST", `/contracts/${id}/end`, body),
+    end: async (id, body) => {
+      const res = await helpers.endIt(id, body);
       expect(res.statusCode).toBe(200);
       return contractSchema.parse(res.json());
     },

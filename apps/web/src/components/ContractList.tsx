@@ -10,6 +10,7 @@ import { useMayArchiveAt } from "../signedInUser.ts";
 import { ContractDialog } from "./ContractDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryList } from "./HistoryList.tsx";
+import { EndContractDialog } from "./PartnershipContractDialog.tsx";
 
 /**
  * A Company's Contracts, running and ended, newest start date first. Its Owners and Admins enter
@@ -108,9 +109,10 @@ function status(contract: Contract): string {
 }
 
 /**
- * One Contract: its term and start date, whether it runs, until when, its lines and what it is
- * worth, and the Deal it was won from. One that hasn't ended can be edited by those who may. Its
- * History, and that Deal's, are shown on request.
+ * One Contract: its kind, term and start date, whether it runs, until when, and its lines and what
+ * it is worth and the Deal it was won from, or what a partnership is about and accomplishes. One
+ * that hasn't ended can be edited by those who may, and a partnership one ended. Its History, and
+ * that Deal's, are shown on request.
  */
 function ContractItem({
   contract,
@@ -125,6 +127,7 @@ function ContractItem({
   shown: boolean;
 }): ReactElement {
   const [editing, setEditing] = useState(false);
+  const [ending, setEnding] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showDealHistory, setShowDealHistory] = useState(false);
   const historyId = useId();
@@ -133,26 +136,40 @@ function ContractItem({
   return (
     <li className="card" aria-current={shown ? "true" : undefined}>
       <h3>{contractHeading(contract)}</h3>
-      <p>
-        {status(contract)}
-        {contract.runsUntil === null ? null : (
-          <>
-            {" · runs until "}
-            <time dateTime={contract.runsUntil}>{formatDueDate(contract.runsUntil)}</time>
-          </>
-        )}
-      </p>
-      {contract.deal === null ? null : <p>Won from the Deal {contract.deal.title}</p>}
-      {contract.lines.length === 0 ? null : (
-        <p>
-          {contract.lines
-            .map((line) => `${line.product.name} × ${String(line.quantity)}`)
-            .join(", ")}
-        </p>
+      {contract.kind === "sales" ? (
+        <>
+          <p>
+            {status(contract)}
+            {contract.runsUntil === null ? null : (
+              <>
+                {" · runs until "}
+                <time dateTime={contract.runsUntil}>{formatDueDate(contract.runsUntil)}</time>
+              </>
+            )}
+          </p>
+          {contract.deal === null ? null : <p>Won from the Deal {contract.deal.title}</p>}
+          {contract.lines.length === 0 ? null : (
+            <p>
+              {contract.lines
+                .map((line) => `${line.product.name} × ${String(line.quantity)}`)
+                .join(", ")}
+            </p>
+          )}
+          <p>
+            <strong>{formatPrice(contract.total, contract.currency)}</strong>
+          </p>
+        </>
+      ) : (
+        <>
+          <p>{status(contract)}</p>
+          <p className="text">
+            <strong>About:</strong> {contract.about}
+          </p>
+          <p className="text">
+            <strong>Accomplishes:</strong> {contract.accomplishes}
+          </p>
+        </>
       )}
-      <p>
-        <strong>{formatPrice(contract.total, contract.currency)}</strong>
-      </p>
       <div className="actions">
         {mayChange && contract.endDate === null ? (
           <button
@@ -163,6 +180,17 @@ function ContractItem({
             }}
           >
             Edit
+          </button>
+        ) : null}
+        {mayChange && contract.kind === "partnership" && contract.endDate === null ? (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setEnding(true);
+            }}
+          >
+            End
           </button>
         ) : null}
         <button
@@ -176,7 +204,7 @@ function ContractItem({
         >
           History
         </button>
-        {contract.deal === null ? null : (
+        {contract.kind !== "sales" || contract.deal === null ? null : (
           <button
             type="button"
             className="secondary"
@@ -199,10 +227,23 @@ function ContractItem({
           }}
         />
       ) : null}
+      {ending && contract.kind === "partnership" ? (
+        <EndContractDialog
+          contract={contract}
+          onClose={() => {
+            setEnding(false);
+          }}
+        />
+      ) : null}
       <div id={historyId}>
-        {showHistory ? <HistoryList contractId={contract.id} currency={contract.currency} /> : null}
+        {showHistory ? (
+          <HistoryList
+            contractId={contract.id}
+            currency={contract.kind === "sales" ? contract.currency : ""}
+          />
+        ) : null}
       </div>
-      {contract.deal === null ? null : (
+      {contract.kind !== "sales" || contract.deal === null ? null : (
         <div id={dealHistoryId}>
           {showDealHistory ? (
             <HistoryList dealId={contract.deal.id} currency={contract.currency} />

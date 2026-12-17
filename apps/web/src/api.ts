@@ -59,6 +59,7 @@ import {
   dealSchema,
   type Contract,
   type ContractCreate,
+  type ContractEnd,
   type ContractPage,
   type ContractUpdate,
   type Deal,
@@ -519,9 +520,12 @@ export const api = {
       method: "POST",
       body,
     }),
-  /** Edits its start date, lines and Discount (Owners and Admins). */
+  /** Edits its start date, and its lines and Discount or its texts (Owners and Admins). */
   updateContract: (id: string, body: ContractUpdate): Promise<Contract> =>
     request(contractSchema, `/contracts/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+  /** Ends a partnership Contract by hand (Owners and Admins). */
+  endContract: (id: string, body: ContractEnd): Promise<Contract> =>
+    request(contractSchema, `/contracts/${encodeURIComponent(id)}/end`, { method: "POST", body }),
   companyContracts: (
     id: string,
     params: HistoryQuery,

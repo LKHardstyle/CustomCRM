@@ -9,7 +9,7 @@ import {
 } from "@customcrm/shared";
 import type { LightMyRequestResponse } from "fastify";
 import { describe, expect, it } from "vitest";
-import { contractHelpers } from "./contracts-bed.ts";
+import { asSales, contractHelpers } from "./contracts-bed.ts";
 import { testDatabaseUrl } from "./db.ts";
 import { dealHelpers } from "./deals-bed.ts";
 import { interactionsBed, NOW } from "./interactions-bed.ts";
@@ -170,7 +170,7 @@ describe.runIf(url)("Winning Deals", () => {
 
       await won(opening.id, { version: 2, term: "ongoing" });
 
-      const [contract] = (await contracts(globex.id)).items;
+      const [contract] = (await contracts(globex.id)).items.map(asSales);
       expect(contract?.lines.map((line) => line.product.id)).toEqual([licence.id]);
     });
 

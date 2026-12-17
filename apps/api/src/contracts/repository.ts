@@ -1,6 +1,7 @@
 import type {
   Contract,
   ContractCreateData,
+  ContractEndData,
   ContractTerm,
   Discount,
   ContractPage,
@@ -10,7 +11,7 @@ import type {
   HistoryPage,
   HistoryQueryData,
 } from "@customcrm/shared";
-import { sql, type Transaction } from "kysely";
+import { sql, type Transaction, type Updateable } from "kysely";
 import type { Actor } from "../auth/actor.ts";
 import {
   discountColumns,
@@ -38,10 +39,11 @@ import {
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
 /**
- * Enters a sales Contract by hand at an active Company: 404 if there is no such active Company,
- * 403 unless the actor is one of its current Owners or an Admin (ADR 0006), and 400 naming every
- * Product that is not active. Each line takes its Product's price now; a one-time Contract runs
- * until the day before its start date plus the one-time period at this moment. The Company's
+ * Enters a Contract by hand at an active Company: 404 if there is no such active Company, 403
+ * unless the actor is one of its current Owners or an Admin (ADR 0006). A sales Contract is 400
+ * naming every Product that is not active; each line takes its Product's price now, and a one-time
+ * Contract runs until the day before its start date plus the one-time period at this moment. A
+ * partnership Contract has no lines and runs until it is ended by hand. The Company's
  * Relationships are recomputed, with the Contract as their cause.
  *
  * @param today The server's today, which decides whether it is running.
@@ -66,21 +68,47 @@ export async function enterContract(
     if (company === undefined) throw notFound("The company");
     await requireAdminPowers(trx, [company.id], actor);
 
-    const errors: FieldErrors[number][] = [];
-    const lines = await priceLines(trx, input.lines, new Map(), errors);
-    if (errors.length > 0) throw invalidRequest(400, errors);
-
-    const contract = await createSalesContract(trx, {
-      companyId: company.id,
-      term: input.term,
-      startDate: input.startDate,
-      lines,
-      discount: input.discount ?? null,
-      dealId: null,
-      createdBy: actor.id,
-      currency,
-      today,
-    });
+    let contract: Contract;
+    if (input.kind === "sales") {
+      const errors: FieldErrors[number][] = [];
+      const lines = await priceLines(trx, input.lines, new Map(), errors);
+      if (errors.length > 0) throw invalidRequest(400, errors);
+      contract = await createSalesContract(trx, {
+        companyId: company.id,
+        term: input.term,
+        startDate: input.startDate,
+        lines,
+        discount: input.discount ?? null,
+        dealId: null,
+        createdBy: actor.id,
+        currency,
+        today,
+      });
+    } else {
+      const { id } = await trx
+        .insertInto("contracts")
+        .values({
+          company_id: company.id,
+          kind: input.kind,
+          term: null,
+          starts_on: input.startDate,
+          ...discountColumns(null),
+          about: input.about,
+          accomplishes: input.accomplishes,
+          created_by: actor.id,
+        })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      const entered = await findContract(trx, id, currency, today);
+      if (entered === undefined) throw new Error("The entered Contract could not be read back");
+      await recordChange(trx, {
+        record: { contractId: id },
+        kind: "created",
+        userId: actor.id,
+        changes: contractChanges(null, entered),
+      });
+      contract = entered;
+    }
     const cause = { kind: "contract", id: contract.id } as const;
     await recomputeRelationships(trx, company.id, cause, actor.id, today);
     return contract;
@@ -187,78 +215,186 @@ export async function updateContract(
 ): Promise<Contract> {
   const { version, ...fields } = input;
   return db.transaction().execute(async (trx) => {
-    // The Company first, as entering locks it. A Contract's Company never changes.
-    const company = await trx
-      .selectFrom("companies")
-      .select("id")
-      .where("id", "=", (eb) =>
-        eb.selectFrom("contracts").select("company_id").where("id", "=", id),
-      )
-      .where("archived_at", "is", null)
-      .forUpdate()
-      .executeTakeFirst();
-    if (company === undefined) throw notFound("The Contract");
-    const current = await trx
-      .selectFrom("contracts")
-      .select("version")
-      .where("id", "=", id)
-      .forUpdate()
-      .executeTakeFirst();
-    const before = await findContract(trx, id, currency, today);
-    if (current === undefined || before === undefined) throw notFound("The Contract");
-    await requireAdminPowers(trx, [company.id], actor);
-    if (current.version !== version) throw staleVersion();
-    if (before.endDate !== null) throw contractEnded(before.endDate);
+    const { companyId, before } = await lockForChange(trx, id, version, actor, currency, today);
 
     const errors: FieldErrors[number][] = [];
+    let changes: boolean;
+    let set: Updateable<Database["contracts"]>;
     let lines: PricedLine[] | undefined;
-    if (fields.lines !== undefined) {
-      const kept = new Map(before.lines.map((line) => [line.product.id, line.price]));
-      lines = await priceLines(trx, fields.lines, kept, errors);
-      if (fields.lines.length === 0 && before.term === "one-time") {
-        errors.push({
-          path: "/lines",
-          message: "A one-time Contract keeps at least one line; it ends only by its period.",
-        });
+    if (before.kind === "sales") {
+      for (const field of ["about", "accomplishes"] as const) {
+        if (fields[field] !== undefined) {
+          errors.push({ path: `/${field}`, message: "Only a partnership Contract has this." });
+        }
       }
-    }
-    if (errors.length > 0) throw invalidRequest(400, errors);
+      if (fields.lines !== undefined) {
+        const kept = new Map(before.lines.map((line) => [line.product.id, line.price]));
+        lines = await priceLines(trx, fields.lines, kept, errors);
+        if (fields.lines.length === 0 && before.term === "one-time") {
+          errors.push({
+            path: "/lines",
+            message: "A one-time Contract keeps at least one line; it ends only by its period.",
+          });
+        }
+      }
+      if (errors.length > 0) throw invalidRequest(400, errors);
 
-    const changes =
-      (fields.startDate !== undefined && fields.startDate !== before.startDate) ||
-      (fields.lines !== undefined && !sameLines(fields.lines, before.lines)) ||
-      (fields.discount !== undefined && !sameDiscount(fields.discount, before.discount));
-    if (!changes) return before;
-
-    const startDate = fields.startDate ?? before.startDate;
-    const ends = lines?.length === 0;
-    await trx
-      .updateTable("contracts")
-      .set({
+      changes =
+        (fields.startDate !== undefined && fields.startDate !== before.startDate) ||
+        (fields.lines !== undefined && !sameLines(fields.lines, before.lines)) ||
+        (fields.discount !== undefined && !sameDiscount(fields.discount, before.discount));
+      const startDate = fields.startDate ?? before.startDate;
+      set = {
         starts_on: startDate,
-        ...(before.term === "one-time" && startDate !== before.startDate
+        ...(changes && before.term === "one-time" && startDate !== before.startDate
           ? { runs_until: await runsUntil(trx, startDate) }
           : {}),
-        ...(ends ? { ends_on: today > startDate ? today : startDate } : {}),
+        ...(lines?.length === 0 ? { ends_on: today > startDate ? today : startDate } : {}),
         ...(fields.discount === undefined ? {} : discountColumns(fields.discount)),
-        version: sql`version + 1`,
-        updated_at: sql`now()`,
-      })
+      };
+    } else {
+      if (fields.lines !== undefined) {
+        errors.push({ path: "/lines", message: "A partnership Contract has no lines." });
+      }
+      if (fields.discount !== undefined) {
+        errors.push({ path: "/discount", message: "A partnership Contract has no Discount." });
+      }
+      if (errors.length > 0) throw invalidRequest(400, errors);
+
+      changes =
+        (fields.startDate !== undefined && fields.startDate !== before.startDate) ||
+        (fields.about !== undefined && fields.about !== before.about) ||
+        (fields.accomplishes !== undefined && fields.accomplishes !== before.accomplishes);
+      set = {
+        starts_on: fields.startDate ?? before.startDate,
+        about: fields.about ?? before.about,
+        accomplishes: fields.accomplishes ?? before.accomplishes,
+      };
+    }
+    if (!changes) return before;
+
+    await trx
+      .updateTable("contracts")
+      .set({ ...set, version: sql`version + 1`, updated_at: sql`now()` })
       .where("id", "=", id)
       .execute();
     if (lines !== undefined) await replaceLines(trx, id, lines);
-
-    const after = await findContract(trx, id, currency, today);
-    if (after === undefined) throw new Error("The edited Contract could not be read back");
-    await recordChange(trx, {
-      record: { contractId: id },
-      kind: "edited",
-      userId: actor.id,
-      changes: contractChanges(before, after),
-    });
-    await recomputeRelationships(trx, company.id, { kind: "contract", id }, actor.id, today);
-    return after;
+    return recordEdit(trx, companyId, before, actor, currency, today);
   });
+}
+
+/**
+ * Ends a partnership Contract on `endDate`: 404 if there is no such Contract at an active Company,
+ * 403 unless the actor is one of its Company's current Owners or an Admin, 409 if it is no longer
+ * at the version the client loaded or has already ended, and 400 if it isn't a partnership
+ * Contract, or the end date is before its start date or after today. It doesn't run on its end
+ * date. The Company's Relationships are recomputed, with the Contract as their cause.
+ */
+export async function endContract(
+  db: Db,
+  id: string,
+  input: ContractEndData,
+  actor: Actor,
+  currency: string,
+  today: string,
+): Promise<Contract> {
+  return db.transaction().execute(async (trx) => {
+    const { companyId, before } = await lockForChange(
+      trx,
+      id,
+      input.version,
+      actor,
+      currency,
+      today,
+    );
+    if (before.kind !== "partnership") {
+      throw invalidRequest(400, [
+        {
+          path: "",
+          message:
+            "Only a partnership Contract is ended by hand; an ongoing Contract ends when its last line is removed.",
+        },
+      ]);
+    }
+    if (input.endDate < before.startDate) {
+      throw invalidRequest(400, [{ path: "/endDate", message: "It can't end before it starts." }]);
+    }
+    if (input.endDate > today) {
+      throw invalidRequest(400, [{ path: "/endDate", message: "It can't end later than today." }]);
+    }
+    await trx
+      .updateTable("contracts")
+      .set({ ends_on: input.endDate, version: sql`version + 1`, updated_at: sql`now()` })
+      .where("id", "=", id)
+      .execute();
+    return recordEdit(trx, companyId, before, actor, currency, today);
+  });
+}
+
+/**
+ * Locks a Contract to change it, after its Company, as entering locks it (a Contract's Company
+ * never changes): 404 if there is no such Contract at an active Company, 403 unless the actor is
+ * one of the Company's current Owners or an Admin, and 409 if it is no longer at this version or
+ * has ended.
+ */
+async function lockForChange(
+  trx: Transaction<Database>,
+  id: string,
+  version: number,
+  actor: Actor,
+  currency: string,
+  today: string,
+): Promise<{ companyId: string; before: Contract }> {
+  const company = await trx
+    .selectFrom("companies")
+    .select("id")
+    .where("id", "=", (eb) => eb.selectFrom("contracts").select("company_id").where("id", "=", id))
+    .where("archived_at", "is", null)
+    .forUpdate()
+    .executeTakeFirst();
+  if (company === undefined) throw notFound("The Contract");
+  const current = await trx
+    .selectFrom("contracts")
+    .select("version")
+    .where("id", "=", id)
+    .forUpdate()
+    .executeTakeFirst();
+  const before = await findContract(trx, id, currency, today);
+  if (current === undefined || before === undefined) throw notFound("The Contract");
+  await requireAdminPowers(trx, [company.id], actor);
+  if (current.version !== version) throw staleVersion();
+  if (before.endDate !== null) throw contractEnded(before.endDate);
+  return { companyId: company.id, before };
+}
+
+/**
+ * Records a Contract's change in its History and recomputes its Company's Relationships, with the
+ * Contract as their cause. Returns the Contract as it is now.
+ */
+async function recordEdit(
+  trx: Transaction<Database>,
+  companyId: string,
+  before: Contract,
+  actor: Actor,
+  currency: string,
+  today: string,
+): Promise<Contract> {
+  const after = await findContract(trx, before.id, currency, today);
+  if (after === undefined) throw new Error("The changed Contract could not be read back");
+  await recordChange(trx, {
+    record: { contractId: before.id },
+    kind: "edited",
+    userId: actor.id,
+    changes: contractChanges(before, after),
+  });
+  await recomputeRelationships(
+    trx,
+    companyId,
+    { kind: "contract", id: before.id },
+    actor.id,
+    today,
+  );
+  return after;
 }
 
 /** Gives the Contract exactly these Product lines, in this order. */
@@ -284,7 +420,16 @@ async function replaceLines(
 }
 
 /** The fields of a Contract that History lists by value, named as the API names them. */
-const CONTRACT_FIELDS = ["kind", "term", "startDate", "runsUntil", "endDate", "discount"] as const;
+const CONTRACT_FIELDS = [
+  "kind",
+  "term",
+  "startDate",
+  "runsUntil",
+  "endDate",
+  "discount",
+  "about",
+  "accomplishes",
+] as const;
 
 /**
  * What changed between two versions of a Contract, for its History; `before` is null for one being
@@ -294,15 +439,18 @@ const CONTRACT_FIELDS = ["kind", "term", "startDate", "runsUntil", "endDate", "d
 function contractChanges(before: Contract | null, after: Contract): HistoryChange[] {
   const values = (contract: Contract) => ({
     kind: contract.kind,
-    term: contract.term,
+    term: contract.kind === "sales" ? contract.term : null,
     startDate: contract.startDate,
-    runsUntil: contract.runsUntil,
+    runsUntil: contract.kind === "sales" ? contract.runsUntil : null,
     endDate: contract.endDate,
-    discount: discountText(contract.discount),
+    discount: contract.kind === "sales" ? discountText(contract.discount) : null,
+    about: contract.kind === "partnership" ? contract.about : null,
+    accomplishes: contract.kind === "partnership" ? contract.accomplishes : null,
   });
+  const linesOf = (contract: Contract | null) => (contract?.kind === "sales" ? contract.lines : []);
   return [
     ...changedFields(CONTRACT_FIELDS, before === null ? null : values(before), values(after)),
-    ...lineChanges(before?.lines ?? [], after.lines),
+    ...lineChanges(linesOf(before), linesOf(after)),
   ];
 }
 
@@ -354,7 +502,7 @@ export async function companyContracts(
 
 // ---------- Reading ----------
 
-/** Sales Contracts at active Companies, with their Company and who entered them. */
+/** Contracts at active Companies, with their Company and who entered them. */
 function contractRows(db: Db | Transaction<Database>) {
   return db
     .selectFrom("contracts as k")
@@ -365,6 +513,7 @@ function contractRows(db: Db | Transaction<Database>) {
       "k.id",
       "k.company_id",
       "c.name as company_name",
+      "k.kind",
       "k.term",
       // Calendar days as text, so that no time zone can shift them to another day.
       sql<string>`to_char(k.starts_on, 'YYYY-MM-DD')`.as("start_date"),
@@ -374,6 +523,8 @@ function contractRows(db: Db | Transaction<Database>) {
       "k.discount_amount",
       "won.id as deal_id",
       "won.title as deal_title",
+      "k.about",
+      "k.accomplishes",
       "creator.id as creator_id",
       "creator.display_name as creator_name",
       "creator.deactivated_at as creator_deactivated_at",
@@ -381,7 +532,7 @@ function contractRows(db: Db | Transaction<Database>) {
       "k.updated_at",
       "k.version",
     ])
-    .where("k.kind", "=", "sales")
+    .where("k.kind", "in", ["sales", "partnership"])
     .where("c.archived_at", "is", null);
 }
 
@@ -404,7 +555,7 @@ async function findContract(
  * one-time one until `runsUntil`.
  */
 function runs(
-  contract: Pick<Contract, "startDate" | "endDate" | "runsUntil">,
+  contract: { startDate: string; endDate: string | null; runsUntil: string | null },
   today: string,
 ): boolean {
   return (
@@ -443,20 +594,39 @@ async function withDetails(
     .execute();
 
   return rows.map((row): Contract => {
+    const dates = { startDate: row.start_date, endDate: row.end_date, runsUntil: row.runs_until };
+    const common = {
+      id: row.id,
+      company: { id: row.company_id, name: row.company_name },
+      startDate: row.start_date,
+      endDate: row.end_date,
+      running: runs(dates, today),
+      createdBy: {
+        id: row.creator_id,
+        displayName: row.creator_name,
+        deactivated: row.creator_deactivated_at !== null,
+      },
+      createdAt: row.created_at.toISOString(),
+      updatedAt: row.updated_at.toISOString(),
+      version: row.version,
+    };
+    if (row.kind === "partnership") {
+      if (row.about === null || row.accomplishes === null) {
+        throw new Error("A partnership Contract says what it is about and accomplishes");
+      }
+      return { ...common, kind: "partnership", about: row.about, accomplishes: row.accomplishes };
+    }
     if (row.term === null) throw new Error("A sales Contract has a term");
     const discount = discountOf(row);
     const priced = withTotals(
       lines.filter((line) => line.contract_id === row.id),
       discount,
     );
-    const dates = { startDate: row.start_date, endDate: row.end_date, runsUntil: row.runs_until };
     return {
-      id: row.id,
-      company: { id: row.company_id, name: row.company_name },
+      ...common,
       kind: "sales",
       term: row.term,
-      ...dates,
-      running: runs(dates, today),
+      runsUntil: row.runs_until,
       deal:
         row.deal_id === null || row.deal_title === null
           ? null
@@ -467,14 +637,6 @@ async function withDetails(
       subtotal: priced.subtotal,
       discountAmount: priced.discountAmount,
       total: priced.total,
-      createdBy: {
-        id: row.creator_id,
-        displayName: row.creator_name,
-        deactivated: row.creator_deactivated_at !== null,
-      },
-      createdAt: row.created_at.toISOString(),
-      updatedAt: row.updated_at.toISOString(),
-      version: row.version,
     };
   });
 }

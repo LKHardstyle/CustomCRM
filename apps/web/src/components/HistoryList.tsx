@@ -109,6 +109,8 @@ const FIELDS: Record<
       endDate: "End date",
       discount: "Discount",
       lines: "Product",
+      about: "About",
+      accomplishes: "Accomplishes",
     },
     value: contractFieldValue,
   },
