@@ -76,8 +76,8 @@ Each Contract has its own **History**, newest first (`GET /api/contracts/:id/his
 
 ## Web app
 
-- The Company page has a **Contracts** tab listing the Company's Contracts, each with its term, start date, end date or `runsUntil`, whether it is running or ended, its lines and its total.
-- Owners and Admins see **Enter contract**, which opens the sales Contract form: the term (ongoing or one-time), the start date, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount, with the subtotal, Discount and total worked out as the User types. **Edit** opens the same form on a Contract that hasn't ended, without the term; a one-time Contract can't lose its last line. Removing every line of an ongoing Contract ends it.
+- The Company page has a **Contracts** tab listing the Company's Contracts, each with its term, start date, end date or `runsUntil`, whether it is running or ended, its lines and its total; a partnership Contract shows what it is about and what it accomplishes instead.
+- Owners and Admins see **Enter contract**, which asks for the kind first (sales or partnership). The partnership Contract form takes the start date, About and Accomplishes. The sales Contract form takes the term (ongoing or one-time), the start date, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount, with the subtotal, Discount and total worked out as the User types. **Edit** opens the same form on a Contract that hasn't ended, without the term; a one-time Contract can't lose its last line. Removing every line of an ongoing Contract ends it. **End** on a partnership Contract that hasn't ended asks for its end date, today unless the User chooses another, and refuses a day before it started.
 - Other Members see the same list, read-only, with a note that only the Company's Owners and Admins can enter and change Contracts. Everyone can open a Contract's **History**.
 
 ## API

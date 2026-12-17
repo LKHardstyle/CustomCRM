@@ -9,9 +9,15 @@ export const TERM_LABELS: Record<ContractTerm, string> = {
   "one-time": "One-time",
 };
 
-/** "Ongoing sales Contract from 1 Mar 2025": a Contract as its list names it. */
+/**
+ * "Ongoing sales Contract from 1 Mar 2025", "Partnership Contract from 1 Feb 2026": a Contract as
+ * its list names it.
+ */
 export function contractHeading(contract: Contract): string {
-  return `${TERM_LABELS[contract.term]} sales Contract from ${formatDueDate(contract.startDate)}`;
+  const from = formatDueDate(contract.startDate);
+  return contract.kind === "sales"
+    ? `${TERM_LABELS[contract.term]} sales Contract from ${from}`
+    : `Partnership Contract from ${from}`;
 }
 
 /** A value of a Contract's field as History stores it, in words; undefined for others. */
@@ -22,7 +28,7 @@ export function contractFieldValue(
 ): string | undefined {
   switch (field) {
     case "kind":
-      return text === "sales" ? "Sales" : undefined;
+      return text === "sales" ? "Sales" : text === "partnership" ? "Partnership" : undefined;
     case "term":
       return text === "ongoing" || text === "one-time" ? TERM_LABELS[text] : undefined;
     case "startDate":

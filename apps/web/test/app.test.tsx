@@ -9,6 +9,7 @@ import {
   type ContactPerson,
   type Contract,
   type ContractPage,
+  type PartnershipContract,
   type Deal,
   type DealPage,
   type DealPipeline,
@@ -20,6 +21,7 @@ import {
   type InteractionPage,
   type ProblemName,
   type Product,
+  type SalesContract,
   type Stage,
   type User,
 } from "@customcrm/shared";
@@ -3760,7 +3762,7 @@ describe("Contracts", () => {
   };
   const ada = { id: ADA.id, displayName: ADA.displayName, deactivated: false };
 
-  const contract = (overrides: Partial<Contract>): Contract => ({
+  const contract = (overrides: Partial<SalesContract>): SalesContract => ({
     id: crypto.randomUUID(),
     company: { id: COMPANY.id, name: COMPANY.name },
     kind: "sales",
@@ -4035,6 +4037,218 @@ describe("Contracts", () => {
     expect(rows).toContain("Runs until–27 Feb 2027");
     expect(rows).toContain("Discount–€5.00");
     expect(rows).toContain("Product–Licence × 2");
+  });
+
+  const partnership = (overrides: Partial<PartnershipContract> = {}): PartnershipContract => ({
+    id: crypto.randomUUID(),
+    company: { id: COMPANY.id, name: COMPANY.name },
+    kind: "partnership",
+    startDate: "2026-02-01",
+    endDate: null,
+    running: true,
+    about: "Joint stand at the trade fair",
+    accomplishes: "Leads from their visitors",
+    createdBy: ada,
+    createdAt: "2026-12-02T09:05:00.000Z",
+    updatedAt: "2026-12-02T09:05:00.000Z",
+    version: 1,
+    ...overrides,
+  });
+
+  it("lists partnership Contracts with what they are about and accomplish, and no total", async () => {
+    mockCompany([
+      partnership(),
+      partnership({ startDate: "2025-05-01", endDate: "2026-06-30", running: false }),
+    ]);
+    await contractsTab();
+
+    const running = await listed("Partnership Contract from 1 Feb 2026");
+    expect(running.textContent).toContain("Running");
+    expect(running.textContent).toContain("About: Joint stand at the trade fair");
+    expect(running.textContent).toContain("Accomplishes: Leads from their visitors");
+    expect(running.textContent).not.toContain("€");
+    expect(within(running).getByRole("button", { name: "Edit" })).toBeDefined();
+    expect(within(running).getByRole("button", { name: "End" })).toBeDefined();
+
+    const ended = await listed("Partnership Contract from 1 May 2025");
+    expect(ended.textContent).toContain("Ended 30 Jun 2026");
+    expect(within(ended).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(within(ended).queryByRole("button", { name: "End" })).toBeNull();
+  });
+
+  it("enters a partnership Contract, saying what it is about and what it accomplishes", async () => {
+    mockCompany([], {
+      [`POST /api/companies/${COMPANY.id}/contracts`]: () =>
+        Response.json(partnership(), { status: 201 }),
+    });
+    await contractsTab();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Enter contract" }));
+    const dialog = screen.getByRole("dialog", { name: "Enter contract" });
+    await user.selectOptions(within(dialog).getByLabelText("Kind"), "Partnership");
+    // A partnership has no term, Products or Discount.
+    expect(within(dialog).queryByLabelText("Term")).toBeNull();
+    expect(within(dialog).queryByLabelText("Discount")).toBeNull();
+
+    await user.click(within(dialog).getByRole("button", { name: "Enter contract" }));
+    expect(within(dialog).getByText("Choose the day it started.")).toBeDefined();
+    expect(within(dialog).getByText("Say what the partnership is about.")).toBeDefined();
+    expect(within(dialog).getByText("Say what the partnership accomplishes.")).toBeDefined();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+
+    fireEvent.change(within(dialog).getByLabelText("Start date *"), {
+      target: { value: "2026-02-01" },
+    });
+    await user.type(within(dialog).getByLabelText("About"), "Joint stand at the trade fair");
+    await user.type(within(dialog).getByLabelText("Accomplishes"), "Leads from their visitors");
+    await user.click(within(dialog).getByRole("button", { name: "Enter contract" }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+      kind: "partnership",
+      startDate: "2026-02-01",
+      about: "Joint stand at the trade fair",
+      accomplishes: "Leads from their visitors",
+    });
+  });
+
+  it("edits a partnership Contract's texts", async () => {
+    const running = partnership({ version: 2 });
+    mockCompany([running], {
+      [`PATCH /api/contracts/${running.id}`]: () =>
+        Response.json(partnership({ version: 3, accomplishes: "Twice the leads" })),
+    });
+    await contractsTab();
+    const user = userEvent.setup();
+    await user.click(
+      within(await listed("Partnership Contract from 1 Feb 2026")).getByRole("button", {
+        name: "Edit",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Edit Contract" });
+    expect(within(dialog).queryByLabelText("Kind")).toBeNull();
+    await user.clear(within(dialog).getByLabelText("Accomplishes"));
+    await user.type(within(dialog).getByLabelText("Accomplishes"), "Twice the leads");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({
+      version: 2,
+      startDate: "2026-02-01",
+      about: "Joint stand at the trade fair",
+      accomplishes: "Twice the leads",
+    });
+  });
+
+  it("ends a partnership Contract on a day no earlier than its start", async () => {
+    const running = partnership({ version: 2 });
+    mockCompany([running], {
+      [`POST /api/contracts/${running.id}/end`]: () =>
+        Response.json(partnership({ version: 3, endDate: "2026-12-01", running: false })),
+    });
+    await contractsTab();
+    const user = userEvent.setup();
+    await user.click(
+      within(await listed("Partnership Contract from 1 Feb 2026")).getByRole("button", {
+        name: "End",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "End Contract" });
+    expect(dialog.textContent).toContain("Joint stand at the trade fair stops making");
+
+    fireEvent.change(within(dialog).getByLabelText("End date *"), {
+      target: { value: "2026-01-31" },
+    });
+    await user.click(within(dialog).getByRole("button", { name: "End contract" }));
+    expect(within(dialog).getByText("It can't end before it starts (1 Feb 2026).")).toBeDefined();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+
+    fireEvent.change(within(dialog).getByLabelText("End date *"), {
+      target: { value: "2026-12-01" },
+    });
+    await user.click(within(dialog).getByRole("button", { name: "End contract" }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+      version: 2,
+      endDate: "2026-12-01",
+    });
+  });
+
+  it("shows the API's refusal of an end date at the field", async () => {
+    const running = partnership();
+    mockCompany([running], {
+      [`POST /api/contracts/${running.id}/end`]: () =>
+        problem("invalid-request", {
+          errors: [{ path: "/endDate", message: "It can't end later than today." }],
+        }),
+    });
+    await contractsTab();
+    const user = userEvent.setup();
+    await user.click(
+      within(await listed("Partnership Contract from 1 Feb 2026")).getByRole("button", {
+        name: "End",
+      }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "End Contract" });
+    fireEvent.change(within(dialog).getByLabelText("End date *"), {
+      target: { value: "2027-01-01" },
+    });
+    await user.click(within(dialog).getByRole("button", { name: "End contract" }));
+    expect(await within(dialog).findByText("It can't end later than today.")).toBeDefined();
+  });
+
+  it("doesn't offer a Member who doesn't own the Company to end a partnership Contract", async () => {
+    mockCompany([partnership()], {}, Response.json(session({ ...ADA, role: "member" })));
+    await contractsTab();
+
+    const item = await listed("Partnership Contract from 1 Feb 2026");
+    expect(item.textContent).toContain("About: Joint stand at the trade fair");
+    expect(within(item).queryByRole("button", { name: "End" })).toBeNull();
+    expect(within(item).queryByRole("button", { name: "Edit" })).toBeNull();
+  });
+
+  it("shows a partnership Contract's History in words", async () => {
+    const item = partnership();
+    mockCompany([item], {
+      [`GET /api/contracts/${item.id}/history`]: () =>
+        Response.json({
+          startsAt: "2026-12-01T00:00:00.000Z",
+          total: 1,
+          companyNames: {},
+          items: [
+            {
+              id: crypto.randomUUID(),
+              kind: "created",
+              at: "2026-12-09T10:00:00.000Z",
+              author: ada,
+              changes: [
+                { field: "kind", old: null, new: "partnership" },
+                { field: "about", old: null, new: "Fairs" },
+                { field: "accomplishes", old: null, new: "Leads" },
+              ],
+              note: null,
+              alongWithCompany: null,
+              contactPersons: [],
+              cause: null,
+            },
+          ],
+        } satisfies HistoryPage),
+    });
+    await contractsTab();
+    await userEvent.setup().click(
+      within(await listed("Partnership Contract from 1 Feb 2026")).getByRole("button", {
+        name: "History",
+      }),
+    );
+
+    const rows = (await screen.findAllByRole("row")).map((row) => row.textContent);
+    expect(rows).toContain("Kind–Partnership");
+    expect(rows).toContain("About–Fairs");
+    expect(rows).toContain("Accomplishes–Leads");
   });
 });
 

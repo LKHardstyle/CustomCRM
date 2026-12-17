@@ -10,6 +10,7 @@ import { useMayArchiveAt } from "../signedInUser.ts";
 import { ContractDialog } from "./ContractDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryList } from "./HistoryList.tsx";
+import { EndContractDialog } from "./PartnershipContractDialog.tsx";
 
 /**
  * A Company's Contracts, running and ended, newest start date first. Its Owners and Admins enter
@@ -100,8 +101,9 @@ function status(contract: Contract): string {
 }
 
 /**
- * One Contract: its term and start date, whether it runs, until when, its lines and what it is
- * worth. One that hasn't ended can be edited by those who may. Its History is shown on request.
+ * One Contract: its kind, term and start date, whether it runs, until when, and its lines and what
+ * it is worth, or what a partnership is about and accomplishes. One that hasn't ended can be
+ * edited by those who may, and a partnership one ended. Its History is shown on request.
  */
 function ContractItem({
   contract,
@@ -113,31 +115,46 @@ function ContractItem({
   mayChange: boolean;
 }): ReactElement {
   const [editing, setEditing] = useState(false);
+  const [ending, setEnding] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const historyId = useId();
 
   return (
     <li className="card">
       <h3>{contractHeading(contract)}</h3>
-      <p>
-        {status(contract)}
-        {contract.runsUntil === null ? null : (
-          <>
-            {" · runs until "}
-            <time dateTime={contract.runsUntil}>{formatDueDate(contract.runsUntil)}</time>
-          </>
-        )}
-      </p>
-      {contract.lines.length === 0 ? null : (
-        <p>
-          {contract.lines
-            .map((line) => `${line.product.name} × ${String(line.quantity)}`)
-            .join(", ")}
-        </p>
+      {contract.kind === "sales" ? (
+        <>
+          <p>
+            {status(contract)}
+            {contract.runsUntil === null ? null : (
+              <>
+                {" · runs until "}
+                <time dateTime={contract.runsUntil}>{formatDueDate(contract.runsUntil)}</time>
+              </>
+            )}
+          </p>
+          {contract.lines.length === 0 ? null : (
+            <p>
+              {contract.lines
+                .map((line) => `${line.product.name} × ${String(line.quantity)}`)
+                .join(", ")}
+            </p>
+          )}
+          <p>
+            <strong>{formatPrice(contract.total, contract.currency)}</strong>
+          </p>
+        </>
+      ) : (
+        <>
+          <p>{status(contract)}</p>
+          <p className="text">
+            <strong>About:</strong> {contract.about}
+          </p>
+          <p className="text">
+            <strong>Accomplishes:</strong> {contract.accomplishes}
+          </p>
+        </>
       )}
-      <p>
-        <strong>{formatPrice(contract.total, contract.currency)}</strong>
-      </p>
       <div className="actions">
         {mayChange && contract.endDate === null ? (
           <button
@@ -148,6 +165,17 @@ function ContractItem({
             }}
           >
             Edit
+          </button>
+        ) : null}
+        {mayChange && contract.kind === "partnership" && contract.endDate === null ? (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setEnding(true);
+            }}
+          >
+            End
           </button>
         ) : null}
         <button
@@ -171,8 +199,21 @@ function ContractItem({
           }}
         />
       ) : null}
+      {ending && contract.kind === "partnership" ? (
+        <EndContractDialog
+          contract={contract}
+          onClose={() => {
+            setEnding(false);
+          }}
+        />
+      ) : null}
       <div id={historyId}>
-        {showHistory ? <HistoryList contractId={contract.id} currency={contract.currency} /> : null}
+        {showHistory ? (
+          <HistoryList
+            contractId={contract.id}
+            currency={contract.kind === "sales" ? contract.currency : ""}
+          />
+        ) : null}
       </div>
     </li>
   );
