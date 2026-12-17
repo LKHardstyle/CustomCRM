@@ -13,8 +13,17 @@ import { HistoryList } from "./HistoryList.tsx";
 import { userName } from "./InteractionDialog.tsx";
 import { LoseDealDialog } from "./LoseDealDialog.tsx";
 
-/** A Company's Deals, newest first, with a button to open one. */
-export function DealList({ company }: { company: { id: string; name: string } }): ReactElement {
+/**
+ * A Company's Deals, newest first, with a button to open one. `shown` is the Deal a link pointed
+ * to, which is marked.
+ */
+export function DealList({
+  company,
+  shown,
+}: {
+  company: { id: string; name: string };
+  shown?: string | undefined;
+}): ReactElement {
   const [opening, setOpening] = useState(false);
   const deals = useInfiniteQuery({
     queryKey: ["deals", "company", company.id],
@@ -56,7 +65,7 @@ export function DealList({ company }: { company: { id: string; name: string } })
               {deals.data.pages
                 .flatMap((page) => page.items)
                 .map((deal) => (
-                  <DealItem key={deal.id} deal={deal} company={company} />
+                  <DealItem key={deal.id} deal={deal} company={company} shown={deal.id === shown} />
                 ))}
             </ol>
           )}
@@ -86,9 +95,12 @@ export function DealList({ company }: { company: { id: string; name: string } })
 function DealItem({
   deal,
   company,
+  shown,
 }: {
   deal: Deal;
   company: { id: string; name: string };
+  /** Whether a link pointed to it. */
+  shown: boolean;
 }): ReactElement {
   const [editing, setEditing] = useState(false);
   const [losing, setLosing] = useState(false);
@@ -98,7 +110,7 @@ function DealItem({
   const open = deal.state === "open";
 
   return (
-    <li className="card">
+    <li className="card" aria-current={shown ? "true" : undefined}>
       <h3>{deal.title}</h3>
       <p>
         {dealStanding(deal)} · closes{" "}

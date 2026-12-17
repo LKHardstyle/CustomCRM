@@ -15,7 +15,14 @@ import { HistoryList } from "./HistoryList.tsx";
  * A Company's Contracts, running and ended, newest start date first. Its Owners and Admins enter
  * and edit them (the same rule the API enforces, ADR 0006); everyone else reads them.
  */
-export function ContractList({ company }: { company: { id: string; name: string } }): ReactElement {
+export function ContractList({
+  company,
+  shown,
+}: {
+  company: { id: string; name: string };
+  /** The Contract a link pointed to, which is marked. */
+  shown?: string | undefined;
+}): ReactElement {
   const [entering, setEntering] = useState(false);
   const mayChange = useMayArchiveAt(company.id);
   const contracts = useInfiniteQuery({
@@ -70,6 +77,7 @@ export function ContractList({ company }: { company: { id: string; name: string 
                     contract={contract}
                     company={company}
                     mayChange={mayChange}
+                    shown={contract.id === shown}
                   />
                 ))}
             </ol>
@@ -107,17 +115,20 @@ function ContractItem({
   contract,
   company,
   mayChange,
+  shown,
 }: {
   contract: Contract;
   company: { id: string; name: string };
   mayChange: boolean;
+  /** Whether a link pointed to it. */
+  shown: boolean;
 }): ReactElement {
   const [editing, setEditing] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const historyId = useId();
 
   return (
-    <li className="card">
+    <li className="card" aria-current={shown ? "true" : undefined}>
       <h3>{contractHeading(contract)}</h3>
       <p>
         {status(contract)}

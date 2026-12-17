@@ -63,16 +63,29 @@ const companiesRoute = createRoute({
   component: CompaniesPage,
 });
 
+/**
+ * The Deal or Contract a Company's page shows, opening its tab: as a link from the Company's
+ * History names the cause of a Relationship change.
+ */
+function shownSearch(search: Record<string, unknown>): { deal?: string; contract?: string } {
+  const deal = idSchema.safeParse(search["deal"]);
+  if (deal.success) return { deal: deal.data };
+  const contract = idSchema.safeParse(search["contract"]);
+  return contract.success ? { contract: contract.data } : {};
+}
+
 const companyRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/companies/$companyId",
+  validateSearch: shownSearch,
   params: {
     parse: (raw) => ({ companyId: idSchema.parse(raw.companyId) }),
     stringify: (params) => ({ companyId: params.companyId }),
   },
   component: function CompanyRouteComponent() {
     const { companyId } = companyRoute.useParams();
-    return <CompanyPage key={companyId} companyId={companyId} />;
+    const shown = companyRoute.useSearch();
+    return <CompanyPage key={companyId} companyId={companyId} shown={shown} />;
   },
 });
 
