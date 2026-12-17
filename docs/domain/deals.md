@@ -1,6 +1,6 @@
 # Deals
 
-A **Deal** is an attempt by the Team to sell one or more **Products** to exactly one **Company**. While it is **open** it stands in a **Stage** of the pipeline; it ends **won** or **lost** as a whole. See `GLOSSARY.md` for the terms, [catalogue.md](catalogue.md) for Products and Stages, and #81 for the whole of Deals and Contracts. Winning and losing, the pipeline, and archiving come with later tickets.
+A **Deal** is an attempt by the Team to sell one or more **Products** to exactly one **Company**. While it is **open** it stands in a **Stage** of the pipeline; it ends **won** or **lost** as a whole. See `GLOSSARY.md` for the terms, [catalogue.md](catalogue.md) for Products and Stages, and #81 for the whole of Deals and Contracts. Winning and archiving come with later tickets.
 
 ## Rules
 
@@ -12,7 +12,7 @@ A **Deal** is an attempt by the Team to sell one or more **Products** to exactly
   - while open, a **Stage**;
   - one or more **lines**, one per Product: the Product, a **quantity** and the **price** the Product had when the line was added;
   - optionally a **Discount**;
-  - its **state**: `open`, `won` or `lost`;
+  - its **state**: `open`, `won` or `lost`, and once won or lost, who decided it and when (`decided`);
   - who opened it and when, and `version`.
 - Any User opens a Deal (`POST /api/companies/:id/deals`) at an active Company (`404` otherwise). It is for the User opening it unless `userIds` says otherwise, and starts in the first Stage unless `stageId` says otherwise.
 - Every User named must be active, not **Deactivated**, and every Product active, not **retired**; a Stage must exist. Otherwise the API answers `400`, naming each offending one at its place (`/userIds/1`, `/lines/0/productId`, `/stageId`). Naming a User twice names them once; naming a Product on two lines is `400` at the second line's `/lines/1/productId`.
@@ -35,11 +35,19 @@ A **Deal** is an attempt by the Team to sell one or more **Products** to exactly
 - An edit is checked as opening is, except that Users and Products already on the Deal may stay though they have since been Deactivated or retired. They are shown marked as such (`deactivated`, `retired`).
 - A Stage an open Deal stands in can't be removed (`409`, `cannot-remove-stage`): the Deal refers to it with `on delete restrict`.
 
+## Losing
+
+- Only an **Admin** or a current **Owner** of the Deal's Company loses an open Deal (`POST /api/deals/:id/lose`, with `version`), checked in the same transaction (ADR 0006). Anyone else, even a User the Deal is for, gets `403` (`cannot-decide-deal`), and the web app tells them to ask an Owner.
+- A lost Deal leaves its Stage (`stage: null`) and says who lost it and when (`decided: { by, at }`).
+- A won or lost Deal stays as it was, and is never reopened: trying again is a new Deal. Editing it, moving it to a Stage or losing it again is `409` (`deal-decided`). That check comes before the `version` check, so a client with an old copy learns that it was decided; a stale `version` on an open Deal is `409` (`stale-version`).
+- A Deal at an archived Company, or no Deal at all, is `404`.
+
 ## Relationships
 
 A Company's **Relationships** start to follow from its Deals (ADR 0007). The Relationships module recomputes them, in the transaction that changes a Deal, with that Deal as the **cause** and the User who changed it as the author.
 
 - Opening a Deal makes its Company a **Prospect** if it has never had a sales Contract (see [contracts.md](contracts.md#relationships)). Any other sales Relationship set by hand (Customer, Former customer) is replaced. A Company that has had a sales Contract stays a Customer or Former customer.
+- Losing a Deal recomputes them: a Prospect whose last open Deal is lost has no sales Relationship left, while one with another open Deal stays a Prospect.
 - A group in which a Company has no Deal or Contract keeps its Relationships as they were set by hand: today the supplier group (Supplier, Former supplier) and Partner always do, as does the sales group of a Company without a Deal or sales Contract.
 - Each Relationship is **set by hand** or **follows from records**. Every Relationship there was before Deals came through set by hand. Company responses list those still set by hand as `relationshipsSetByHand`; the web app doesn't show it yet. A Prospect set by hand that a Deal then makes a Prospect follows from records from then on, with no History entry, since nothing about its value changed.
 - Each change is an `edited` entry in the Company's History by the User who changed the Deal, listing the Relationships removed and added, with `cause: { "kind": "deal", "id": … }`. Entries made by hand have `cause: null`. Editing a Deal changes no Relationship.
@@ -52,28 +60,35 @@ Each Deal has its own **History**, newest first (`GET /api/deals/:id/history`, `
 - Opening it is a `created` entry by the User who opened it, listing `title`, `expectedCloseDate`, `stage` (by name), `discount` if it has one, and each User and line.
 - Each edit that changes something is an `edited` entry by the User who made it, with each changed field's old and new value: `title`, `expectedCloseDate`, `stage` (by its name at the time) and `discount` (`12.5%` for a percentage, the amount in the minor unit such as `500` for an amount).
 - Each User added or removed is a change of its own (`users`), by name as it was then. So is each line added, removed or given another quantity (`lines`), written as `Licence × 2.5`: a removed one as the old value, an added one as the new, and a changed one as both.
+- Losing it is an `edited` entry by the User who lost it, with `state` from `open` to `lost` and `stage` from its name to nothing.
 - As for every History, nobody can change or remove an entry once it is written (ADR 0005).
 
 ## Lists
 
+- **The pipeline** (`GET /api/deals`): Deals at active Companies, open ones unless `state` asks for others (`open`, `won`, `lost`, repeatable: `state=won&state=lost`). `stageId` narrows to the Deals in one Stage (so open ones only), `userId` to the Deals one User is for. In pages (`limit` up to 100, `offset`), with `total` counting them all: the open ones first, by Stage in the Stages' order and then by expected close date; then the won and lost ones, most recently decided first.
+  - `stages` lists every Stage, in order, with `count` and `total` (the sum of the Deals' totals, in the minor unit) of the Deals asked for that stand in it, across all pages. A Stage nobody stands in shows `0`. Won and lost Deals stand in none.
 - **A Company's Deals** (`GET /api/companies/:id/deals`): newest first, in pages (`limit` up to 100, `offset`), at an active Company (`404` otherwise).
 
 ## Web app
 
+- The **Pipeline** page, in the navigation, shows the open Deals in a column per Stage, each with its count and total, and each Deal with its Company, expected close date, Users and total. **My Deals** narrows it to the signed-in User's Deals. Below, **Won and lost** lists the decided Deals, most recent first.
 - The Company page has a **Deals** tab listing the Company's Deals, each with its title, Stage, expected close date, Users and total, and **Open deal**.
 - The Deal form asks for the title, the expected close date, the Stage, the Users, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount (none, a percentage or an amount). It shows the subtotal, the Discount and the total as the User types, worked out as the API does.
+- A Company's Owners and Admins see **Lose** on each open Deal, which asks for confirmation. Nobody else sees it; if the API refuses anyway, the web app says to ask an Owner. A won or lost Deal shows neither Edit nor Lose.
 - **Edit** opens the same form on an open Deal, with retired Products and Deactivated Users already on it kept and marked. **History** shows the Deal's History, the Discount amount in the currency.
 
 ## API
 
 Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/deals/routes.ts`.
 
-| Method | Path                       | Role   | Purpose                                                   |
-| ------ | -------------------------- | ------ | --------------------------------------------------------- |
-| POST   | `/api/companies/:id/deals` | Member | Open a Deal at a company                                  |
-| GET    | `/api/companies/:id/deals` | Member | A company's Deals, newest first (`limit`, `offset`)       |
-| GET    | `/api/deals/:id`           | Member | One Deal, with its totals                                 |
-| PATCH  | `/api/deals/:id`           | Member | Edit an open Deal or move it to another Stage (`version`) |
-| GET    | `/api/deals/:id/history`   | Member | A Deal's History, newest first (`limit`, `offset`)        |
+| Method | Path                       | Role   | Purpose                                                                                |
+| ------ | -------------------------- | ------ | -------------------------------------------------------------------------------------- |
+| POST   | `/api/companies/:id/deals` | Member | Open a Deal at a company                                                               |
+| GET    | `/api/companies/:id/deals` | Member | A company's Deals, newest first (`limit`, `offset`)                                    |
+| GET    | `/api/deals`               | Member | The pipeline, and won and lost Deals (`state`, `stageId`, `userId`, `limit`, `offset`) |
+| GET    | `/api/deals/:id`           | Member | One Deal, with its totals                                                              |
+| PATCH  | `/api/deals/:id`           | Member | Edit an open Deal or move it to another Stage (`version`)                              |
+| POST   | `/api/deals/:id/lose`      | Member | Lose an open Deal (Owners and Admins, `version`)                                       |
+| GET    | `/api/deals/:id/history`   | Member | A Deal's History, newest first (`limit`, `offset`)                                     |
 
 Errors are RFC 9457 problem responses; validation errors list the offending fields. A stale `version` answers `409` with the `stale-version` problem.

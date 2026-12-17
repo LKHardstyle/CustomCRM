@@ -11,6 +11,7 @@ import {
   type ContractPage,
   type Deal,
   type DealPage,
+  type DealPipeline,
   type FollowUp,
   type FollowUpPage,
   type HistoryEntry,
@@ -3283,6 +3284,7 @@ describe("Deals", () => {
     subtotal: 99_800,
     discountAmount: 0,
     total: 99_800,
+    decided: null,
     createdBy: ada,
     createdAt: "2026-12-02T09:05:00.000Z",
     updatedAt: "2026-12-02T09:05:00.000Z",
@@ -3512,6 +3514,7 @@ describe("Deals", () => {
               at: "2026-12-09T10:00:00.000Z",
               author: { ...BEN, deactivated: false },
               changes: [
+                { field: "state", old: "open", new: "lost" },
                 { field: "stage", old: "Qualified", new: "Proposal" },
                 { field: "discount", old: "500", new: "12.5%" },
                 { field: "lines", old: "Licence × 2", new: "Licence × 3" },
@@ -3531,9 +3534,220 @@ describe("Deals", () => {
     );
 
     const rows = (await screen.findAllByRole("row")).map((row) => row.textContent);
+    expect(rows).toContain("StateOpenLost");
     expect(rows).toContain("StageQualifiedProposal");
     expect(rows).toContain("Discount€5.0012.5%");
     expect(rows).toContain("ProductLicence × 2Licence × 3");
+  });
+
+  describe("losing", () => {
+    it("lets an Admin lose an open Deal after confirming, with the version it was loaded at", async () => {
+      const item = deal({ version: 3 });
+      mockCompany([item], {
+        [`POST /api/deals/${item.id}/lose`]: () =>
+          Response.json(
+            deal({
+              ...item,
+              state: "lost",
+              stage: null,
+              decided: { by: ada, at: "2026-12-09T14:00:00.000Z" },
+              version: 4,
+            }),
+          ),
+      });
+      await dealsTab();
+      const user = userEvent.setup();
+
+      await user.click(
+        within(await listed("Licences for 2027")).getByRole("button", { name: "Lose" }),
+      );
+      const dialog = screen.getByRole("dialog", { name: "Lose this Deal?" });
+      expect(calls.some((c) => c.method === "POST")).toBe(false);
+      await user.click(within(dialog).getByRole("button", { name: "Lose deal" }));
+
+      await vi.waitFor(() => {
+        expect(screen.queryByRole("dialog")).toBeNull();
+      });
+      expect(calls.find((c) => c.method === "POST")).toMatchObject({
+        path: `/api/deals/${item.id}/lose`,
+        body: { version: 3 },
+      });
+    });
+
+    it("lets an Owner of the Company lose it", async () => {
+      mockCompany([deal({})], {
+        "GET /api/auth/me": () =>
+          Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])),
+      });
+      await dealsTab();
+      expect(
+        within(await listed("Licences for 2027")).getByRole("button", { name: "Lose" }),
+      ).toBeDefined();
+    });
+
+    it("offers no Lose to a Member who isn't an Owner of the Company", async () => {
+      mockCompany([deal({})], {
+        "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
+      });
+      await dealsTab();
+      const item = await listed("Licences for 2027");
+      expect(within(item).getByRole("button", { name: "Edit" })).toBeDefined();
+      expect(within(item).queryByRole("button", { name: "Lose" })).toBeNull();
+    });
+
+    it("tells someone the API refuses to ask an Owner", async () => {
+      const item = deal({});
+      mockCompany([item], {
+        [`POST /api/deals/${item.id}/lose`]: () => problem("cannot-decide-deal"),
+      });
+      await dealsTab();
+      const user = userEvent.setup();
+      await user.click(
+        within(await listed("Licences for 2027")).getByRole("button", { name: "Lose" }),
+      );
+      const dialog = screen.getByRole("dialog", { name: "Lose this Deal?" });
+      await user.click(within(dialog).getByRole("button", { name: "Lose deal" }));
+
+      expect(
+        await within(dialog).findByText(
+          `Only an Owner of ${COMPANY.name} or an Admin can lose its Deals. Ask an Owner.`,
+        ),
+      ).toBeDefined();
+    });
+
+    it("shows a lost Deal as lost, with neither Edit nor Lose", async () => {
+      mockCompany([
+        deal({
+          state: "lost",
+          stage: null,
+          decided: { by: { ...BEN, deactivated: false }, at: "2026-12-08T10:00:00.000Z" },
+        }),
+      ]);
+      await dealsTab();
+      const item = await listed("Licences for 2027");
+      expect(item.textContent).toContain("Lost by Ben Bauer on 8 Dec 2026");
+      expect(within(item).queryByRole("button", { name: "Edit" })).toBeNull();
+      expect(within(item).queryByRole("button", { name: "Lose" })).toBeNull();
+    });
+  });
+
+  describe("the Pipeline page", () => {
+    const GLOBEX = { id: "55555555-5555-4555-8555-555555555555", name: "Globex" };
+    const pipeline = (items: Deal[], counts: [number, number][]): DealPipeline => ({
+      currency: "EUR",
+      stages: STAGES.map((stage, index) => ({
+        stage: { id: stage.id, name: stage.name, position: stage.position },
+        count: counts[index]?.[0] ?? 0,
+        total: counts[index]?.[1] ?? 0,
+      })),
+      items,
+      total: items.length,
+    });
+
+    const small = deal({ title: "Small", total: 49_900 });
+    const big = deal({
+      title: "Big",
+      company: GLOBEX,
+      users: [{ ...BEN, deactivated: false }],
+      stage: { id: STAGES[1]?.id ?? "", name: "Proposal", position: 2 },
+      total: 250_000,
+    });
+    const gone = deal({
+      title: "Gone",
+      state: "lost",
+      stage: null,
+      decided: { by: ada, at: "2026-12-08T10:00:00.000Z" },
+    });
+
+    /** The API's answers: everything, or only Ada's with `userId`, or the decided ones. */
+    function mockPipeline(): void {
+      mockApi({
+        "GET /api/deals": (url) => {
+          const states = url.searchParams.getAll("state");
+          if (states.includes("won") || states.includes("lost")) {
+            return Response.json(pipeline([gone], []));
+          }
+          return url.searchParams.get("userId") === ADA.id
+            ? Response.json(pipeline([small], [[1, 49_900]]))
+            : Response.json(
+                pipeline(
+                  [small, big],
+                  [
+                    [1, 49_900],
+                    [1, 250_000],
+                  ],
+                ),
+              );
+        },
+      });
+    }
+
+    /** The Stage's column, by its heading. */
+    const column = async (name: string): Promise<HTMLElement> => {
+      const heading = await screen.findByRole("heading", { name });
+      const section = heading.closest("section");
+      if (section === null) throw new Error(`${name} is not a column`);
+      return section;
+    };
+
+    it("is in the navigation", async () => {
+      mockApi({ "GET /api/companies": () => Response.json({ items: [], total: 0 }) });
+      renderAt("/");
+      expect((await screen.findByRole("link", { name: "Pipeline" })).getAttribute("href")).toBe(
+        "/pipeline",
+      );
+    });
+
+    it("groups the open Deals by Stage, in order, with each Stage's count and total", async () => {
+      mockPipeline();
+      renderAt("/pipeline");
+
+      const qualified = await column("Qualified");
+      expect(within(qualified).getByText("1 Deal · €499.00")).toBeDefined();
+      expect(within(qualified).getByRole("heading", { name: "Small" })).toBeDefined();
+      expect(qualified.textContent).toContain(COMPANY.name);
+      const proposal = await column("Proposal");
+      expect(within(proposal).getByText("1 Deal · €2,500.00")).toBeDefined();
+      expect(within(proposal).getByRole("heading", { name: "Big" })).toBeDefined();
+      expect(within(proposal).getByRole("link", { name: "Globex" })).toBeDefined();
+      expect(proposal.textContent).toContain("Ben Bauer");
+      const headings = screen
+        .getAllByRole("heading", { level: 2 })
+        .map((heading) => heading.textContent);
+      expect(headings.slice(0, 2)).toEqual(["Qualified", "Proposal"]);
+      expect(calls.find((c) => c.path === "/api/deals")?.search).not.toContain("userId");
+    });
+
+    it("narrows to the signed-in User's Deals with My Deals", async () => {
+      mockPipeline();
+      renderAt("/pipeline");
+      await within(await column("Proposal")).findByRole("heading", { name: "Big" });
+
+      await userEvent.setup().click(screen.getByRole("checkbox", { name: "My Deals" }));
+
+      await vi.waitFor(async () => {
+        expect(within(await column("Proposal")).queryByRole("heading", { name: "Big" })).toBeNull();
+      });
+      expect(within(await column("Proposal")).getByText("0 Deals · €0.00")).toBeDefined();
+      expect(
+        within(await column("Qualified")).getByRole("heading", { name: "Small" }),
+      ).toBeDefined();
+      expect(
+        calls.some((c) => c.path === "/api/deals" && c.search.includes(`userId=${ADA.id}`)),
+      ).toBe(true);
+    });
+
+    it("lists won and lost Deals", async () => {
+      mockPipeline();
+      renderAt("/pipeline");
+
+      const decided = await column("Won and lost");
+      expect(await within(decided).findByRole("heading", { name: "Gone" })).toBeDefined();
+      expect(decided.textContent).toContain("Lost by Ada Lovelace on 8 Dec 2026");
+      expect(
+        calls.some((c) => c.path === "/api/deals" && c.search.includes("state=won&state=lost")),
+      ).toBe(true);
+    });
   });
 });
 

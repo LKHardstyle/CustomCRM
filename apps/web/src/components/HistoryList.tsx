@@ -89,6 +89,7 @@ const FIELDS: Record<
     labels: {
       title: "Title",
       expectedCloseDate: "Expected close date",
+      state: "State",
       stage: "Stage",
       discount: "Discount",
       users: "User",

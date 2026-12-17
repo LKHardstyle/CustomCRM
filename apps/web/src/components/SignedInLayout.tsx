@@ -108,6 +108,7 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
         <Link to="/interactions">My Interactions</Link>
         <Link to="/unanswered">Unanswered</Link>
         <FollowUpsLink />
+        <Link to="/pipeline">Pipeline</Link>
         {mayUseArchivedView(user, ownedCompanyIds) ? <Link to="/archived">Archived</Link> : null}
         {hasAdminPowersEverywhere(user.role) ? <Link to="/admin">Admin settings</Link> : null}
         <span className="who">

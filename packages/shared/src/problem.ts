@@ -36,6 +36,8 @@ export const problemNameSchema = z.enum([
    * Done (ADR 0006, as amended).
    */
   "cannot-change-follow-up",
+  /** Only the Company's current Owners and Admins may win or lose its Deals (ADR 0006). */
+  "cannot-decide-deal",
   /** No such record (or route). */
   "not-found",
   /** Someone else changed the record since it was loaded. */
@@ -48,6 +50,8 @@ export const problemNameSchema = z.enum([
   "company-archived",
   /** A Stage that an open Deal stands in, or the last Stage, can't be removed. */
   "cannot-remove-stage",
+  /** A won or lost Deal can't be edited, moved, won or lost again. */
+  "deal-decided",
   /** An ongoing Contract that has ended (its last line removed) can't be changed any more. */
   "contract-ended",
   "rate-limited",
@@ -71,12 +75,14 @@ export const PROBLEM_STATUS = {
   "not-a-participant": 403,
   "cannot-change-owners": 403,
   "cannot-change-follow-up": 403,
+  "cannot-decide-deal": 403,
   "not-found": 404,
   "stale-version": 409,
   duplicate: 409,
   "restore-clash": 409,
   "company-archived": 409,
   "cannot-remove-stage": 409,
+  "deal-decided": 409,
   "contract-ended": 409,
   "rate-limited": 429,
   "internal-error": 500,
@@ -129,6 +135,7 @@ const problemSchemas = {
   "not-a-participant": fixed("not-a-participant"),
   "cannot-change-owners": fixed("cannot-change-owners"),
   "cannot-change-follow-up": fixed("cannot-change-follow-up"),
+  "cannot-decide-deal": fixed("cannot-decide-deal"),
   "not-found": fixed("not-found"),
   "stale-version": fixed("stale-version"),
   duplicate: fixed("duplicate").extend({ errors: fieldErrorsSchema }),
@@ -142,6 +149,7 @@ const problemSchemas = {
   }),
   "company-archived": fixed("company-archived"),
   "cannot-remove-stage": fixed("cannot-remove-stage"),
+  "deal-decided": fixed("deal-decided"),
   "contract-ended": fixed("contract-ended"),
   "rate-limited": fixed("rate-limited"),
   "internal-error": fixed("internal-error"),
@@ -157,12 +165,14 @@ export const problemSchema = z.discriminatedUnion("type", [
   problemSchemas["not-a-participant"],
   problemSchemas["cannot-change-owners"],
   problemSchemas["cannot-change-follow-up"],
+  problemSchemas["cannot-decide-deal"],
   problemSchemas["not-found"],
   problemSchemas["stale-version"],
   problemSchemas.duplicate,
   problemSchemas["restore-clash"],
   problemSchemas["company-archived"],
   problemSchemas["cannot-remove-stage"],
+  problemSchemas["deal-decided"],
   problemSchemas["contract-ended"],
   problemSchemas["rate-limited"],
   problemSchemas["internal-error"],
