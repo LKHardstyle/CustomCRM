@@ -2,6 +2,7 @@ import type { ContractTerm, Deal } from "@customcrm/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactElement } from "react";
 import { api, isApiProblem } from "../api.ts";
+import { invalidate } from "../invalidate.ts";
 import { TERM_LABELS } from "../contracts.ts";
 import { toFailure } from "../forms.ts";
 import { Dialog } from "./Dialog.tsx";
@@ -36,11 +37,7 @@ export function WinDealDialog({
     // and may change its Company's Relationships.
     onSuccess: async () => {
       onClose();
-      await Promise.all(
-        ["deals", "contracts", "history", "company", "companies"].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
+      await invalidate(queryClient, ["deals", "contracts", "history", "company", "companies"]);
     },
     onError: async (err) => {
       // Someone else changed or decided it meanwhile: show it as it is now.

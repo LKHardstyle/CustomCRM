@@ -2,6 +2,7 @@ import type { Deal } from "@customcrm/shared";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ReactElement } from "react";
 import { api, isApiProblem } from "../api.ts";
+import { invalidate } from "../invalidate.ts";
 import { dealStanding } from "../deals.ts";
 import { formatDueDate } from "../follow-ups.ts";
 import { formatPrice } from "../money.ts";
@@ -102,11 +103,7 @@ function useArchive(deal: Deal, onArchived: () => void) {
       api.archiveDeal(deal.id, { version: deal.version, ...noteBody(note) }),
     onSuccess: async () => {
       onArchived();
-      await Promise.all(
-        ["deals", "archived", "history", "company", "companies"].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
+      await invalidate(queryClient, ["deals", "archived", "history", "company", "companies"]);
     },
     onError: async (err) => {
       // Someone else changed or archived it meanwhile: show the list as it is now.

@@ -40,10 +40,9 @@ import {
   restoreFollowUpsAlongWithCompany,
 } from "../follow-ups/repository.ts";
 import {
-  archiveContractsAlongWithCompany,
-  restoreContractsAlongWithCompany,
-} from "../contracts/repository.ts";
-import { archiveDealsAlongWithCompany, restoreDealsAlongWithCompany } from "../deals/repository.ts";
+  archiveRecordsAlongWithCompany,
+  restoreRecordsAlongWithCompany,
+} from "../contracts/archiving.ts";
 import { archiveAlongWithCompany, restoreAlongWithCompany } from "../interactions/repository.ts";
 import {
   changeOwners,
@@ -497,8 +496,8 @@ export async function archiveCompany(
     await archiveAlongWithCompany(cascade);
     await archiveFollowUpsAlongWithCompany(cascade);
     // Deals and Contracts archived along with it still count, so its Relationships stay.
-    await archiveDealsAlongWithCompany(cascade);
-    await archiveContractsAlongWithCompany(cascade);
+    await archiveRecordsAlongWithCompany(cascade, "deal");
+    await archiveRecordsAlongWithCompany(cascade, "contract");
   });
 }
 
@@ -659,8 +658,8 @@ export async function restoreCompany(
     );
     await restoreAlongWithCompany(cascade);
     await restoreFollowUpsAlongWithCompany(cascade);
-    await restoreDealsAlongWithCompany(cascade);
-    await restoreContractsAlongWithCompany(cascade);
+    await restoreRecordsAlongWithCompany(cascade, "deal");
+    await restoreRecordsAlongWithCompany(cascade, "contract");
     return findCompany(trx, id);
   });
 }

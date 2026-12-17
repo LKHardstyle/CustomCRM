@@ -7,6 +7,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactElement } from "react";
 import { api } from "../api.ts";
+import { invalidate } from "../invalidate.ts";
 import { toFailure, type FieldErrors } from "../forms.ts";
 import { useSignedInUser } from "../signedInUser.ts";
 import { Dialog } from "./Dialog.tsx";
@@ -117,11 +118,7 @@ export function DealDialog({
         : api.updateDeal(change.id, change.edit),
     onSuccess: async () => {
       // Opening one can change the Company's Relationships, and adds to its History.
-      await Promise.all(
-        ["deals", "history", "company"].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
+      await invalidate(queryClient, ["deals", "history", "company"]);
       onClose();
     },
     onError: (error) => {

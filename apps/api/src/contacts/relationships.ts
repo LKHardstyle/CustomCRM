@@ -1,6 +1,7 @@
 import {
   RELATIONSHIPS,
   RELATIONSHIPS_HISTORY_FIELD,
+  RELATIONSHIPS_SET_BY_HAND_HISTORY_FIELD,
   type HistoryCause,
   type HistoryChange,
   type Relationship,
@@ -16,28 +17,9 @@ import { recordChange } from "../history/history.ts";
  * group.
  */
 
-/** The Relationships of each of these Companies, in the app's fixed order. None is an empty list. */
-export async function relationshipsOf(
-  db: Db | Transaction<Database>,
-  companyIds: readonly string[],
-): Promise<Map<string, Relationship[]>> {
-  const found = new Map<string, Set<Relationship>>(companyIds.map((id) => [id, new Set()]));
-  if (companyIds.length > 0) {
-    const rows = await db
-      .selectFrom("company_relationships")
-      .select(["company_id", "relationship"])
-      .where("company_id", "in", companyIds)
-      .execute();
-    for (const row of rows) found.get(row.company_id)?.add(row.relationship);
-  }
-  return new Map(
-    [...found].map(([id, values]) => [id, RELATIONSHIPS.filter((value) => values.has(value))]),
-  );
-}
-
 /**
- * These Companies' rows, each with its Relationships (`relationshipsOf`) and those of them set by
- * hand, in one query.
+ * These Companies' rows, each with its Relationships in the app's fixed order (none is an empty
+ * list) and those of them set by hand, in one query.
  */
 export async function withRelationships<Row extends { id: string }>(
   db: Db | Transaction<Database>,
@@ -67,6 +49,29 @@ export async function withRelationships<Row extends { id: string }>(
 }
 
 /**
+ * Locks a Company `for update`, by its id or as the Company of a Deal or Contract, as every
+ * recompute of its Relationships needs: two recomputes for one Company then run one after the
+ * other. Undefined if there is no such Company (or record), or with `which: "active"`, if it is
+ * archived.
+ */
+export function lockCompany(
+  trx: Transaction<Database>,
+  company: string | { of: "deals" | "contracts"; id: string },
+  which: "active" | "active or archived" = "active or archived",
+): Promise<{ id: string; name: string; archived_at: Date | null } | undefined> {
+  let query = trx
+    .selectFrom("companies")
+    .select(["id", "name", "archived_at"])
+    .where("id", "=", (eb) =>
+      typeof company === "string"
+        ? eb.val(company)
+        : eb.selectFrom(company.of).select("company_id").where("id", "=", company.id),
+    );
+  if (which === "active") query = query.where("archived_at", "is", null);
+  return query.forUpdate().executeTakeFirst();
+}
+
+/**
  * Whether a Deal or Contract counts for the Relationships: unless it is archived on its own. One
  * archived along with its Company counts as it did before (`archived_along_with_company` is null
  * while it is active, true along with its Company, false on its own).
@@ -75,6 +80,17 @@ export function counts(
   eb: ExpressionBuilder<Database, "deals" | "contracts">,
 ): ExpressionWrapper<Database, "deals" | "contracts", SqlBool> {
   return eb.or([eb("archived_at", "is", null), eb("archived_along_with_company", "=", true)]);
+}
+
+/**
+ * Whether a Contract ran at all: unless it ended on its start date. A Contract doesn't run on its
+ * end date, so one ended on its start date (an ongoing Contract emptied before it started, or a
+ * partnership Contract ended on its first day) never ran, and counts for nothing.
+ */
+export function ran(
+  eb: ExpressionBuilder<Database, "contracts">,
+): ExpressionWrapper<Database, "contracts", SqlBool> {
+  return eb.or([eb("ends_on", "is", null), eb("ends_on", ">", eb.ref("starts_on"))]);
 }
 
 /** The Relationships of each group, which the rules decide together. */
@@ -88,15 +104,17 @@ const GROUPS = {
  * Works out the Company's Relationships from its Deals and Contracts, writes the difference, and
  * records it in the Company's History with its cause and author. A group in which the Company has
  * no Deal or Contract that counts keeps what was set by hand, and loses any value that followed
- * from them; once it has one, the rules decide the group and replace anything set by hand in it. Returns the changes, which are empty if nothing changed (and
- * then nothing is recorded).
+ * from them; once it has one, the rules decide the group and replace anything set by hand in it.
+ * A value set by hand that the rules give too stays and stops being set by hand, which the CRM
+ * records in an entry of its own (`author: null`) with the same cause. Returns the changes of both
+ * entries, which are empty if nothing changed (and then nothing is recorded).
  *
  * The sales group: a Customer while a sales Contract is running, a Former customer once one has
  * started and none is running, otherwise a Prospect while a Deal is open. The supplier group: a
  * Supplier while a supplier Contract is running, a Former supplier once one has started and none
  * is running. The partner group: a Partner while a partnership Contract is running, and nothing
  * otherwise once one has started; there is no Former partner. A Contract whose start date hasn't
- * come yet counts for nothing until that day.
+ * come yet counts for nothing until that day, and one that never ran (`ran`) counts for nothing.
  *
  * Only Deals and Contracts that aren't archived on their own count. One archived along with its
  * Company counts as it did before, so archiving or restoring a Company changes nothing.
@@ -143,6 +161,7 @@ export async function recomputeRelationships(
     .where("company_id", "=", companyId)
     .where("kind", "in", ["sales", "supplier", "partnership"])
     .where(counts)
+    .where(ran)
     .where("starts_on", "<=", today)
     .groupBy("kind")
     .execute();
@@ -204,7 +223,7 @@ export async function recomputeRelationships(
       .execute();
   }
   // A value set by hand that the rules now give too follows from records from now on. Its value
-  // doesn't change, so History lists nothing.
+  // doesn't change; the CRM records that it stops being set by hand (below).
   if (nowFollowing.length > 0) {
     await trx
       .updateTable("company_relationships")
@@ -245,5 +264,21 @@ export async function recomputeRelationships(
       cause,
     });
   }
-  return changes;
+  // No User chose that a value stops being set by hand, so the CRM is its author, in an entry of
+  // its own beside any change the User made.
+  const confirmed: HistoryChange[] = inOrder(nowFollowing).map((value) => ({
+    field: RELATIONSHIPS_SET_BY_HAND_HISTORY_FIELD,
+    old: value,
+    new: null,
+  }));
+  if (confirmed.length > 0) {
+    await recordChange(trx, {
+      record: { companyId },
+      kind: "edited",
+      userId: null,
+      changes: confirmed,
+      cause,
+    });
+  }
+  return [...changes, ...confirmed];
 }

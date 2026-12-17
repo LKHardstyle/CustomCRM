@@ -11,6 +11,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { Link } from "@tanstack/react-router";
 import { useId, useState, type ReactElement, type ReactNode } from "react";
 import { api, ApiError, isApiProblem } from "../api.ts";
+import { invalidate } from "../invalidate.ts";
 import { CompanyPicker } from "../components/CompanyPicker.tsx";
 import { Dialog } from "../components/Dialog.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
@@ -654,20 +655,18 @@ function useRestore<T>(
     mutationFn: restore,
     onSuccess: async () => {
       onRestored();
-      await Promise.all(
-        [
-          "archived",
-          "companies",
-          "company",
-          "contact-persons",
-          "contact-person",
-          "contracts",
-          "deals",
-          "follow-ups",
-          "history",
-          "interactions",
-        ].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
-      );
+      await invalidate(queryClient, [
+        "archived",
+        "companies",
+        "company",
+        "contact-persons",
+        "contact-person",
+        "contracts",
+        "deals",
+        "follow-ups",
+        "history",
+        "interactions",
+      ]);
     },
     onError: async (err) => {
       // Someone else changed it, or restored it, meanwhile: show the list as it is now.

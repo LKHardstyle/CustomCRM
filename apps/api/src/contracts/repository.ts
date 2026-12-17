@@ -17,7 +17,7 @@ import {
   type HistoryPage,
   type HistoryQueryData,
 } from "@customcrm/shared";
-import { sql, type Transaction, type Updateable, type UpdateObject } from "kysely";
+import { sql, type Transaction, type Updateable } from "kysely";
 import type { Actor } from "../auth/actor.ts";
 import {
   discountColumns,
@@ -32,20 +32,13 @@ import {
   type ProductLineInput,
 } from "../catalogue/product-lines.ts";
 import { hasAdminPowers, readerHasAdminPowersAt, requireAdminPowers } from "../contacts/owners.ts";
-import { recomputeRelationships } from "../contacts/relationships.ts";
+import { archiveOnItsOwn, restoreOnItsOwn } from "./archiving.ts";
+import { lockCompany, recomputeRelationships } from "../contacts/relationships.ts";
 import type { Database, Db } from "../db/database.ts";
+import { changedFields, readHistory, recordChange } from "../history/history.ts";
 import {
-  changedFields,
-  readHistory,
-  recordCascade,
-  recordChange,
-  type CompanyCascade,
-} from "../history/history.ts";
-import {
-  companyArchived,
   contractEnded,
   invalidRequest,
-  notArchived,
   notFound,
   staleVersion,
   type FieldErrors,
@@ -89,42 +82,26 @@ export async function enterContract(
   today: string,
 ): Promise<Contract> {
   return db.transaction().execute(async (trx) => {
-    // `for update`, as every recompute of the Company's Relationships locks it.
-    const company = await trx
-      .selectFrom("companies")
-      .select("id")
-      .where("id", "=", companyId)
-      .where("archived_at", "is", null)
-      .forUpdate()
-      .executeTakeFirst();
+    const company = await lockCompany(trx, companyId, "active");
     if (company === undefined) throw notFound("The company");
     await requireAdminPowers(trx, [company.id], actor);
 
+    const made = {
+      companyId: company.id,
+      startDate: input.startDate,
+      dealId: null,
+      createdBy: actor.id,
+      currency,
+      today,
+    };
     let contract: Contract;
     if (input.kind === "partnership") {
-      const { id } = await trx
-        .insertInto("contracts")
-        .values({
-          company_id: company.id,
-          kind: input.kind,
-          term: null,
-          starts_on: input.startDate,
-          ...discountColumns(null),
-          about: input.about,
-          accomplishes: input.accomplishes,
-          created_by: actor.id,
-        })
-        .returning("id")
-        .executeTakeFirstOrThrow();
-      const entered = await findContract(trx, id, currency, today);
-      if (entered === undefined) throw new Error("The entered Contract could not be read back");
-      await recordChange(trx, {
-        record: { contractId: id },
-        kind: "created",
-        userId: actor.id,
-        changes: contractChanges(null, entered),
+      contract = await createContract(trx, {
+        ...made,
+        kind: input.kind,
+        about: input.about,
+        accomplishes: input.accomplishes,
       });
-      contract = entered;
     } else {
       const errors: FieldErrors[number][] = [];
       const lines: StoredLine[] =
@@ -137,16 +114,11 @@ export async function enterContract(
       if (input.kind === "supplier") await checkSupplyLines(trx, input.lines, errors);
       if (errors.length > 0) throw invalidRequest(400, errors);
       contract = await createContract(trx, {
-        companyId: company.id,
+        ...made,
         kind: input.kind,
         term: input.term,
-        startDate: input.startDate,
         lines,
         discount: input.discount ?? null,
-        dealId: null,
-        createdBy: actor.id,
-        currency,
-        today,
       });
     }
     const cause = { kind: "contract", id: contract.id } as const;
@@ -158,9 +130,7 @@ export async function enterContract(
 /** What creating a Contract needs, whatever its kind. */
 interface NewContract {
   companyId: string;
-  term: ContractTerm;
   startDate: string;
-  discount: Discount | null;
   /** The Deal a sales Contract is won from, or null for one entered by hand. */
   dealId: string | null;
   createdBy: string;
@@ -175,7 +145,11 @@ interface NewContract {
  */
 export async function createSalesContract(
   trx: Transaction<Database>,
-  input: NewContract & { lines: readonly PricedLine[] },
+  input: NewContract & {
+    term: ContractTerm;
+    discount: Discount | null;
+    lines: readonly PricedLine[];
+  },
 ): Promise<Contract> {
   return createContract(trx, {
     ...input,
@@ -185,30 +159,49 @@ export async function createSalesContract(
 }
 
 /**
- * Creates a sales or supplier Contract at a Company whose row the caller has locked, with these
- * lines at the prices given, and records it in its History as `created` by `createdBy`. A one-time
- * Contract runs until the day before its start date plus the one-time period at this moment. The
- * caller has checked who may, and recomputes the Company's Relationships with the cause it knows.
+ * Creates a Contract at a Company whose row the caller has locked, and records it in its History
+ * as `created` by `createdBy`. A sales or supplier Contract has these lines at the prices given,
+ * and a one-time one runs until the day before its start date plus the one-time period at this
+ * moment; a partnership Contract has what it is about and accomplishes. The caller has checked who
+ * may, and recomputes the Company's Relationships with the cause it knows.
  */
 async function createContract(
   trx: Transaction<Database>,
-  input: NewContract & { kind: "sales" | "supplier"; lines: readonly StoredLine[] },
+  input: NewContract &
+    (
+      | {
+          kind: "sales" | "supplier";
+          term: ContractTerm;
+          discount: Discount | null;
+          lines: readonly StoredLine[];
+        }
+      | { kind: "partnership"; about: string; accomplishes: string }
+    ),
 ): Promise<Contract> {
   const { id } = await trx
     .insertInto("contracts")
     .values({
       company_id: input.companyId,
       kind: input.kind,
-      term: input.term,
       starts_on: input.startDate,
-      runs_until: input.term === "one-time" ? await runsUntil(trx, input.startDate) : null,
-      ...discountColumns(input.discount),
       deal_id: input.dealId,
       created_by: input.createdBy,
+      ...(input.kind === "partnership"
+        ? {
+            term: null,
+            ...discountColumns(null),
+            about: input.about,
+            accomplishes: input.accomplishes,
+          }
+        : {
+            term: input.term,
+            runs_until: input.term === "one-time" ? await runsUntil(trx, input.startDate) : null,
+            ...discountColumns(input.discount),
+          }),
     })
     .returning("id")
     .executeTakeFirstOrThrow();
-  await replaceLines(trx, id, input.lines);
+  if (input.kind !== "partnership") await replaceLines(trx, id, input.lines);
 
   const contract = await findContract(trx, id, input.currency, input.today);
   if (contract === undefined) throw new Error("The new Contract could not be read back");
@@ -381,8 +374,8 @@ export async function updateContract(
  * Ends a partnership Contract on `endDate`: 404 if there is no such Contract at an active Company,
  * 403 unless the actor is one of its Company's current Owners or an Admin, 409 if it is no longer
  * at the version the client loaded or has already ended, and 400 if it isn't a partnership
- * Contract, or the end date is before its start date or after today. It doesn't run on its end
- * date. The Company's Relationships are recomputed, with the Contract as their cause.
+ * Contract, or the end date is before its start date. It doesn't run on its end date, which may be
+ * a later day: it runs until then, and the expiry sweep recomputes on that day. The Company's Relationships are recomputed, with the Contract as their cause.
  */
 export async function endContract(
   db: Db,
@@ -413,9 +406,6 @@ export async function endContract(
     if (input.endDate < before.startDate) {
       throw invalidRequest(400, [{ path: "/endDate", message: "It can't end before it starts." }]);
     }
-    if (input.endDate > today) {
-      throw invalidRequest(400, [{ path: "/endDate", message: "It can't end later than today." }]);
-    }
     await trx
       .updateTable("contracts")
       .set({ ends_on: input.endDate, version: sql`version + 1`, updated_at: sql`now()` })
@@ -439,13 +429,7 @@ async function lockForChange(
   currency: string,
   today: string,
 ): Promise<{ companyId: string; before: Contract }> {
-  const company = await trx
-    .selectFrom("companies")
-    .select("id")
-    .where("id", "=", (eb) => eb.selectFrom("contracts").select("company_id").where("id", "=", id))
-    .where("archived_at", "is", null)
-    .forUpdate()
-    .executeTakeFirst();
+  const company = await lockCompany(trx, { of: "contracts", id }, "active");
   if (company === undefined) throw notFound("The Contract");
   const current = await trx
     .selectFrom("contracts")
@@ -623,34 +607,13 @@ export async function contractHistory(
 export async function archiveContract(
   db: Db,
   id: string,
-  { version, note }: ContractArchiveData,
+  input: ContractArchiveData,
   actor: Actor,
   today: string,
 ): Promise<void> {
-  await db.transaction().execute(async (trx) => {
-    const company = await lockCompanyOf(trx, id);
-    const contract = await trx
-      .selectFrom("contracts")
-      .select("version")
-      .where("id", "=", id)
-      .where("archived_at", "is", null)
-      .forUpdate()
-      .executeTakeFirst();
-    // No such Contract, an archived one, or one of an archived Company (archived along with it).
-    if (company?.archived_at !== null || contract === undefined) throw notFound("The Contract");
-    await requireAdminPowers(trx, [company.id], actor);
-    if (contract.version !== version) throw staleVersion();
-
-    await trx.updateTable("contracts").set(archived("on its own")).where("id", "=", id).execute();
-    await recordChange(trx, {
-      record: { contractId: id },
-      kind: "archived",
-      userId: actor.id,
-      changes: [],
-      note,
-    });
-    await recomputeRelationships(trx, company.id, { kind: "contract", id }, actor.id, today);
-  });
+  await db
+    .transaction()
+    .execute((trx) => archiveOnItsOwn(trx, "contract", id, input, actor, today));
 }
 
 /**
@@ -662,116 +625,17 @@ export async function archiveContract(
 export async function restoreContract(
   db: Db,
   id: string,
-  { version, note }: ContractArchiveData,
+  input: ContractArchiveData,
   actor: Actor,
   currency: string,
   today: string,
 ): Promise<Contract> {
   return db.transaction().execute(async (trx) => {
-    const company = await lockCompanyOf(trx, id);
-    const contract = await trx
-      .selectFrom("contracts")
-      .select("version")
-      .where("id", "=", id)
-      .where("archived_at", "is not", null)
-      .forUpdate()
-      .executeTakeFirst();
-    if (company === undefined || contract === undefined) {
-      throw notArchived("The archived Contract");
-    }
-    await requireAdminPowers(trx, [company.id], actor);
-    // Reloading wouldn't help while its Company is archived, so that is said first.
-    if (company.archived_at !== null) throw companyArchived(company.name, "Contract");
-    if (contract.version !== version) throw staleVersion();
-
-    await trx.updateTable("contracts").set(RESTORED).where("id", "=", id).execute();
-    await recordChange(trx, {
-      record: { contractId: id },
-      kind: "restored",
-      userId: actor.id,
-      changes: [],
-      note,
-    });
-    await recomputeRelationships(trx, company.id, { kind: "contract", id }, actor.id, today);
+    await restoreOnItsOwn(trx, "contract", id, input, actor, today);
     const restored = await findContract(trx, id, currency, today);
     if (restored === undefined) throw new Error("The restored Contract could not be read back");
     return restored;
   });
-}
-
-/**
- * Locks the Company of a Contract, active or archived, `for update`, as every recompute of its
- * Relationships locks it; undefined if there is no such Contract.
- */
-function lockCompanyOf(trx: Transaction<Database>, contractId: string) {
-  return trx
-    .selectFrom("companies")
-    .select(["id", "name", "archived_at"])
-    .where("id", "=", (eb) =>
-      eb.selectFrom("contracts").select("company_id").where("id", "=", contractId),
-    )
-    .forUpdate()
-    .executeTakeFirst();
-}
-
-/** What archiving sets on a Contract: archived on its own, or along with its Company. */
-function archived(
-  how: "on its own" | "along with its Company",
-): UpdateObject<Database, "contracts"> {
-  return {
-    archived_at: sql`now()`,
-    archived_along_with_company: how === "along with its Company",
-    version: sql`version + 1`,
-    updated_at: sql`now()`,
-  };
-}
-
-/** What restoring sets on a Contract. */
-const RESTORED: UpdateObject<Database, "contracts"> = {
-  archived_at: null,
-  archived_along_with_company: null,
-  version: sql`version + 1`,
-  updated_at: sql`now()`,
-};
-
-/**
- * Archives the active Contracts of every kind of a Company being archived, running or ended, each
- * with an entry in its own History that points to the Company's. They still count for the
- * Relationships, which don't change. The caller has locked the Company.
- */
-export async function archiveContractsAlongWithCompany(cascade: CompanyCascade): Promise<void> {
-  const archivedIds = await cascade.trx
-    .updateTable("contracts")
-    .set(archived("along with its Company"))
-    .where("company_id", "=", cascade.companyId)
-    .where("archived_at", "is", null)
-    .returning("id")
-    .execute();
-  await recordCascade(
-    cascade,
-    "archived",
-    archivedIds.map(({ id }) => ({ contractId: id })),
-  );
-}
-
-/**
- * Restores the Contracts archived along with a Company being restored, each with an entry in its
- * own History that points to the Company's. Those archived on their own stay archived. The caller
- * has locked the Company.
- */
-export async function restoreContractsAlongWithCompany(cascade: CompanyCascade): Promise<void> {
-  const restoredIds = await cascade.trx
-    .updateTable("contracts")
-    .set(RESTORED)
-    .where("company_id", "=", cascade.companyId)
-    .where("archived_along_with_company", "=", true)
-    .returning("id")
-    .execute();
-  await recordCascade(
-    cascade,
-    "restored",
-    restoredIds.map(({ id }) => ({ contractId: id })),
-  );
 }
 
 // ---------- Lists ----------

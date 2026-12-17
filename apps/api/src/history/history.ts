@@ -80,7 +80,7 @@ export async function recordChange(
   entry: {
     record: HistoryRecord;
     kind: HistoryKind;
-    /** The User who made the change, or null for the CRM itself (only the expiry sweep). */
+    /** The User who made the change, or null for the CRM itself (the expiry sweep, and a Relationship set by hand that the rules confirm). */
     userId: string | null;
     changes: HistoryChange[];
     cascadedFrom?: string;
@@ -240,7 +240,10 @@ export async function readHistory(
   };
 }
 
-/** What names each Deal and Contract these entries give as their cause, archived or not. */
+/**
+ * What names each Deal and Contract these entries give as their cause, archived or not, and
+ * whether it is archived.
+ */
 async function causes(db: Db, items: HistoryEntry[]): Promise<HistoryPage["causes"]> {
   const ids = (kind: "deal" | "contract"): string[] => [
     ...new Set(items.flatMap((item) => (item.cause?.kind === kind ? [item.cause.id] : []))),
@@ -250,21 +253,36 @@ async function causes(db: Db, items: HistoryEntry[]): Promise<HistoryPage["cause
   const [deals, contracts] = await Promise.all([
     dealIds.length === 0
       ? []
-      : db.selectFrom("deals").select(["id", "title"]).where("id", "in", dealIds).execute(),
+      : db
+          .selectFrom("deals")
+          .select(["id", "title", "archived_at"])
+          .where("id", "in", dealIds)
+          .execute(),
     contractIds.length === 0
       ? []
       : db
           .selectFrom("contracts")
-          .select(["id", "kind", sql<string>`to_char(starts_on, 'YYYY-MM-DD')`.as("start_date")])
+          .select([
+            "id",
+            "kind",
+            "archived_at",
+            sql<string>`to_char(starts_on, 'YYYY-MM-DD')`.as("start_date"),
+          ])
           .where("id", "in", contractIds)
           .execute(),
   ]);
   return {
-    deals: Object.fromEntries(deals.map((deal) => [deal.id, { title: deal.title }])),
+    deals: Object.fromEntries(
+      deals.map((deal) => [deal.id, { title: deal.title, archived: deal.archived_at !== null }]),
+    ),
     contracts: Object.fromEntries(
       contracts.map((contract) => [
         contract.id,
-        { kind: contract.kind, startDate: contract.start_date },
+        {
+          kind: contract.kind,
+          startDate: contract.start_date,
+          archived: contract.archived_at !== null,
+        },
       ]),
     ),
   };

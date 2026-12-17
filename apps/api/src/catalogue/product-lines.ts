@@ -1,13 +1,14 @@
 import {
   lineAmount,
   totals,
-  type DealLine,
+  type ProductLine,
   type Discount,
   type HistoryChange,
 } from "@customcrm/shared";
 import type { Transaction } from "kysely";
 import type { Database } from "../db/database.ts";
 import type { FieldErrors } from "../http/errors.ts";
+import { checkCountable, lineHistory, sameInOrder } from "./lines.ts";
 
 /*
  * Product lines, as Deals and sales Contracts have them: one per Product, each with a quantity and
@@ -68,33 +69,19 @@ export async function priceLines(
     }
     priced.push({ ...line, price: keptPrice ?? product.price });
   });
-  // Amounts travel as JSON numbers, so nothing can be worth more than they count exactly.
-  if (errors.length === before) {
-    const { subtotal } = totals(
-      priced.map((line) => lineAmount(line.price, String(line.quantity))),
-      null,
-    );
-    if (subtotal > BigInt(Number.MAX_SAFE_INTEGER)) {
-      errors.push({
-        path: "/lines",
-        message: "These lines are worth more than the CRM can count.",
-      });
-    }
-  }
+  if (errors.length === before) checkCountable(priced, errors);
   return priced;
 }
 
 /** Whether these lines are the same as those there are, in the same order. */
 export function sameLines(
   lines: readonly ProductLineInput[],
-  current: readonly DealLine[],
+  current: readonly ProductLine[],
 ): boolean {
-  return (
-    lines.length === current.length &&
-    lines.every(
-      (line, index) =>
-        current[index]?.product.id === line.productId && current[index].quantity === line.quantity,
-    )
+  return sameInOrder(
+    lines,
+    current,
+    (line, there) => there.product.id === line.productId && there.quantity === line.quantity,
   );
 }
 
@@ -132,7 +119,7 @@ export function discountText(discount: Discount | null): string | null {
 }
 
 /** "Licence × 2.5": a line as History names it. */
-function lineText(line: DealLine): string {
+function lineText(line: ProductLine): string {
   return `${line.product.name} × ${String(line.quantity)}`;
 }
 
@@ -141,22 +128,10 @@ function lineText(line: DealLine): string {
  * quantity is a change of its own (`lines`, as `lineText` writes it).
  */
 export function lineChanges(
-  before: readonly DealLine[],
-  after: readonly DealLine[],
+  before: readonly ProductLine[],
+  after: readonly ProductLine[],
 ): HistoryChange[] {
-  return [
-    ...before
-      .filter((line) => !after.some((other) => other.product.id === line.product.id))
-      .map((line) => ({ field: "lines", old: lineText(line), new: null })),
-    ...after.flatMap((line): HistoryChange[] => {
-      const was = before.find((other) => other.product.id === line.product.id);
-      if (was === undefined) return [{ field: "lines", old: null, new: lineText(line) }];
-      if (was.quantity !== line.quantity) {
-        return [{ field: "lines", old: lineText(was), new: lineText(line) }];
-      }
-      return [];
-    }),
-  ];
+  return lineHistory("lines", before, after, (line) => line.product.id, lineText);
 }
 
 /** A line as read back, with its amount, and the totals of lines and Discount. */
@@ -169,7 +144,7 @@ export function withTotals(
     price: number;
   }[],
   discount: Discount | null,
-): { lines: DealLine[]; subtotal: number; discountAmount: number; total: number } {
+): { lines: ProductLine[]; subtotal: number; discountAmount: number; total: number } {
   const amounts = rows.map((row) => lineAmount(row.price, row.quantity));
   const sums = totals(amounts, discount);
   return {

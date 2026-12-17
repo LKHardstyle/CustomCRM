@@ -42,6 +42,7 @@ A **Contract** is an agreement between the Team and exactly one **Company** (see
   - a **one-time** Contract runs from its start date to `runsUntil`, both included;
   - a **partnership** Contract runs from its start date until the day before it was ended by hand;
   - a Contract whose start date hasn't come yet isn't running, and counts for nothing until that day;
+  - a Contract that ended on its start date (an ongoing one emptied before it started, or a partnership ended on its first day) never ran, and counts for nothing, on that day and after;
   - a Contract of any kind archived on its own counts for nothing, whatever its dates (see [Archiving and restoring](#archiving-and-restoring)).
 - A one-time Contract's `runsUntil` is the day before its start date plus the **one-time period** as it is when the Contract is entered: 12 months from 2026-01-15 runs until 2027-01-14; 6 months from 31 August runs until 27 February (the end of a shorter month counts as the same day). Changing the period later moves no Contract. Changing a one-time Contract's start date recomputes `runsUntil` with the period as it is then.
 
@@ -57,7 +58,7 @@ As on Deals: every amount is an integer in the minor unit of the one currency (`
 - Removing the last line of an **ongoing** Contract (`lines: []`) **ends** it that day: its `endDate` is today (or its start date, if that is later), and it no longer runs. An ended Contract can't be changed any more, so adding a line to it is `409` (`contract-ended`); enter a new Contract instead.
 - A **one-time** Contract keeps at least one line (`400` at `/lines`); it ends only by its period.
 - A **partnership** Contract is edited the same way, with `startDate`, `about` and `accomplishes`; `lines` or `discount` on it is `400`, as `about` or `accomplishes` on a sales or supplier Contract is.
-- An Owner or Admin **ends** a partnership Contract by hand (`POST /api/contracts/:id/end`) with its `version` and an `endDate` no earlier than its start date and no later than today (`400` at `/endDate` otherwise). It doesn't run on its end date, and can't be changed or ended again afterwards (`409`, `contract-ended`). Ending any other Contract this way is `400`: an ongoing Contract ends when its last line is removed, and a one-time one by its period.
+- An Owner or Admin **ends** a partnership Contract by hand (`POST /api/contracts/:id/end`) with its `version` and an `endDate` no earlier than its start date (`400` at `/endDate` otherwise), which may be a later day. It doesn't run on its end date (the expiry sweep recomputes the Company's Relationships on that day), and can't be changed or ended again afterwards (`409`, `contract-ended`). Ending any other Contract this way is `400`: an ongoing Contract ends when its last line is removed, and a one-time one by its period.
 - An edit sends the `version` it was loaded at, and gets `409` (`stale-version`) if someone changed the Contract since. The `403` comes before that. An edit that changes nothing writes nothing: no new version and no History entry.
 - The Company, the Owners and the Products are locked while a Contract is entered or edited, so none can be archived, stop being an Owner, or be retired in between.
 
@@ -69,9 +70,9 @@ A Company's sales Relationships follow from its sales Contracts and Deals, its s
 - It is a **Former customer** once a sales Contract has started and none is running: an ongoing one has ended, or a one-time one has run past `runsUntil`. That holds while it has an open Deal too: a win-back isn't a Prospect.
 - A Company that has had a sales Contract is never a **Prospect**. One with an open Deal and no started sales Contract is.
 - A Company is a **Supplier** while a supplier Contract of it is running, and a **Former supplier** once one has started and none is running. Supplier Contracts never change the sales Relationships, nor sales Contracts the supplier ones.
-- A Contract whose start date hasn't come yet counts for nothing: a Company whose only sales Contract starts tomorrow keeps its sales Relationships as they are. Relationships are judged on the day of the change, and the expiry sweep (below) brings them up to date when a start date arrives or a one-time Contract runs out with nobody changing anything.
+- A Contract whose start date hasn't come yet counts for nothing: a Company whose only sales Contract starts tomorrow keeps its sales Relationships as they are. Moving the only running sales Contract's start date past today takes Customer away, as for Partner below. Relationships are judged on the day of the change, and the expiry sweep (below) brings them up to date when a start date or an end date arrives or a one-time Contract runs out with nobody changing anything.
 - A Company is a **Partner** while a partnership Contract of it is running. Once one has started and none is running it is no Partner; there is no Former partner. Moving the only running partnership Contract's start date past today takes Partner away too.
-- As for Deals, a group in which a Company has no Deal or started Contract that counts keeps what was set by hand and loses what followed from records, and once it has one the rules replace the hand-set value. Each change is an `edited` entry in the Company's History listing the Relationships removed and added, with `cause: { "kind": "contract", "id": … }`.
+- As for Deals, a group in which a Company has no Deal or started Contract that counts keeps what was set by hand and loses what followed from records, and once it has one the rules replace the hand-set value. Where the rules give the same value as the one set by hand, in any group, it stays and stops being set by hand, and the CRM records that, as [contacts.md](contacts.md) describes. Each change is an `edited` entry in the Company's History listing the Relationships removed and added, with `cause: { "kind": "contract", "id": … }`.
 
 ## The expiry sweep
 
@@ -82,7 +83,7 @@ Relationships are stored, but a Contract can start or stop running with nobody c
 - A change it makes is an `edited` entry in the Company's History with **no author** (`author: null`, shown as **CRM**) and, as `cause`, the Company's Contract whose start, end or period passed most recently, never one archived on its own.
 - It writes only what differs, so running it twice changes nothing the second time. Between a period running out and the next run, a Company's Relationships may be up to an hour behind; any recompute for that Company in the meantime, such as editing another of its Contracts, catches it up early (by the User who made that change), and the sweep then has nothing left to do.
 - Today is the server's UTC day, as for everything else here: a one-time Contract that runs until 2027-01-14 stops counting at the first run after midnight UTC.
-- Only the sweep writes entries with no author; the database refuses one that isn't a Company's `edited` entry with a cause.
+- Only the CRM writes entries with no author: the sweep, and the entry saying a Relationship set by hand now follows from records. The database refuses one that isn't a Company's `edited` entry with a cause.
 
 ## History
 
@@ -118,7 +119,7 @@ These work alike for Contracts of every kind, since they share one table.
 - The partnership Contract form takes the start date, About and Accomplishes. **End** on a partnership Contract that hasn't ended asks for its end date, today unless the User chooses another, and refuses a day before it started.
 - Owners and Admins see **Archive** on every Contract, of every kind, which asks for confirmation and an optional Note. The **Archived view** has a **Contracts** tab listing archived Contracts of every kind, marked when they went along with their Company, each with its History and **Restore**; one whose Company is archived sends the User to restore the Company first.
 - Other Members see the same list, read-only, with a note that only the Company's Owners and Admins can enter and change Contracts. Everyone can open a Contract's **History**.
-- In the Company's History, an entry the CRM made shows **CRM** as its author, and a Relationship change says **Because of** the Deal (by its title) or Contract (`Sales Contract from 15 Jan 2026`) that caused it, linking to it: the link opens the Company's Deals or Contracts tab with that one marked.
+- In the Company's History, an entry the CRM made shows **CRM** as its author, and a Relationship change says **Because of** the Deal (by its title) or Contract (`Sales Contract from 15 Jan 2026`) that caused it, linking to it: the link opens the Company's Deals or Contracts tab with that one marked. One archived since isn't on those tabs, so it is named without a link, followed by "(archived since)"; a History page's `causes` say which are archived.
 
 ## API
 

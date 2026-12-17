@@ -17,7 +17,7 @@ import {
 } from "@customcrm/shared";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { actor, adminPowers, member, userId } from "../auth/route-access.ts";
+import { actor, adminPowers, member } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
 import { serverToday } from "../today.ts";
 import * as repo from "./repository.ts";
@@ -46,7 +46,7 @@ export function dealsRoutes(db: Db, currency: string, clock: () => Date): Fastif
               db,
               request.params.id,
               request.body,
-              userId(request),
+              actor(request),
               currency,
               serverToday(clock()),
             ),
@@ -90,7 +90,7 @@ export function dealsRoutes(db: Db, currency: string, clock: () => Date): Fastif
         config: member("not-found", "deal-decided", "stale-version"),
         schema: { params: idParamsSchema, body: dealUpdateSchema, response: { 200: dealSchema } },
       },
-      (request) => repo.updateDeal(db, request.params.id, request.body, userId(request), currency),
+      (request) => repo.updateDeal(db, request.params.id, request.body, actor(request), currency),
     );
 
     app.post(

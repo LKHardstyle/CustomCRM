@@ -72,7 +72,7 @@ describe.runIf(url)("Relationships from Deals", () => {
     const res = await call("GET", `/companies/${globex.id}/history`);
 
     expect(historyPageSchema.parse(res.json()).causes).toEqual({
-      deals: { [opening.id]: { title: "Licences" } },
+      deals: { [opening.id]: { title: "Licences", archived: false } },
       contracts: {},
     });
   });
@@ -96,18 +96,25 @@ describe.runIf(url)("Relationships from Deals", () => {
     });
   });
 
-  it("writes no History when the Company already is a Prospect, or opens a second Deal", async () => {
+  it("records, as the CRM, a hand-set Prospect a Deal confirms now following from it, and nothing for a second Deal", async () => {
     const globex = await companyWith("Globex", ["prospect"]);
     const before = await companyHistory(globex.id);
 
-    await openDeal(globex.id);
+    const first = await openDeal(globex.id);
     await openDeal(globex.id);
 
     const after = await company(globex.id);
     expect(after.relationships).toEqual(["prospect"]);
     // It follows from the Deals now, not from the hand that set it.
     expect(after.relationshipsSetByHand).toEqual([]);
-    expect(await companyHistory(globex.id)).toEqual(before);
+    const history = await companyHistory(globex.id);
+    expect(history.slice(1)).toEqual(before);
+    expect(history[0]).toMatchObject({
+      kind: "edited",
+      author: null,
+      changes: [{ field: "relationshipsSetByHand", old: "prospect", new: null }],
+      cause: { kind: "deal", id: first.id },
+    });
   });
 
   it("leaves a Company with Relationships set by hand and no Deal unchanged", async () => {

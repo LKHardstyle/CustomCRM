@@ -47,8 +47,9 @@ export const historyEntrySchema = z.object({
   kind: historyKindSchema,
   at: z.iso.datetime({ offset: true }),
   /**
-   * The User who made the change, or null when the CRM itself made it: a Company's Relationships
-   * changed because time passed (the expiry sweep), with the Contract as its cause.
+   * The User who made the change, or null when the CRM itself made it, on a Company's entry with a
+   * cause: its Relationships changed because time passed (the expiry sweep), or a Relationship set
+   * by hand now follows from the Deal or Contract that confirmed it.
    */
   author: historyAuthorSchema.nullable(),
   changes: z.array(historyChangeSchema),
@@ -80,14 +81,19 @@ export const historyPageSchema = z.object({
   total: z.number().int().min(0),
   /** The name of every Company an entry mentions by id (moves, archives along with). */
   companyNames: z.record(idSchema, z.string()),
-  /** What names each Deal and Contract the entries give as their `cause`, by id. */
+  /**
+   * What names each Deal and Contract the entries give as their `cause`, by id, and whether it has
+   * been archived since (on its own or along with its Company), so that it can't be shown on the
+   * Company page.
+   */
   causes: z.object({
-    deals: z.record(idSchema, z.object({ title: z.string() })),
+    deals: z.record(idSchema, z.object({ title: z.string(), archived: z.boolean() })),
     contracts: z.record(
       idSchema,
       z.object({
         kind: z.enum(["sales", "supplier", "partnership"]),
         startDate: z.iso.date(),
+        archived: z.boolean(),
       }),
     ),
   }),

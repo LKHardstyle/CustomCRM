@@ -2,6 +2,7 @@ import {
   archivedContractPageSchema,
   companySchema,
   contractSchema,
+  historyPageSchema,
   isProblem,
   problemSchema,
   supplySchema,
@@ -135,6 +136,23 @@ describe.runIf(url)("Archiving and restoring Contracts", () => {
   });
 
   describe("on its own", () => {
+    it("is named as archived where its Company's History gives it as a cause", async () => {
+      const globex = await ownedCompany();
+      const contract = await sale(globex.id);
+      const causes = async () =>
+        historyPageSchema.parse((await call("GET", `/companies/${globex.id}/history`)).json())
+          .causes.contracts;
+      expect(await causes()).toEqual({
+        [contract.id]: { kind: "sales", startDate: "2026-01-01", archived: false },
+      });
+
+      await archived(contract.id, { version: 1 });
+
+      expect(await causes()).toEqual({
+        [contract.id]: { kind: "sales", startDate: "2026-01-01", archived: true },
+      });
+    });
+
     it("refuses a stale version, and writes the Note in its History", async () => {
       const globex = await ownedCompany();
       const contract = await sale(globex.id);

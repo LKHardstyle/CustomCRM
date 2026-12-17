@@ -91,6 +91,26 @@ describe.runIf(url)("Relationships from supplier Contracts", () => {
     });
   });
 
+  it("keeps a hand-set Supplier given a running supplier Contract, recording as the CRM that it now follows from it", async () => {
+    const acme = await ownedCompany("Acme", ["supplier"]);
+    const before = await companyHistory(acme.id);
+
+    const running = await supplier(acme.id);
+
+    expect(await company(acme.id)).toMatchObject({
+      relationships: ["supplier"],
+      relationshipsSetByHand: [],
+    });
+    const history = await companyHistory(acme.id);
+    expect(history.slice(1)).toEqual(before);
+    expect(history[0]).toMatchObject({
+      kind: "edited",
+      author: null,
+      changes: [{ field: "relationshipsSetByHand", old: "supplier", new: null }],
+      cause: { kind: "contract", id: running.id },
+    });
+  });
+
   it("leaves the sales Relationships alone", async () => {
     const acme = await ownedCompany("Acme", ["prospect"]);
 

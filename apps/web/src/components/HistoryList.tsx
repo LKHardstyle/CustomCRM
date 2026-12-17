@@ -1,5 +1,6 @@
 import {
   RELATIONSHIPS_HISTORY_FIELD,
+  RELATIONSHIPS_SET_BY_HAND_HISTORY_FIELD,
   type HistoryEntry,
   type HistoryKind,
   type HistoryPage,
@@ -46,9 +47,13 @@ const FIELDS: Record<
       owners: "Owner",
       // Each Relationship added or removed is a change of its own.
       [RELATIONSHIPS_HISTORY_FIELD]: "Relationship",
+      // A value set by hand that a Deal or Contract now gives too: it follows from them since.
+      [RELATIONSHIPS_SET_BY_HAND_HISTORY_FIELD]: "Relationship set by hand",
     },
     value: (field, text) =>
-      field === RELATIONSHIPS_HISTORY_FIELD ? relationshipLabel(text) : undefined,
+      field === RELATIONSHIPS_HISTORY_FIELD || field === RELATIONSHIPS_SET_BY_HAND_HISTORY_FIELD
+        ? relationshipLabel(text)
+        : undefined,
   },
   "contact-person": {
     labels: {
@@ -280,7 +285,8 @@ function HistoryItem({
     entry.alongWithCompany === null
       ? ""
       : ` along with ${companyName(entry.alongWithCompany.companyId)}`;
-  // No User: the CRM itself made the change, because time passed.
+  // No User: the CRM itself made the change, because time passed or a Deal or Contract confirmed a
+  // Relationship set by hand.
   const author =
     entry.author === null
       ? "CRM"
@@ -336,7 +342,7 @@ function HistoryItem({
 
 /**
  * The Deal or Contract whose change changed a Company's Relationships, linking to it on the
- * Company's page.
+ * Company's page. One archived since isn't on the Company page, so it is named without a link.
  */
 function Cause({
   companyId,
@@ -349,22 +355,32 @@ function Cause({
 }): ReactElement {
   if (cause.kind === "deal") {
     const deal = causes.deals[cause.id];
+    const name = deal === undefined ? "a Deal" : `Deal ${deal.title}`;
     return (
       <p>
         Because of{" "}
-        <Link to="/companies/$companyId" params={{ companyId }} search={{ deal: cause.id }}>
-          {deal === undefined ? "a Deal" : `Deal ${deal.title}`}
-        </Link>
+        {deal?.archived === true ? (
+          `${name} (archived since)`
+        ) : (
+          <Link to="/companies/$companyId" params={{ companyId }} search={{ deal: cause.id }}>
+            {name}
+          </Link>
+        )}
       </p>
     );
   }
   const contract = causes.contracts[cause.id];
+  const name = contract === undefined ? "a Contract" : causeContractName(contract);
   return (
     <p>
       Because of{" "}
-      <Link to="/companies/$companyId" params={{ companyId }} search={{ contract: cause.id }}>
-        {contract === undefined ? "a Contract" : causeContractName(contract)}
-      </Link>
+      {contract?.archived === true ? (
+        `${name} (archived since)`
+      ) : (
+        <Link to="/companies/$companyId" params={{ companyId }} search={{ contract: cause.id }}>
+          {name}
+        </Link>
+      )}
     </p>
   );
 }

@@ -1,4 +1,5 @@
 import {
+  historyPageSchema,
   archivedDealPageSchema,
   companySchema,
   dealSchema,
@@ -108,6 +109,20 @@ describe.runIf(url)("Archiving and restoring Deals", () => {
   });
 
   describe("on its own", () => {
+    it("is named as archived where its Company's History gives it as a cause", async () => {
+      const globex = await t.createCompany();
+      const theDeal = await openDeal(globex.id);
+      const causes = async () =>
+        historyPageSchema.parse((await call("GET", `/companies/${globex.id}/history`)).json())
+          .causes.deals;
+      expect(await causes()).toEqual({ [theDeal.id]: { title: "Licences", archived: false } });
+
+      await as(ADMIN);
+      await archived(theDeal.id, { version: 1 });
+
+      expect(await causes()).toEqual({ [theDeal.id]: { title: "Licences", archived: true } });
+    });
+
     it("refuses a stale version, and writes the Note in its History", async () => {
       const globex = await t.createCompany();
       const theDeal = await openDeal(globex.id);

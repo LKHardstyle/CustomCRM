@@ -1,20 +1,14 @@
-import type {
-  Contract,
-  ContractCreate,
-  ContractTerm,
-  ContractUpdate,
-  SalesContract,
-  SupplierContract,
-} from "@customcrm/shared";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { Contract, ContractTerm, SalesContract, SupplierContract } from "@customcrm/shared";
+import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactElement } from "react";
 import { api } from "../api.ts";
-import { KIND_LABELS, TERM_LABELS } from "../contracts.ts";
+import { contractDialogTitle, KIND_LABELS, TERM_LABELS } from "../contracts.ts";
 import { toFailure, type FieldErrors } from "../forms.ts";
 import { Dialog } from "./Dialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { Field } from "./Field.tsx";
-import { PartnershipContractForm } from "./PartnershipContractDialog.tsx";
+import { PartnershipContractForm } from "./PartnershipContractForm.tsx";
+import { useSaveContract } from "./useSaveContract.ts";
 import {
   checkLines,
   Choice,
@@ -91,7 +85,7 @@ export function ContractDialog({
   const [kind, setKind] = useState<Contract["kind"]>("sales");
   if (editing !== undefined) {
     return (
-      <Dialog title="Edit Contract">
+      <Dialog title={contractDialogTitle(editing)}>
         {editing.kind === "partnership" ? (
           <PartnershipContractForm company={company} editing={editing} onClose={onClose} />
         ) : (
@@ -106,7 +100,7 @@ export function ContractDialog({
     );
   }
   return (
-    <Dialog title="Enter contract">
+    <Dialog title={contractDialogTitle(undefined)}>
       <p>
         {KIND_LABELS[kind]} Contract with {company.name}
       </p>
@@ -151,7 +145,6 @@ function LinedContractForm({
   editing?: SalesContract | SupplierContract;
   onClose: () => void;
 }): ReactElement {
-  const queryClient = useQueryClient();
   const [values, setValues] = useState<Values>(() => {
     if (editing === undefined) {
       return { term: "ongoing", startDate: "", ...newSupplyLines(), ...newLines() };
@@ -190,24 +183,7 @@ function LinedContractForm({
   );
   const discount = discountOf(values, currency);
 
-  const save = useMutation({
-    mutationFn: (change: { enter: ContractCreate } | { edit: ContractUpdate; id: string }) =>
-      "enter" in change
-        ? api.enterContract(company.id, change.enter)
-        : api.updateContract(change.id, change.edit),
-    onSuccess: async () => {
-      // A Contract changes the Company's Relationships, and its History.
-      await Promise.all(
-        ["contracts", "history", "company"].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
-      onClose();
-    },
-    onError: (error) => {
-      setErrors(toFailure(error).fields);
-    },
-  });
+  const save = useSaveContract(company.id, { onSaved: onClose, onFieldErrors: setErrors });
 
   function submit(): void {
     const problems = check(kind, values, currency, editing);
@@ -232,7 +208,7 @@ function LinedContractForm({
   }
 
   const failure = save.isError ? toFailure(save.error) : undefined;
-  const title = editing === undefined ? "Enter contract" : "Edit Contract";
+  const title = contractDialogTitle(editing);
 
   return (
     <>

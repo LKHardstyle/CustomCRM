@@ -17,7 +17,7 @@ const url = testDatabaseUrl();
 describe.runIf(url)("the expiry sweep", () => {
   const t = interactionsBed(url ?? "");
   const { product } = dealHelpers(t);
-  const { ownedCompany, company, companyHistory, entered, edited } = contractHelpers(t);
+  const { ownedCompany, company, companyHistory, entered, edited, end } = contractHelpers(t);
 
   async function sale(companyId: string, extra: object = {}): Promise<Contract> {
     const licence = await product(`Licence ${String(Math.random())}`, 49_900);
@@ -65,7 +65,7 @@ describe.runIf(url)("the expiry sweep", () => {
     const res = await t.call("GET", `/companies/${globex.id}/history`);
     expect(historyPageSchema.parse(res.json()).causes).toEqual({
       deals: {},
-      contracts: { [once.id]: { kind: "sales", startDate: "2026-01-15" } },
+      contracts: { [once.id]: { kind: "sales", startDate: "2026-01-15", archived: false } },
     });
   });
 
@@ -184,6 +184,134 @@ describe.runIf(url)("the expiry sweep", () => {
         { field: "relationships", old: null, new: "former-customer" },
       ],
       cause: { kind: "contract", id: once.id },
+    });
+  });
+
+  it("counts an ongoing sales Contract emptied before its start date for nothing, on that day and after", async () => {
+    const globex = await ownedCompany("Globex", ["prospect"]);
+    const never = await sale(globex.id, { term: "ongoing", startDate: "2026-12-12" });
+    // Its last line removed before it starts: it ends on its start date, so it never runs.
+    expect(await edited(never.id, { version: never.version, lines: [] })).toMatchObject({
+      endDate: "2026-12-12",
+    });
+    const before = await companyHistory(globex.id);
+
+    await sweepAt("2026-12-12T00:30:00.000Z");
+    await sweepAt("2027-03-01T00:30:00.000Z");
+    // A recompute for another reason after that day doesn't count it either.
+    await entered(globex.id, {
+      kind: "partnership",
+      startDate: "2027-03-01",
+      about: "Joint stand at the trade fair",
+      accomplishes: "Leads from their visitors",
+    });
+
+    expect(await company(globex.id)).toMatchObject({
+      relationships: ["prospect", "partner"],
+      relationshipsSetByHand: ["prospect"],
+    });
+    expect((await companyHistory(globex.id)).slice(1)).toEqual(before);
+  });
+
+  it("counts an ongoing supplier Contract emptied before its start date for nothing, on that day and after", async () => {
+    const acme = await ownedCompany("Acme Supplies");
+    const added = await t.asAdmin("/supplies", { name: "Printer paper", unit: "box" });
+    expect(added.statusCode).toBe(201);
+    const paper = supplySchema.parse(added.json());
+    const never = await entered(acme.id, {
+      kind: "supplier",
+      term: "ongoing",
+      startDate: "2026-12-12",
+      lines: [{ supplyId: paper.id, quantity: 10, price: 450 }],
+    });
+    await edited(never.id, { version: never.version, lines: [] });
+
+    await sweepAt("2026-12-12T00:30:00.000Z");
+    await sweepAt("2027-03-01T00:30:00.000Z");
+
+    expect((await company(acme.id)).relationships).toEqual([]);
+  });
+
+  it("takes Partner away on the later day a partnership Contract was ended for, authored by the CRM", async () => {
+    const globex = await ownedCompany();
+    const partnership = await entered(globex.id, {
+      kind: "partnership",
+      startDate: "2026-02-01",
+      about: "Joint stand at the trade fair",
+      accomplishes: "Leads from their visitors",
+    });
+    await end(partnership.id, { version: partnership.version, endDate: "2026-12-12" });
+    expect((await company(globex.id)).relationships).toEqual(["partner"]);
+
+    await sweepAt("2026-12-11T23:30:00.000Z");
+    expect((await company(globex.id)).relationships).toEqual(["partner"]);
+
+    await sweepAt("2026-12-12T00:30:00.000Z");
+
+    expect((await company(globex.id)).relationships).toEqual([]);
+    const [latest] = await companyHistory(globex.id);
+    expect(latest).toMatchObject({
+      kind: "edited",
+      author: null,
+      changes: [{ field: "relationships", old: "partner", new: null }],
+      cause: { kind: "contract", id: partnership.id },
+    });
+  });
+
+  it("counts a partnership Contract ended on its start date for nothing: a Partner set by hand stays", async () => {
+    const globex = await ownedCompany("Globex", ["partner"]);
+    const never = await entered(globex.id, {
+      kind: "partnership",
+      startDate: "2026-12-12",
+      about: "Joint stand at the trade fair",
+      accomplishes: "Leads from their visitors",
+    });
+    await end(never.id, { version: never.version, endDate: "2026-12-12" });
+    const before = await companyHistory(globex.id);
+
+    await sweepAt("2026-12-12T00:30:00.000Z");
+    await sweepAt("2027-03-01T00:30:00.000Z");
+
+    expect(await company(globex.id)).toMatchObject({
+      relationships: ["partner"],
+      relationshipsSetByHand: ["partner"],
+    });
+    expect(await companyHistory(globex.id)).toEqual(before);
+  });
+
+  it("records a User's change and a value the same recompute confirms as two entries, the confirmation by the CRM", async () => {
+    const globex = await ownedCompany("Globex", ["supplier"]);
+    const added = await t.asAdmin("/supplies", { name: "Printer paper", unit: "box" });
+    expect(added.statusCode).toBe(201);
+    const paper = supplySchema.parse(added.json());
+    // Starts tomorrow, so today it counts for nothing and Supplier stays set by hand.
+    await entered(globex.id, {
+      kind: "supplier",
+      term: "ongoing",
+      startDate: "2026-12-10",
+      lines: [{ supplyId: paper.id, quantity: 10, price: 450 }],
+    });
+    const before = await companyHistory(globex.id);
+    // The next day, before any sweep, Ada enters a sales Contract.
+    t.travelTo(new Date("2026-12-10T09:00:00.000Z"));
+    t.cookies = await signIn(t.app, ADA);
+
+    const running = await sale(globex.id, { term: "ongoing", startDate: "2026-12-10" });
+
+    expect(await company(globex.id)).toMatchObject({
+      relationships: ["customer", "supplier"],
+      relationshipsSetByHand: [],
+    });
+    const fresh = (await companyHistory(globex.id)).slice(0, -before.length);
+    expect(fresh).toHaveLength(2);
+    expect(fresh.find((entry) => entry.author !== null)).toMatchObject({
+      author: { id: t.ada.id },
+      changes: [{ field: "relationships", old: null, new: "customer" }],
+      cause: { kind: "contract", id: running.id },
+    });
+    expect(fresh.find((entry) => entry.author === null)).toMatchObject({
+      changes: [{ field: "relationshipsSetByHand", old: "supplier", new: null }],
+      cause: { kind: "contract", id: running.id },
     });
   });
 
