@@ -7,7 +7,7 @@ export function relationshipNames(relationships: readonly Relationship[]): strin
     : relationships.map((value) => relationshipLabels[value]).join(", ");
 }
 
-/** A Relationship as History stores it, named as the picker names it; undefined for any other value. */
+/** A Relationship as History stores it, named as the app names it; undefined for any other value. */
 export function relationshipLabel(text: string): string | undefined {
   const value = relationshipSchema.safeParse(text);
   return value.success ? relationshipLabels[value.data] : undefined;

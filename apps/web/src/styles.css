@@ -141,6 +141,15 @@ td {
 .details dd {
   margin: 0;
 }
+/* A second line under a fact, in the value column. */
+.details dd.hint {
+  grid-column: 2;
+}
+.hint,
+.marker {
+  color: var(--muted);
+  font-size: 0.875em;
+}
 .contact-persons {
   list-style: none;
   padding: 0;
@@ -269,6 +278,9 @@ td {
 }
 .filter .checkbox {
   display: inline-block;
+}
+.filter-toggle {
+  margin: 0 0 0.75rem;
 }
 
 .follow-ups {

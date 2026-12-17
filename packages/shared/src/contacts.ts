@@ -81,12 +81,6 @@ export const relationshipLabels: Record<Relationship, string> = {
 /** The History field a Company's Relationship changes are recorded under, one change per value. */
 export const RELATIONSHIPS_HISTORY_FIELD = "relationships";
 
-/** The Relationships a Company has at most one of, from each group. Partner is in none. */
-export const EXCLUSIVE_RELATIONSHIPS = [
-  ["prospect", "customer", "former-customer"],
-  ["supplier", "former-supplier"],
-] as const satisfies readonly (readonly Relationship[])[];
-
 /** What the refusal of `relationships` on a Company says (ADR 0007). */
 export const RELATIONSHIPS_FOLLOW = "Relationships follow from Deals and Contracts.";
 

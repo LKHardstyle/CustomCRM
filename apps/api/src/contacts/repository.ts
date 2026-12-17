@@ -266,9 +266,10 @@ export async function listCompanies(db: Db, options: CompanyListQueryData): Prom
     });
   }
   if (options.setByHand) {
-    query = query.where(({ exists, selectFrom }) =>
-      exists(
-        selectFrom("company_relationships as cr")
+    query = query.where((eb) =>
+      eb.exists(
+        eb
+          .selectFrom("company_relationships as cr")
           .whereRef("cr.company_id", "=", "c.id")
           .where("cr.set_by_hand", "=", true)
           .select(sql.lit(1).as("one")),
