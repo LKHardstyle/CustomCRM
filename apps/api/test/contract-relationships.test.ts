@@ -182,6 +182,22 @@ describe.runIf(url)("Relationships from sales Contracts", () => {
     expect((await company(globex.id)).relationships).toEqual(["customer"]);
   });
 
+  it("takes Customer away when the only running sales Contract's start date moves past today", async () => {
+    const globex = await ownedCompany();
+    const running = await sale(globex.id);
+    expect((await company(globex.id)).relationships).toEqual(["customer"]);
+
+    await edited(running.id, { version: running.version, startDate: "2027-01-01" });
+
+    expect((await company(globex.id)).relationships).toEqual([]);
+    const [latest] = await companyHistory(globex.id);
+    expect(latest).toMatchObject({
+      author: { id: t.ada.id },
+      changes: [{ field: "relationships", old: "customer", new: null }],
+      cause: { kind: "contract", id: running.id },
+    });
+  });
+
   it("replaces a sales Relationship set by hand, and writes nothing when it stays the same", async () => {
     const globex = await ownedCompany("Globex", ["customer"]);
     const before = await companyHistory(globex.id);
