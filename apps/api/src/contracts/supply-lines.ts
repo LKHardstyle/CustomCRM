@@ -1,5 +1,6 @@
-import { lineAmount, totals, type HistoryChange, type SupplyLine } from "@customcrm/shared";
+import type { HistoryChange, SupplyLine } from "@customcrm/shared";
 import type { Transaction } from "kysely";
+import { checkCountable, lineHistory, sameInOrder } from "../catalogue/lines.ts";
 import type { Database } from "../db/database.ts";
 import type { FieldErrors } from "../http/errors.ts";
 
@@ -50,19 +51,7 @@ export async function checkSupplyLines(
       });
     }
   });
-  // Amounts travel as JSON numbers, so nothing can be worth more than they count exactly.
-  if (errors.length === before) {
-    const { subtotal } = totals(
-      lines.map((line) => lineAmount(line.price, String(line.quantity))),
-      null,
-    );
-    if (subtotal > BigInt(Number.MAX_SAFE_INTEGER)) {
-      errors.push({
-        path: "/lines",
-        message: "These lines are worth more than the CRM can count.",
-      });
-    }
-  }
+  if (errors.length === before) checkCountable(lines, errors);
 }
 
 /** Whether these lines are the same as those there are, in the same order, at the same prices. */
@@ -70,16 +59,13 @@ export function sameSupplyLines(
   lines: readonly SupplyLineInput[],
   current: readonly SupplyLine[],
 ): boolean {
-  return (
-    lines.length === current.length &&
-    lines.every((line, index) => {
-      const there = current[index];
-      return (
-        there?.supply.id === line.supplyId &&
-        there.quantity === line.quantity &&
-        there.price === line.price
-      );
-    })
+  return sameInOrder(
+    lines,
+    current,
+    (line, there) =>
+      there.supply.id === line.supplyId &&
+      there.quantity === line.quantity &&
+      there.price === line.price,
   );
 }
 
@@ -99,15 +85,5 @@ export function supplyLineChanges(
   before: readonly SupplyLine[],
   after: readonly SupplyLine[],
 ): HistoryChange[] {
-  return [
-    ...before
-      .filter((line) => !after.some((other) => other.supply.id === line.supply.id))
-      .map((line) => ({ field: "supplies", old: supplyLineText(line), new: null })),
-    ...after.flatMap((line): HistoryChange[] => {
-      const was = before.find((other) => other.supply.id === line.supply.id);
-      if (was === undefined) return [{ field: "supplies", old: null, new: supplyLineText(line) }];
-      const [old, now] = [supplyLineText(was), supplyLineText(line)];
-      return old === now ? [] : [{ field: "supplies", old, new: now }];
-    }),
-  ];
+  return lineHistory("supplies", before, after, (line) => line.supply.id, supplyLineText);
 }

@@ -8,6 +8,7 @@ import {
 import type { Transaction } from "kysely";
 import type { Database } from "../db/database.ts";
 import type { FieldErrors } from "../http/errors.ts";
+import { checkCountable, lineHistory, sameInOrder } from "./lines.ts";
 
 /*
  * Product lines, as Deals and sales Contracts have them: one per Product, each with a quantity and
@@ -68,19 +69,7 @@ export async function priceLines(
     }
     priced.push({ ...line, price: keptPrice ?? product.price });
   });
-  // Amounts travel as JSON numbers, so nothing can be worth more than they count exactly.
-  if (errors.length === before) {
-    const { subtotal } = totals(
-      priced.map((line) => lineAmount(line.price, String(line.quantity))),
-      null,
-    );
-    if (subtotal > BigInt(Number.MAX_SAFE_INTEGER)) {
-      errors.push({
-        path: "/lines",
-        message: "These lines are worth more than the CRM can count.",
-      });
-    }
-  }
+  if (errors.length === before) checkCountable(priced, errors);
   return priced;
 }
 
@@ -89,12 +78,10 @@ export function sameLines(
   lines: readonly ProductLineInput[],
   current: readonly ProductLine[],
 ): boolean {
-  return (
-    lines.length === current.length &&
-    lines.every(
-      (line, index) =>
-        current[index]?.product.id === line.productId && current[index].quantity === line.quantity,
-    )
+  return sameInOrder(
+    lines,
+    current,
+    (line, there) => there.product.id === line.productId && there.quantity === line.quantity,
   );
 }
 
@@ -144,19 +131,7 @@ export function lineChanges(
   before: readonly ProductLine[],
   after: readonly ProductLine[],
 ): HistoryChange[] {
-  return [
-    ...before
-      .filter((line) => !after.some((other) => other.product.id === line.product.id))
-      .map((line) => ({ field: "lines", old: lineText(line), new: null })),
-    ...after.flatMap((line): HistoryChange[] => {
-      const was = before.find((other) => other.product.id === line.product.id);
-      if (was === undefined) return [{ field: "lines", old: null, new: lineText(line) }];
-      if (was.quantity !== line.quantity) {
-        return [{ field: "lines", old: lineText(was), new: lineText(line) }];
-      }
-      return [];
-    }),
-  ];
+  return lineHistory("lines", before, after, (line) => line.product.id, lineText);
 }
 
 /** A line as read back, with its amount, and the totals of lines and Discount. */
