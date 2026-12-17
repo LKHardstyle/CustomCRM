@@ -13,7 +13,8 @@ import { historyQuerySchema } from "./history.ts";
 
 /*
  * Contracts (see GLOSSARY.md, Contract): agreements between the Team and one Company. A sales
- * Contract sells Products; it is entered by hand for a Company that bought before Deals existed.
+ * Contract sells Products; winning a Deal creates one, and one is entered by hand for a Company
+ * that bought before Deals existed.
  * Supplier and partnership Contracts come with later tickets. Money is in the minor unit of the
  * CRM's one currency, never in floats.
  */
@@ -62,6 +63,22 @@ export type ContractUpdate = z.input<typeof contractUpdateSchema>;
 /** What the server works with after validation and normalisation. */
 export type ContractUpdateData = z.output<typeof contractUpdateSchema>;
 
+/**
+ * Wins an open Deal as a whole, at the `version` the client loaded, into a sales Contract with the
+ * Deal's lines, prices and Discount: `term` says whether that Contract is ongoing or one-time, and
+ * it starts on `startDate`, the server's today if left out. Remove the lines the Company didn't
+ * take first. Only the Company's current Owners and Admins may; a won Deal is never reopened.
+ */
+export const dealWinSchema = z.strictObject({
+  version: versionSchema,
+  term: contractTermSchema,
+  startDate: calendarDateSchema.optional(),
+});
+/** What a client sends. */
+export type DealWin = z.input<typeof dealWinSchema>;
+/** What the server works with after validation and normalisation. */
+export type DealWinData = z.output<typeof dealWinSchema>;
+
 /** A User as a Contract names them. A Deactivated one stays named, marked as such. */
 const contractUserSchema = z.object({
   id: idSchema,
@@ -82,6 +99,8 @@ export const salesContractSchema = z.object({
   runsUntil: calendarDateSchema.nullable(),
   /** Whether it is running on the server's today, and so counts for the Relationships. */
   running: z.boolean(),
+  /** The Deal it was won from; null for one entered by hand. */
+  deal: z.object({ id: idSchema, title: z.string() }).nullable(),
   /** In the order they were sent. A line's price is the Product's when the line was added. */
   lines: z.array(dealLineSchema),
   discount: discountSchema.nullable(),
