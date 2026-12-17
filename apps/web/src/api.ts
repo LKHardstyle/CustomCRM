@@ -24,6 +24,7 @@ import {
   oneTimePeriodSchema,
   productListSchema,
   productSchema,
+  supplyLinePageSchema,
   supplyPageSchema,
   supplySchema,
   sessionStatusSchema,
@@ -95,7 +96,10 @@ import {
   type ProductUpdate,
   type Supply,
   type SupplyCreate,
+  type SupplyLinePage,
+  type SupplyLineQuery,
   type SupplyListQuery,
+  type SupplyMerge,
   type SupplyPage,
   type SupplyUpdate,
   type SessionStatus,
@@ -228,7 +232,8 @@ function query(
     | FollowUpQuery
     | FollowUpCountQuery
     | ProductListQuery
-    | DealPipelineQuery,
+    | DealPipelineQuery
+    | SupplyLineQuery,
 ): string {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(params)) {
@@ -483,8 +488,28 @@ export const api = {
   addSupply: (body: SupplyCreate): Promise<Supply> =>
     request(supplySchema, "/supplies", { method: "POST", body }),
   /** Adds other names to it (Owners of any Company and Admins). */
-  addSupplyNames: (id: string, body: SupplyUpdate): Promise<Supply> =>
+  /** Adds other names (Owners and Admins); renames, removes names, changes the unit (Admins). */
+  updateSupply: (id: string, body: SupplyUpdate): Promise<Supply> =>
     request(supplySchema, `/supplies/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+
+  /** Merges another Supply (`supplyId`) into this one (Admins). */
+  mergeSupply: (id: string, body: SupplyMerge): Promise<Supply> =>
+    request(supplySchema, `/supplies/${encodeURIComponent(id)}/merge`, { method: "POST", body }),
+
+  /** What the Team buys of a Supply, from each Supplier. */
+  supplyLines: (
+    id: string,
+    params: SupplyLineQuery,
+    signal?: AbortSignal,
+  ): Promise<SupplyLinePage> =>
+    request(supplyLinePageSchema, `/supplies/${encodeURIComponent(id)}/lines${query(params)}`, {
+      signal,
+    }),
+
+  supplyHistory: (id: string, params: HistoryQuery, signal?: AbortSignal): Promise<HistoryPage> =>
+    request(historyPageSchema, `/supplies/${encodeURIComponent(id)}/history${query(params)}`, {
+      signal,
+    }),
   listStages: (signal?: AbortSignal): Promise<StageList> =>
     request(stageListSchema, "/stages", { signal }),
   /** Adds it at the end of the list. */

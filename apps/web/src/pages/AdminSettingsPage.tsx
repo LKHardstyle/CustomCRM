@@ -3,9 +3,12 @@ import {
   oneTimePeriodSchema,
   productCreateSchema,
   stageCreateSchema,
+  supplyCreateSchema,
   type Product,
   type ProductUpdate,
   type Stage,
+  type Supply,
+  type SupplyUpdate,
 } from "@customcrm/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -20,6 +23,9 @@ import { useSignedInUser } from "../signedInUser.ts";
 const PRODUCTS = ["catalogue", "products"] as const;
 const STAGES = ["catalogue", "stages"] as const;
 const PERIOD = ["catalogue", "one-time-period"] as const;
+const SUPPLIES = ["catalogue", "supplies"] as const;
+/** How many Supplies the section lists at once; finding one narrows them down. */
+const SUPPLIES_SHOWN = 100;
 
 const NO_FAILURE: FormFailure = { fields: {}, message: undefined };
 
@@ -57,6 +63,7 @@ export function AdminSettingsPage(): ReactElement {
       <ProductsSection />
       <StagesSection />
       <PeriodSection />
+      <SuppliesSection />
     </section>
   );
 }
@@ -609,6 +616,331 @@ function PeriodForm({ months: loaded }: { months: number }): ReactElement {
           Save period
         </button>
         {saved ? <span role="status">Saved.</span> : null}
+      </div>
+    </form>
+  );
+}
+
+// ---------- Supplies ----------
+
+/**
+ * Supplies, found by any name: Admins rename them, change their unit, remove their other names,
+ * and merge another Supply into one. Owners add Supplies and names from the Supply picker.
+ */
+function SuppliesSection(): ReactElement {
+  const queryClient = useQueryClient();
+  const [search, setSearch] = useState("");
+  const supplies = useQuery({
+    queryKey: [...SUPPLIES, { search }],
+    queryFn: ({ signal }) => api.listSupplies({ search, limit: SUPPLIES_SHOWN }, signal),
+  });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: SUPPLIES });
+  const items = supplies.data?.items ?? [];
+
+  return (
+    <Section title="Supplies">
+      <Field label="Find a Supply" name="search" value={search} onChange={setSearch} />
+      <ErrorMessage message={supplies.isError ? "Could not load the Supplies." : undefined} />
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col">Other names</th>
+            <th scope="col">Unit</th>
+            <th scope="col">
+              <span className="visually-hidden">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((supply) => (
+            <SupplyRow
+              key={supply.id}
+              supply={supply}
+              others={items.filter((other) => other.id !== supply.id)}
+              onChanged={refresh}
+            />
+          ))}
+          {supplies.data?.items.length === 0 ? (
+            <tr>
+              <td colSpan={4}>{search === "" ? "No Supplies yet." : "No Supply has that name."}</td>
+            </tr>
+          ) : null}
+        </tbody>
+      </table>
+      {supplies.data !== undefined && supplies.data.total > items.length ? (
+        <p className="muted">
+          Showing {items.length} of {supplies.data.total}. Find a Supply to see the others.
+        </p>
+      ) : null}
+    </Section>
+  );
+}
+
+/** One Supply, with its names and unit, edited or merged in place. */
+function SupplyRow({
+  supply,
+  others,
+  onChanged,
+}: {
+  supply: Supply;
+  /** The other Supplies listed, which may be merged into this one. */
+  others: Supply[];
+  onChanged: () => Promise<void>;
+}): ReactElement {
+  const [mode, setMode] = useState<"view" | "edit" | "merge">("view");
+  const update = useMutation({
+    mutationFn: (body: SupplyUpdate) => api.updateSupply(supply.id, body),
+    onSuccess: async () => {
+      setMode("view");
+      await onChanged();
+    },
+  });
+
+  if (mode === "edit") {
+    return (
+      <EditSupplyRow
+        supply={supply}
+        onDone={async (changed) => {
+          setMode("view");
+          if (changed) await onChanged();
+        }}
+      />
+    );
+  }
+
+  return (
+    <>
+      <tr>
+        <td>
+          <Link to="/supplies/$supplyId" params={{ supplyId: supply.id }}>
+            {supply.name}
+          </Link>
+        </td>
+        <td>
+          <ul className="names">
+            {supply.otherNames.map((name) => (
+              <li key={name}>
+                {name}{" "}
+                <button
+                  type="button"
+                  className="secondary"
+                  aria-label={`Remove ${name} from ${supply.name}`}
+                  disabled={update.isPending}
+                  onClick={() => {
+                    update.mutate({ version: supply.version, removeNames: [name] });
+                  }}
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        </td>
+        <td>{supply.unit}</td>
+        <td className="actions">
+          <button
+            type="button"
+            className="secondary"
+            aria-label={`Edit ${supply.name}`}
+            onClick={() => {
+              setMode("edit");
+            }}
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            aria-label={`Merge another into ${supply.name}`}
+            onClick={() => {
+              setMode(mode === "merge" ? "view" : "merge");
+            }}
+          >
+            Merge into this
+          </button>
+          <ErrorMessage message={failureMessage(update.error)} />
+        </td>
+      </tr>
+      {mode === "merge" ? (
+        <tr>
+          <td colSpan={4}>
+            <MergeSupplyForm
+              supply={supply}
+              others={others}
+              onDone={async (merged) => {
+                setMode("view");
+                if (merged) await onChanged();
+              }}
+            />
+          </td>
+        </tr>
+      ) : null}
+    </>
+  );
+}
+
+/** Renames a Supply and changes its unit, sending only what changed. */
+function EditSupplyRow({
+  supply,
+  onDone,
+}: {
+  supply: Supply;
+  /** `changed`: whether anything was saved. */
+  onDone: (changed: boolean) => Promise<void>;
+}): ReactElement {
+  const [name, setName] = useState(supply.name);
+  const [unit, setUnit] = useState(supply.unit);
+  const [failure, setFailure] = useState(NO_FAILURE);
+  const update = useMutation({
+    mutationFn: (body: SupplyUpdate) => api.updateSupply(supply.id, body),
+    onSuccess: () => onDone(true),
+    onError: (error) => {
+      setFailure(toFailure(error));
+    },
+  });
+
+  const save = (): void => {
+    const parsedName = supplyCreateSchema.shape.name.safeParse(name);
+    const parsedUnit = supplyCreateSchema.shape.unit.safeParse(unit);
+    if (!parsedName.success || !parsedUnit.success) {
+      setFailure({
+        fields: {
+          ...(parsedName.success ? {} : { name: "Enter a name" }),
+          ...(parsedUnit.success ? {} : { unit: "Enter a unit" }),
+        },
+        message: undefined,
+      });
+      return;
+    }
+    const changes = {
+      ...(parsedName.data === supply.name ? {} : { name: parsedName.data }),
+      ...(parsedUnit.data === supply.unit ? {} : { unit: parsedUnit.data }),
+    };
+    if (Object.keys(changes).length === 0) {
+      void onDone(false);
+      return;
+    }
+    update.mutate({ version: supply.version, ...changes });
+  };
+
+  return (
+    <tr>
+      <td>
+        <Field
+          label={`Name of ${supply.name}`}
+          name="name"
+          value={name}
+          onChange={setName}
+          error={failure.fields["name"]}
+        />
+      </td>
+      <td>{supply.otherNames.join(", ")}</td>
+      <td>
+        <Field
+          label={`Unit of ${supply.name}`}
+          name="unit"
+          value={unit}
+          onChange={setUnit}
+          error={failure.fields["unit"]}
+        />
+      </td>
+      <td className="actions">
+        <button type="button" disabled={update.isPending} onClick={save}>
+          Save
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            void onDone(false);
+          }}
+        >
+          Cancel
+        </button>
+        <ErrorMessage message={failure.message} />
+      </td>
+    </tr>
+  );
+}
+
+/**
+ * Merges one of the other listed Supplies into this one: its Contract lines and names move here,
+ * and it is gone.
+ */
+function MergeSupplyForm({
+  supply,
+  others,
+  onDone,
+}: {
+  supply: Supply;
+  others: Supply[];
+  /** `merged`: whether the merge was made. */
+  onDone: (merged: boolean) => Promise<void>;
+}): ReactElement {
+  const selectId = useId();
+  const [chosen, setChosen] = useState("");
+  const [failure, setFailure] = useState(NO_FAILURE);
+  const merge = useMutation({
+    mutationFn: (supplyId: string) =>
+      api.mergeSupply(supply.id, { version: supply.version, supplyId }),
+    onSuccess: () => onDone(true),
+    onError: (error) => {
+      setFailure(toFailure(error));
+    },
+  });
+
+  return (
+    <form
+      noValidate
+      aria-label={`Merge into ${supply.name}`}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (chosen === "") {
+          setFailure({ fields: { supplyId: "Choose a Supply" }, message: undefined });
+          return;
+        }
+        setFailure(NO_FAILURE);
+        merge.mutate(chosen);
+      }}
+    >
+      <p>
+        Every Contract line and every name of the Supply you choose moves to {supply.name}, and the
+        other Supply is gone. Both have to be counted in the same unit.
+      </p>
+      <div className="field">
+        <label htmlFor={selectId}>Supply to merge</label>
+        <select
+          id={selectId}
+          value={chosen}
+          aria-invalid={failure.fields["supplyId"] === undefined ? undefined : true}
+          onChange={(event) => {
+            setChosen(event.target.value);
+          }}
+        >
+          <option value="">Choose a Supply</option>
+          {others.map((other) => (
+            <option key={other.id} value={other.id}>
+              {other.name}
+            </option>
+          ))}
+        </select>
+        <ErrorMessage message={failure.fields["supplyId"]} />
+      </div>
+      <ErrorMessage message={failure.message} />
+      <div className="actions">
+        <button type="submit" disabled={merge.isPending}>
+          Merge
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            void onDone(false);
+          }}
+        >
+          Cancel
+        </button>
       </div>
     </form>
   );

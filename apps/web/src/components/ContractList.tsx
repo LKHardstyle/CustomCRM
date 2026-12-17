@@ -1,8 +1,9 @@
 import type { Contract } from "@customcrm/shared";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useId, useState, type ReactElement } from "react";
+import { Link } from "@tanstack/react-router";
+import { Fragment, useId, useState, type ReactElement } from "react";
 import { api } from "../api.ts";
-import { contractHeading, supplyLineText } from "../contracts.ts";
+import { contractHeading, supplyLineTerms } from "../contracts.ts";
 import { formatDueDate } from "../follow-ups.ts";
 import { formatPrice } from "../money.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
@@ -150,10 +151,20 @@ function ContractItem({
           {contract.deal === null ? null : <p>Won from the Deal {contract.deal.title}</p>}
           {contract.lines.length === 0 ? null : (
             <p>
-              {(contract.kind === "sales"
-                ? contract.lines.map((line) => `${line.product.name} × ${String(line.quantity)}`)
-                : contract.lines.map((line) => supplyLineText(line, contract.currency))
-              ).join(", ")}
+              {contract.kind === "sales"
+                ? contract.lines
+                    .map((line) => `${line.product.name} × ${String(line.quantity)}`)
+                    .join(", ")
+                : contract.lines.map((line, index) => (
+                    <Fragment key={line.supply.id}>
+                      {index === 0 ? null : ", "}
+                      {/* Each Supply opens its page, to compare with other Suppliers. */}
+                      <Link to="/supplies/$supplyId" params={{ supplyId: line.supply.id }}>
+                        {line.supply.name}
+                      </Link>
+                      {supplyLineTerms(line, contract.currency)}
+                    </Fragment>
+                  ))}
             </p>
           )}
           <p>

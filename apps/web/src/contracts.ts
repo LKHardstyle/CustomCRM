@@ -27,9 +27,12 @@ export function contractHeading(contract: Contract): string {
     : `${TERM_LABELS[contract.term]} ${contract.kind} Contract from ${from}`;
 }
 
-/** "Printer paper × 10 box at €4.50": a supplier Contract's line, with its unit and price. */
-export function supplyLineText(line: SupplyLine, currency: string): string {
-  return `${line.supply.name} × ${String(line.quantity)} ${line.supply.unit} at ${formatPrice(line.price, currency)}`;
+/**
+ * " × 10 box at €4.50": a supplier Contract's line, with its unit and price, as it follows the
+ * Supply's name ("Printer paper × 10 box at €4.50").
+ */
+export function supplyLineTerms(line: SupplyLine, currency: string): string {
+  return ` × ${String(line.quantity)} ${line.supply.unit} at ${formatPrice(line.price, currency)}`;
 }
 
 /** "Sales Contract from 15 Jan 2026": a Contract as the History names it as a cause. */

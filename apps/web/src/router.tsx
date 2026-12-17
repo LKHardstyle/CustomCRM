@@ -19,6 +19,7 @@ import { NoAccessPage } from "./pages/NoAccessPage.tsx";
 import { PipelinePage } from "./pages/PipelinePage.tsx";
 import { SignedOutPage } from "./pages/SignedOutPage.tsx";
 import { SignInFailedPage } from "./pages/SignInFailedPage.tsx";
+import { SupplyPage } from "./pages/SupplyPage.tsx";
 
 export interface RouterContext {
   /** Leaves the app for a URL outside it (a full page load), such as the start of sign-in. */
@@ -167,6 +168,20 @@ const adminRoute = createRoute({
   component: AdminSettingsPage,
 });
 
+/** A Supply: what the Team buys of it from each Supplier, and its History. */
+const supplyRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/supplies/$supplyId",
+  params: {
+    parse: (raw) => ({ supplyId: idSchema.parse(raw.supplyId) }),
+    stringify: (params) => ({ supplyId: params.supplyId }),
+  },
+  component: function SupplyRouteComponent() {
+    const { supplyId } = supplyRoute.useParams();
+    return <SupplyPage key={supplyId} supplyId={supplyId} />;
+  },
+});
+
 const devSignInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/dev-sign-in",
@@ -210,6 +225,7 @@ const routeTree = rootRoute.addChildren([
     pipelineRoute,
     archivedRoute,
     adminRoute,
+    supplyRoute,
   ]),
   devSignInRoute,
   signedOutRoute,
