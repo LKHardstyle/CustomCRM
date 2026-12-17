@@ -91,6 +91,20 @@ describe.runIf(url)("Relationships from supplier Contracts", () => {
     });
   });
 
+  it("keeps a hand-set Supplier given a running supplier Contract, now following from it, with no History", async () => {
+    const acme = await ownedCompany("Acme", ["supplier"]);
+    const before = await companyHistory(acme.id);
+
+    await supplier(acme.id);
+
+    expect(await company(acme.id)).toMatchObject({
+      relationships: ["supplier"],
+      relationshipsSetByHand: [],
+    });
+    // The value didn't change, so the Company's History lists nothing new.
+    expect(await companyHistory(acme.id)).toEqual(before);
+  });
+
   it("leaves the sales Relationships alone", async () => {
     const acme = await ownedCompany("Acme", ["prospect"]);
 
