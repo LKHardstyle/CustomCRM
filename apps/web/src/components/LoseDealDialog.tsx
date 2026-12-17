@@ -2,6 +2,7 @@ import type { Deal } from "@customcrm/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { api, isApiProblem } from "../api.ts";
+import { invalidate } from "../invalidate.ts";
 import { failureMessage } from "../forms.ts";
 import { Dialog } from "./Dialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
@@ -24,11 +25,7 @@ export function LoseDealDialog({
     // its Company's Relationships.
     onSuccess: async () => {
       onClose();
-      await Promise.all(
-        ["deals", "history", "company", "companies"].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
+      await invalidate(queryClient, ["deals", "history", "company", "companies"]);
     },
     onError: async (err) => {
       // Someone else changed or decided it meanwhile: show it as it is now.

@@ -16,6 +16,11 @@ export const KIND_LABELS: Record<Contract["kind"], string> = {
   partnership: "Partnership",
 };
 
+/** The title of the dialog, and its form, that enters a Contract or edits one (`editing`). */
+export function contractDialogTitle(editing: Contract | undefined): string {
+  return editing === undefined ? "Enter contract" : "Edit Contract";
+}
+
 /**
  * "Ongoing sales Contract from 1 Mar 2025", "Partnership Contract from 1 Feb 2026": a Contract as
  * its list names it.

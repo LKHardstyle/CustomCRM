@@ -3,6 +3,7 @@ import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-q
 import { Link } from "@tanstack/react-router";
 import { Fragment, useId, useState, type ReactElement } from "react";
 import { api, isApiProblem } from "../api.ts";
+import { invalidate } from "../invalidate.ts";
 import { contractHeading, supplyLineTerms } from "../contracts.ts";
 import { formatDueDate } from "../follow-ups.ts";
 import { formatPrice } from "../money.ts";
@@ -13,7 +14,7 @@ import { ContractDialog } from "./ContractDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryList } from "./HistoryList.tsx";
 import { noteBody } from "./NoteField.tsx";
-import { EndContractDialog } from "./PartnershipContractDialog.tsx";
+import { EndContractDialog } from "./EndContractDialog.tsx";
 
 /**
  * A Company's Contracts, running and ended, newest start date first. Its Owners and Admins enter
@@ -123,11 +124,7 @@ function useArchive(contract: Contract, onArchived: () => void) {
       api.archiveContract(contract.id, { version: contract.version, ...noteBody(note) }),
     onSuccess: async () => {
       onArchived();
-      await Promise.all(
-        ["contracts", "archived", "history", "company", "companies"].map((key) =>
-          queryClient.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
+      await invalidate(queryClient, ["contracts", "archived", "history", "company", "companies"]);
     },
     onError: async (err) => {
       // Someone else changed or archived it meanwhile: show the list as it is now.
