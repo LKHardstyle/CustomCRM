@@ -304,20 +304,15 @@ describe.runIf(url)("the expiry sweep", () => {
     });
     const fresh = (await companyHistory(globex.id)).slice(0, -before.length);
     expect(fresh).toHaveLength(2);
-    expect(fresh).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          author: expect.objectContaining({ id: t.ada.id }),
-          changes: [{ field: "relationships", old: null, new: "customer" }],
-          cause: { kind: "contract", id: running.id },
-        }),
-        expect.objectContaining({
-          author: null,
-          changes: [{ field: "relationshipsSetByHand", old: "supplier", new: null }],
-          cause: { kind: "contract", id: running.id },
-        }),
-      ]),
-    );
+    expect(fresh.find((entry) => entry.author !== null)).toMatchObject({
+      author: { id: t.ada.id },
+      changes: [{ field: "relationships", old: null, new: "customer" }],
+      cause: { kind: "contract", id: running.id },
+    });
+    expect(fresh.find((entry) => entry.author === null)).toMatchObject({
+      changes: [{ field: "relationshipsSetByHand", old: "supplier", new: null }],
+      cause: { kind: "contract", id: running.id },
+    });
   });
 
   it("names the Contract that ran out among several, and leaves Companies with nothing due alone", async () => {
