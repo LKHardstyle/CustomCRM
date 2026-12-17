@@ -38,7 +38,7 @@ export interface InteractionsBed {
   /** The session cookie every call sends. */
   cookies: Record<string, string>;
   call: (
-    method: "GET" | "POST" | "PATCH",
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
     payload?: object,
   ) => Promise<LightMyRequestResponse>;

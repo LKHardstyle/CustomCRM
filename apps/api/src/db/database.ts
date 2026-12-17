@@ -170,6 +170,34 @@ export interface SessionsTable {
 /**
  * Table types for Kysely. Each feature adds its tables here alongside its SQL migration.
  */
+/** Mirrors migrations/0014_catalogue.sql. */
+export interface ProductsTable {
+  id: Generated<string>;
+  name: string;
+  price: number;
+  retired_at: Date | null;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+  version: Generated<number>;
+}
+
+/** Mirrors migrations/0014_catalogue.sql. Positions are 1, 2, 3, … at the end of a transaction. */
+export interface StagesTable {
+  id: Generated<string>;
+  name: string;
+  position: number;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+  version: Generated<number>;
+}
+
+/** Mirrors migrations/0014_catalogue.sql: exactly one row. */
+export interface SettingsTable {
+  id: Generated<boolean>;
+  one_time_period_months: number;
+  updated_at: Timestamp;
+}
+
 export interface Database {
   companies: CompaniesTable;
   company_owners: CompanyOwnersTable;
@@ -182,6 +210,9 @@ export interface Database {
   interactions: InteractionsTable;
   interaction_contact_persons: InteractionContactPersonsTable;
   interaction_users: InteractionUsersTable;
+  products: ProductsTable;
+  settings: SettingsTable;
+  stages: StagesTable;
   users: UsersTable;
   sessions: SessionsTable;
 }
