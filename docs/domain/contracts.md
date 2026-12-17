@@ -119,7 +119,7 @@ These work alike for Contracts of every kind, since they share one table.
 - The partnership Contract form takes the start date, About and Accomplishes. **End** on a partnership Contract that hasn't ended asks for its end date, today unless the User chooses another, and refuses a day before it started.
 - Owners and Admins see **Archive** on every Contract, of every kind, which asks for confirmation and an optional Note. The **Archived view** has a **Contracts** tab listing archived Contracts of every kind, marked when they went along with their Company, each with its History and **Restore**; one whose Company is archived sends the User to restore the Company first.
 - Other Members see the same list, read-only, with a note that only the Company's Owners and Admins can enter and change Contracts. Everyone can open a Contract's **History**.
-- In the Company's History, an entry the CRM made shows **CRM** as its author, and a Relationship change says **Because of** the Deal (by its title) or Contract (`Sales Contract from 15 Jan 2026`) that caused it, linking to it: the link opens the Company's Deals or Contracts tab with that one marked.
+- In the Company's History, an entry the CRM made shows **CRM** as its author, and a Relationship change says **Because of** the Deal (by its title) or Contract (`Sales Contract from 15 Jan 2026`) that caused it, linking to it: the link opens the Company's Deals or Contracts tab with that one marked. One archived since isn't on those tabs, so it is named without a link, followed by "(archived since)"; a History page's `causes` say which are archived.
 
 ## API
 

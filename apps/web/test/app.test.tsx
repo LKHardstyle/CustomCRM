@@ -4408,7 +4408,10 @@ describe("Deals", () => {
           startsAt: "2026-12-01T12:00:00.000Z",
           total: 1,
           companyNames: {},
-          causes: { deals: { [opened.id]: { title: "Licences for 2027" } }, contracts: {} },
+          causes: {
+            deals: { [opened.id]: { title: "Licences for 2027", archived: false } },
+            contracts: {},
+          },
           items: [
             {
               id: crypto.randomUUID(),
@@ -4437,6 +4440,52 @@ describe("Deals", () => {
     expect(await screen.findByRole("tab", { name: "Deals", selected: true })).toBeDefined();
     expect((await listed("Licences for 2027")).getAttribute("aria-current")).toBe("true");
     expect((await listed("Support")).getAttribute("aria-current")).toBe(null);
+  });
+
+  it("names a Deal or Contract archived since as the cause, without a link to it", async () => {
+    const gone = deal({ title: "Licences for 2027" });
+    const contractId = crypto.randomUUID();
+    const entry = (cause: { kind: "deal" | "contract"; id: string }) => ({
+      id: crypto.randomUUID(),
+      kind: "edited" as const,
+      at: "2026-12-02T09:05:00.000Z",
+      author: ada,
+      changes: [{ field: "relationships", old: null, new: "prospect" }],
+      note: null,
+      alongWithCompany: null,
+      contactPersons: [],
+      cause,
+    });
+    mockCompany([], {
+      [`GET /api/companies/${COMPANY.id}/history`]: () =>
+        Response.json({
+          startsAt: "2026-12-01T12:00:00.000Z",
+          total: 2,
+          companyNames: {},
+          causes: {
+            deals: { [gone.id]: { title: "Licences for 2027", archived: true } },
+            contracts: {
+              [contractId]: { kind: "sales", startDate: "2026-01-15", archived: true },
+            },
+          },
+          items: [
+            entry({ kind: "deal", id: gone.id }),
+            entry({ kind: "contract", id: contractId }),
+          ],
+        } satisfies HistoryPage),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    await userEvent.setup().click(await screen.findByRole("tab", { name: "History" }));
+
+    const history = await screen.findByRole("tabpanel", { name: "History" });
+    expect(
+      (await within(history).findAllByText(/Because of/)).map((cause) => cause.textContent),
+    ).toEqual([
+      "Because of Deal Licences for 2027 (archived since)",
+      "Because of Sales Contract from 15 Jan 2026 (archived since)",
+    ]);
+    expect(within(history).queryByRole("link", { name: /Licences for 2027/ })).toBeNull();
+    expect(within(history).queryByRole("link", { name: /Sales Contract/ })).toBeNull();
   });
 });
 
@@ -5028,7 +5077,7 @@ describe("Contracts", () => {
           companyNames: {},
           causes: {
             deals: {},
-            contracts: { [ranOut.id]: { kind: "sales", startDate: "2026-01-15" } },
+            contracts: { [ranOut.id]: { kind: "sales", startDate: "2026-01-15", archived: false } },
           },
           items: [
             {

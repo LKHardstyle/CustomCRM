@@ -65,7 +65,7 @@ describe.runIf(url)("the expiry sweep", () => {
     const res = await t.call("GET", `/companies/${globex.id}/history`);
     expect(historyPageSchema.parse(res.json()).causes).toEqual({
       deals: {},
-      contracts: { [once.id]: { kind: "sales", startDate: "2026-01-15" } },
+      contracts: { [once.id]: { kind: "sales", startDate: "2026-01-15", archived: false } },
     });
   });
 

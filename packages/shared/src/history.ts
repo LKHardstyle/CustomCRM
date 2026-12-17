@@ -80,14 +80,19 @@ export const historyPageSchema = z.object({
   total: z.number().int().min(0),
   /** The name of every Company an entry mentions by id (moves, archives along with). */
   companyNames: z.record(idSchema, z.string()),
-  /** What names each Deal and Contract the entries give as their `cause`, by id. */
+  /**
+   * What names each Deal and Contract the entries give as their `cause`, by id, and whether it has
+   * been archived since (on its own or along with its Company), so that it can't be shown on the
+   * Company page.
+   */
   causes: z.object({
-    deals: z.record(idSchema, z.object({ title: z.string() })),
+    deals: z.record(idSchema, z.object({ title: z.string(), archived: z.boolean() })),
     contracts: z.record(
       idSchema,
       z.object({
         kind: z.enum(["sales", "supplier", "partnership"]),
         startDate: z.iso.date(),
+        archived: z.boolean(),
       }),
     ),
   }),
