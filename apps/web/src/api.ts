@@ -52,8 +52,14 @@ import {
   type FollowUpCreate,
   type FollowUpPage,
   type FollowUpQuery,
+  contractPageSchema,
+  contractSchema,
   dealPageSchema,
   dealSchema,
+  type Contract,
+  type ContractCreate,
+  type ContractPage,
+  type ContractUpdate,
   type Deal,
   type DealCreate,
   type DealPage,
@@ -486,6 +492,28 @@ export const api = {
     }),
   dealHistory: (id: string, params: HistoryQuery, signal?: AbortSignal): Promise<HistoryPage> =>
     request(historyPageSchema, `/deals/${encodeURIComponent(id)}/history${query(params)}`, {
+      signal,
+    }),
+
+  /** Enters a Contract by hand (Owners and Admins). */
+  enterContract: (companyId: string, body: ContractCreate): Promise<Contract> =>
+    request(contractSchema, `/companies/${encodeURIComponent(companyId)}/contracts`, {
+      method: "POST",
+      body,
+    }),
+  /** Edits its start date, lines and Discount (Owners and Admins). */
+  updateContract: (id: string, body: ContractUpdate): Promise<Contract> =>
+    request(contractSchema, `/contracts/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+  companyContracts: (
+    id: string,
+    params: HistoryQuery,
+    signal?: AbortSignal,
+  ): Promise<ContractPage> =>
+    request(contractPageSchema, `/companies/${encodeURIComponent(id)}/contracts${query(params)}`, {
+      signal,
+    }),
+  contractHistory: (id: string, params: HistoryQuery, signal?: AbortSignal): Promise<HistoryPage> =>
+    request(historyPageSchema, `/contracts/${encodeURIComponent(id)}/history${query(params)}`, {
       signal,
     }),
 

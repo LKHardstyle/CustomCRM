@@ -6,6 +6,7 @@ import { api, isApiProblem } from "../api.ts";
 import { ArchiveDialog } from "../components/ArchiveDialog.tsx";
 import { CompanyForm } from "../components/CompanyForm.tsx";
 import { CompanyPicker } from "../components/CompanyPicker.tsx";
+import { ContractList } from "../components/ContractList.tsx";
 import { DealList } from "../components/DealList.tsx";
 import { ContactPersonForm } from "../components/ContactPersonForm.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
@@ -149,6 +150,10 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
           {
             label: "Deals",
             content: () => <DealList company={{ id: company.id, name: company.name }} />,
+          },
+          {
+            label: "Contracts",
+            content: () => <ContractList company={{ id: company.id, name: company.name }} />,
           },
           { label: "History", content: () => <HistoryList companyId={company.id} /> },
         ]}
