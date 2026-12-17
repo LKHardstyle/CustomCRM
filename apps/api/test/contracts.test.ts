@@ -1,6 +1,6 @@
 import { isProblem, problemSchema, type Contract } from "@customcrm/shared";
 import { describe, expect, it } from "vitest";
-import { contractHelpers } from "./contracts-bed.ts";
+import { asSales, contractHelpers } from "./contracts-bed.ts";
 import { testDatabaseUrl } from "./db.ts";
 import { dealHelpers } from "./deals-bed.ts";
 import { interactionsBed, MISSING_ID } from "./interactions-bed.ts";
@@ -87,7 +87,7 @@ describe.runIf(url)("Entering sales Contracts", () => {
 
     // Changing the period later moves nothing.
     await setPeriod(1);
-    expect((await contract(once.id)).runsUntil).toBe("2027-02-27");
+    expect(asSales(await contract(once.id)).runsUntil).toBe("2027-02-27");
   });
 
   it("isn't running before its start date, nor once a one-time one has run out", async () => {

@@ -1,7 +1,7 @@
 import { isProblem, problemSchema } from "@customcrm/shared";
 import type { LightMyRequestResponse } from "fastify";
 import { describe, expect, it } from "vitest";
-import { contractHelpers } from "./contracts-bed.ts";
+import { asSales, contractHelpers } from "./contracts-bed.ts";
 import { testDatabaseUrl } from "./db.ts";
 import { dealHelpers } from "./deals-bed.ts";
 import { interactionsBed, MISSING_ID } from "./interactions-bed.ts";
@@ -28,13 +28,15 @@ describe.runIf(url)("Editing sales Contracts", () => {
     const globex = await ownedCompany();
     const licence = await product("Licence", 49_900);
     const support = await product("Support plan", 12_000);
-    const sale = await entered(globex.id, {
-      kind: "sales",
-      term,
-      startDate: "2026-06-01",
-      lines: [{ productId: licence.id, quantity: 2 }],
-      ...(discount === undefined ? {} : { discount }),
-    });
+    const sale = asSales(
+      await entered(globex.id, {
+        kind: "sales",
+        term,
+        startDate: "2026-06-01",
+        lines: [{ productId: licence.id, quantity: 2 }],
+        ...(discount === undefined ? {} : { discount }),
+      }),
+    );
     return { globex, licence, support, sale };
   }
 
@@ -49,7 +51,9 @@ describe.runIf(url)("Editing sales Contracts", () => {
         { productId: support.id, quantity: 1 },
       ],
     });
-    expect(added.lines.map((line) => [line.product.name, line.quantity, line.price])).toEqual([
+    expect(
+      asSales(added).lines.map((line) => [line.product.name, line.quantity, line.price]),
+    ).toEqual([
       ["Licence", 3, 49_900],
       ["Support plan", 1, 12_000],
     ]);
@@ -59,7 +63,7 @@ describe.runIf(url)("Editing sales Contracts", () => {
       version: 2,
       lines: [{ productId: support.id, quantity: 1 }],
     });
-    expect(removed.lines.map((line) => line.product.name)).toEqual(["Support plan"]);
+    expect(asSales(removed).lines.map((line) => line.product.name)).toEqual(["Support plan"]);
     expect(removed).toMatchObject({ endDate: null, running: true, version: 3 });
 
     // Removed and added again, it takes the Product's price now.
@@ -70,7 +74,7 @@ describe.runIf(url)("Editing sales Contracts", () => {
         { productId: licence.id, quantity: 1 },
       ],
     });
-    expect(again.lines.map((line) => line.price)).toEqual([12_000, 59_900]);
+    expect(asSales(again).lines.map((line) => line.price)).toEqual([12_000, 59_900]);
   });
 
   it("keeps a retired Product already on it, and refuses one newly added", async () => {
@@ -82,7 +86,7 @@ describe.runIf(url)("Editing sales Contracts", () => {
       version: 1,
       lines: [{ productId: licence.id, quantity: 5 }],
     });
-    expect(kept.lines[0]?.product).toMatchObject({ name: "Licence", retired: true });
+    expect(asSales(kept).lines[0]?.product).toMatchObject({ name: "Licence", retired: true });
 
     const res = await edit(sale.id, {
       version: 2,
@@ -117,7 +121,7 @@ describe.runIf(url)("Editing sales Contracts", () => {
   it("refuses to remove a one-time Contract's last line", async () => {
     const { sale } = await aContract("one-time");
     expect(invalidPaths(await edit(sale.id, { version: 1, lines: [] }))).toEqual(["/lines"]);
-    expect((await contract(sale.id)).lines).toHaveLength(1);
+    expect(asSales(await contract(sale.id)).lines).toHaveLength(1);
   });
 
   it("recomputes a one-time Contract's runsUntil from a new start date and the period now", async () => {
@@ -134,7 +138,7 @@ describe.runIf(url)("Editing sales Contracts", () => {
       version: 2,
       lines: [{ productId: sale.lines[0]?.product.id, quantity: 3 }],
     });
-    expect(relined.runsUntil).toBe("2027-02-14");
+    expect(asSales(relined).runsUntil).toBe("2027-02-14");
   });
 
   it("moves an ongoing Contract's start date, into the future too", async () => {
@@ -206,7 +210,7 @@ describe.runIf(url)("Editing sales Contracts", () => {
       expect(refused.statusCode).toBe(403);
       expect(isProblem(problemSchema.parse(refused.json()), "role-required")).toBe(true);
     }
-    expect((await contract(id)).discount).toBeNull();
+    expect(asSales(await contract(id)).discount).toBeNull();
   });
 
   it("is 409 at a stale version, and 404 for a Contract that doesn't exist", async () => {

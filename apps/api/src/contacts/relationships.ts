@@ -116,6 +116,9 @@ const GROUPS = {
  * started and none is running, otherwise a Prospect while a Deal is open. A Contract whose start
  * date hasn't come yet counts for nothing until that day.
  *
+ * The partner group: a Partner while a partnership Contract is running, and nothing otherwise
+ * once one has started; there is no Former partner.
+ *
  * Call inside the transaction that makes the change, holding the Company row `for update`, so
  * that two recomputes for one Company run one after the other.
  *
@@ -157,17 +160,35 @@ export async function recomputeRelationships(
     .where("starts_on", "<=", today)
     .executeTakeFirstOrThrow();
 
-  // Group by group: undefined leaves the group as it is.
-  const decided: Partial<Record<keyof typeof GROUPS, readonly Relationship[]>> = {};
-  if (Number(sales.running) > 0) decided.sales = ["customer"];
-  else if (Number(sales.started) > 0) decided.sales = ["former-customer"];
-  else if (Number(deals.all) > 0) decided.sales = Number(deals.open) > 0 ? ["prospect"] : [];
-
+  const partnerships = await trx
+    .selectFrom("contracts")
+    .select((eb) => [
+      eb.fn.countAll<string>().as("started"),
+      eb.fn
+        .countAll<string>()
+        .filterWhere((w) => w.or([w("ends_on", "is", null), w("ends_on", ">", today)]))
+        .as("running"),
+    ])
+    .where("company_id", "=", companyId)
+    .where("kind", "=", "partnership")
+    .where("starts_on", "<=", today)
+    .executeTakeFirstOrThrow();
   const current = await trx
     .selectFrom("company_relationships")
     .select(["relationship", "set_by_hand"])
     .where("company_id", "=", companyId)
     .execute();
+
+  // Group by group: undefined leaves the group as it is.
+  const decided: Partial<Record<keyof typeof GROUPS, readonly Relationship[]>> = {};
+  if (Number(sales.running) > 0) decided.sales = ["customer"];
+  else if (Number(sales.started) > 0) decided.sales = ["former-customer"];
+  else if (Number(deals.all) > 0) decided.sales = Number(deals.open) > 0 ? ["prospect"] : [];
+  // There is no Former partner. A Partner that follows from records stops being one once no
+  // partnership Contract runs, also when the only one's start date has moved past today.
+  const partnerFollows = current.some((row) => row.relationship === "partner" && !row.set_by_hand);
+  if (Number(partnerships.running) > 0) decided.partner = ["partner"];
+  else if (Number(partnerships.started) > 0 || partnerFollows) decided.partner = [];
   const removed: Relationship[] = [];
   const added: Relationship[] = [];
   const nowFollowing: Relationship[] = [];

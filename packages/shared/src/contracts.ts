@@ -38,15 +38,37 @@ export const salesContractCreateSchema = z.strictObject({
   discount: discountSchema.nullable().optional(),
 });
 
-/** Enters a Contract by hand. Only sales Contracts so far. */
-export const contractCreateSchema = z.discriminatedUnion("kind", [salesContractCreateSchema]);
+/** The most characters a partnership Contract's `about` or `accomplishes` may have. */
+export const PARTNERSHIP_TEXT_MAX_LENGTH = 2000;
+
+/** What a partnership is about, or what it accomplishes: required, trimmed. */
+const partnershipTextSchema = z.string().trim().min(1).max(PARTNERSHIP_TEXT_MAX_LENGTH);
+
+/**
+ * Enters a partnership Contract at an active Company: its start date, what the partnership is
+ * about and what it accomplishes. It has no lines and no Discount, and runs until it is ended by
+ * hand. Only the Company's current Owners and Admins may.
+ */
+export const partnershipContractCreateSchema = z.strictObject({
+  kind: z.literal("partnership"),
+  startDate: calendarDateSchema,
+  about: partnershipTextSchema,
+  accomplishes: partnershipTextSchema,
+});
+
+/** Enters a Contract by hand: a sales or a partnership Contract. */
+export const contractCreateSchema = z.discriminatedUnion("kind", [
+  salesContractCreateSchema,
+  partnershipContractCreateSchema,
+]);
 /** What a client sends. */
 export type ContractCreate = z.input<typeof contractCreateSchema>;
 /** What the server works with after validation and normalisation. */
 export type ContractCreateData = z.output<typeof contractCreateSchema>;
 
 /**
- * Edits a running Contract: its start date, its lines and its Discount. Fields left out stay as
+ * Edits a Contract that hasn't ended: its start date; a sales Contract's lines and Discount; a
+ * partnership Contract's `about` and `accomplishes`. Fields left out stay as
  * they are; `discount: null` removes the Discount; `lines` replaces every line. A Product already
  * on it keeps its line's price and may stay though it has been retired; one added takes its current
  * price. No lines ends an ongoing Contract that day; a one-time Contract keeps at least one.
@@ -54,13 +76,33 @@ export type ContractCreateData = z.output<typeof contractCreateSchema>;
 export const contractUpdateSchema = z.strictObject({
   version: versionSchema,
   startDate: calendarDateSchema.optional(),
+  /** Sales Contracts only. */
   lines: productLinesSchema.optional(),
+  /** Sales Contracts only. */
   discount: discountSchema.nullable().optional(),
+  /** Partnership Contracts only. */
+  about: partnershipTextSchema.optional(),
+  /** Partnership Contracts only. */
+  accomplishes: partnershipTextSchema.optional(),
 });
 /** What a client sends. */
 export type ContractUpdate = z.input<typeof contractUpdateSchema>;
 /** What the server works with after validation and normalisation. */
 export type ContractUpdateData = z.output<typeof contractUpdateSchema>;
+
+/**
+ * Ends a partnership Contract by hand on `endDate`, a day no earlier than its start date and no
+ * later than the server's today. It doesn't run on that day. Only the Company's current Owners and
+ * Admins may.
+ */
+export const contractEndSchema = z.strictObject({
+  version: versionSchema,
+  endDate: calendarDateSchema,
+});
+/** What a client sends. */
+export type ContractEnd = z.input<typeof contractEndSchema>;
+/** What the server works with after validation. */
+export type ContractEndData = z.output<typeof contractEndSchema>;
 
 /** A User as a Contract names them. A Deactivated one stays named, marked as such. */
 const contractUserSchema = z.object({
@@ -100,8 +142,32 @@ export const salesContractSchema = z.object({
 });
 export type SalesContract = z.infer<typeof salesContractSchema>;
 
-/** A Contract of any kind. Only sales Contracts so far. */
-export const contractSchema = z.discriminatedUnion("kind", [salesContractSchema]);
+export const partnershipContractSchema = z.object({
+  id: idSchema,
+  /** The Company it is with. It never changes. */
+  company: z.object({ id: idSchema, name: z.string() }),
+  kind: z.literal("partnership"),
+  startDate: calendarDateSchema,
+  /** The day a User ended it; it doesn't run on that day. */
+  endDate: calendarDateSchema.nullable(),
+  /** Whether it is running on the server's today, and so makes the Company a Partner. */
+  running: z.boolean(),
+  /** What the partnership is about. */
+  about: z.string(),
+  /** What the partnership accomplishes. */
+  accomplishes: z.string(),
+  createdBy: contractUserSchema,
+  createdAt: z.iso.datetime({ offset: true }),
+  updatedAt: z.iso.datetime({ offset: true }),
+  version: versionSchema,
+});
+export type PartnershipContract = z.infer<typeof partnershipContractSchema>;
+
+/** A Contract of any kind: sales or partnership so far. */
+export const contractSchema = z.discriminatedUnion("kind", [
+  salesContractSchema,
+  partnershipContractSchema,
+]);
 export type Contract = z.infer<typeof contractSchema>;
 
 export const contractPageSchema = z.object({
