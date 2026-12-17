@@ -145,7 +145,7 @@ export function PartnershipContractForm({
 
 /**
  * Ends a partnership Contract by hand on a day no earlier than its start date, today unless the
- * User chooses another. The API also refuses a day after today.
+ * User chooses another, which may be a later day.
  */
 export function EndContractDialog({
   contract,

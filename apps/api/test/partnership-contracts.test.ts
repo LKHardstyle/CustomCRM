@@ -140,15 +140,13 @@ describe.runIf(url)("Partnership Contracts", () => {
     expectProblem(await edit(partnership.id, { version: 2, about: "More" }), 409, "contract-ended");
   });
 
-  it("ends one on its start date or today, but refuses a day before it starts or after today", async () => {
+  it("ends one on its start date, today or a later day, but refuses a day before it starts", async () => {
     const globex = await ownedCompany();
     const first = await entered(globex.id, PARTNERSHIP);
     const second = await entered(globex.id, PARTNERSHIP);
+    const third = await entered(globex.id, PARTNERSHIP);
 
     expect(invalidPaths(await endIt(first.id, { version: 1, endDate: "2026-01-31" }))).toEqual([
-      "/endDate",
-    ]);
-    expect(invalidPaths(await endIt(first.id, { version: 1, endDate: "2026-12-10" }))).toEqual([
       "/endDate",
     ]);
     expect(invalidPaths(await endIt(first.id, { version: 1 }))).toEqual(["/endDate"]);
@@ -161,6 +159,11 @@ describe.runIf(url)("Partnership Contracts", () => {
     expect(await end(second.id, { version: 1, endDate: "2026-12-09" })).toMatchObject({
       endDate: "2026-12-09",
       running: false,
+    });
+    // It still runs until its end date.
+    expect(await end(third.id, { version: 1, endDate: "2026-12-10" })).toMatchObject({
+      endDate: "2026-12-10",
+      running: true,
     });
   });
 

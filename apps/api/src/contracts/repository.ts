@@ -381,8 +381,8 @@ export async function updateContract(
  * Ends a partnership Contract on `endDate`: 404 if there is no such Contract at an active Company,
  * 403 unless the actor is one of its Company's current Owners or an Admin, 409 if it is no longer
  * at the version the client loaded or has already ended, and 400 if it isn't a partnership
- * Contract, or the end date is before its start date or after today. It doesn't run on its end
- * date. The Company's Relationships are recomputed, with the Contract as their cause.
+ * Contract, or the end date is before its start date. It doesn't run on its end date, which may be
+ * a later day: it runs until then, and the expiry sweep recomputes on that day. The Company's Relationships are recomputed, with the Contract as their cause.
  */
 export async function endContract(
   db: Db,
@@ -412,9 +412,6 @@ export async function endContract(
     }
     if (input.endDate < before.startDate) {
       throw invalidRequest(400, [{ path: "/endDate", message: "It can't end before it starts." }]);
-    }
-    if (input.endDate > today) {
-      throw invalidRequest(400, [{ path: "/endDate", message: "It can't end later than today." }]);
     }
     await trx
       .updateTable("contracts")
