@@ -6,7 +6,10 @@ import {
   problemType,
   productListSchema,
   productSchema,
+  stageListSchema,
+  stageSchema,
   type Product,
+  type Stage,
 } from "@customcrm/shared";
 import type { LightMyRequestResponse } from "fastify";
 import { describe, expect, it } from "vitest";
@@ -159,6 +162,144 @@ describe.runIf(url)("the Catalogue", () => {
       await asAdmin();
       const res = await t.call("PATCH", `/products/${MISSING_ID}`, { version: 1, price: 1 });
       expect(res.statusCode).toBe(404);
+    });
+  });
+
+  describe("Stages", () => {
+    const stages = async (): Promise<Stage[]> => {
+      const res = await t.call("GET", "/stages");
+      expect(res.statusCode).toBe(200);
+      return stageListSchema.parse(res.json()).items;
+    };
+    const names = async () => (await stages()).map((stage) => stage.name);
+    /** The seeded Stage with this name. */
+    const stage = async (name: string): Promise<Stage> => {
+      const found = (await stages()).find((s) => s.name === name);
+      if (found === undefined) throw new Error(`No Stage ${name}`);
+      return found;
+    };
+    const edit = async (name: string, body: object) =>
+      t.call("PATCH", `/stages/${(await stage(name)).id}`, { version: 1, ...body });
+    const remove = async (name: string) => t.call("DELETE", `/stages/${(await stage(name)).id}`);
+
+    it("are listed in order, with positions counted from 1", async () => {
+      expect((await stages()).map(({ name, position }) => [name, position])).toEqual([
+        ["Qualified", 1],
+        ["Proposal", 2],
+        ["Negotiation", 3],
+      ]);
+    });
+
+    it("are added by an Admin at the end of the list", async () => {
+      await asAdmin();
+      const res = await t.call("POST", "/stages", { name: " Contract sent " });
+      expect(res.statusCode).toBe(201);
+      expect(stageSchema.parse(res.json())).toMatchObject({
+        name: "Contract sent",
+        position: 4,
+        version: 1,
+      });
+      expect(await names()).toEqual(["Qualified", "Proposal", "Negotiation", "Contract sent"]);
+    });
+
+    it("are renamed by an Admin, with the version they were loaded at", async () => {
+      await asAdmin();
+      const res = await edit("Proposal", { name: "Offer" });
+      expect(res.statusCode).toBe(200);
+      expect(stageSchema.parse(res.json())).toMatchObject({
+        name: "Offer",
+        position: 2,
+        version: 2,
+      });
+      expect(await names()).toEqual(["Qualified", "Offer", "Negotiation"]);
+
+      const stale = await t.call("PATCH", `/stages/${(await stage("Offer")).id}`, {
+        version: 1,
+        name: "Proposal",
+      });
+      expect(stale.statusCode).toBe(409);
+      expect(problemSchema.parse(stale.json()).type).toBe(problemType("stale-version"));
+    });
+
+    it("are moved by an Admin to a position, the others keeping their order", async () => {
+      await asAdmin();
+      expect((await edit("Negotiation", { position: 1 })).statusCode).toBe(200);
+      expect(await names()).toEqual(["Negotiation", "Qualified", "Proposal"]);
+
+      const moved = await t.call("PATCH", `/stages/${(await stage("Negotiation")).id}`, {
+        version: 2,
+        position: 3,
+      });
+      expect(stageSchema.parse(moved.json())).toMatchObject({ position: 3, version: 3 });
+      expect(await names()).toEqual(["Qualified", "Proposal", "Negotiation"]);
+
+      expect((await edit("Qualified", { position: 2 })).statusCode).toBe(200);
+      expect((await stages()).map(({ name, position }) => [name, position])).toEqual([
+        ["Proposal", 1],
+        ["Qualified", 2],
+        ["Negotiation", 3],
+      ]);
+    });
+
+    it("can't be moved past the end of the list", async () => {
+      await asAdmin();
+      expect(t.invalidPaths(await edit("Qualified", { position: 4 }))).toEqual(["/position"]);
+      expect(t.invalidPaths(await edit("Qualified", { position: 0 }))).toEqual(["/position"]);
+      expect(await names()).toEqual(["Qualified", "Proposal", "Negotiation"]);
+    });
+
+    it("have names unique among Stages, compared case-insensitively", async () => {
+      await asAdmin();
+      const added = await t.call("POST", "/stages", { name: "proposal" });
+      expect(added.statusCode).toBe(409);
+      const problem = problemSchema.parse(added.json());
+      if (!isProblem(problem, "duplicate")) throw new Error(`Got ${problem.type}`);
+      expect(problem.errors).toEqual([
+        { path: "/name", message: "A Stage with this name already exists." },
+      ]);
+      expect((await edit("Qualified", { name: "PROPOSAL" })).statusCode).toBe(409);
+      // Its own name, differently written, is no clash.
+      expect((await edit("Qualified", { name: "qualified" })).statusCode).toBe(200);
+    });
+
+    it("are removed by an Admin, closing the gap", async () => {
+      await asAdmin();
+      const res = await remove("Proposal");
+      expect(res.statusCode).toBe(204);
+      expect((await stages()).map(({ name, position }) => [name, position])).toEqual([
+        ["Qualified", 1],
+        ["Negotiation", 2],
+      ]);
+      const again = await t.call("POST", "/stages", { name: "Proposal" });
+      expect(stageSchema.parse(again.json()).position).toBe(3);
+    });
+
+    it("can't all be removed: the last one stays", async () => {
+      await asAdmin();
+      expect((await remove("Qualified")).statusCode).toBe(204);
+      expect((await remove("Proposal")).statusCode).toBe(204);
+      const res = await remove("Negotiation");
+      expect(res.statusCode).toBe(409);
+      const problem = problemSchema.parse(res.json());
+      expect(problem.type).toBe(problemType("cannot-remove-stage"));
+      expect(problem.detail).toBe("There must always be at least one Stage.");
+      expect(await names()).toEqual(["Negotiation"]);
+    });
+
+    it("answer 404 for a Stage that doesn't exist", async () => {
+      await asAdmin();
+      expect((await t.call("DELETE", `/stages/${MISSING_ID}`)).statusCode).toBe(404);
+      expect(
+        (await t.call("PATCH", `/stages/${MISSING_ID}`, { version: 1, name: "X" })).statusCode,
+      ).toBe(404);
+    });
+
+    it("can't be added, renamed, moved or removed by a Member", async () => {
+      expectRoleRequired(await t.call("POST", "/stages", { name: "Contract sent" }));
+      expectRoleRequired(await edit("Qualified", { name: "Lead" }));
+      expectRoleRequired(await edit("Qualified", { position: 3 }));
+      expectRoleRequired(await remove("Qualified"));
+      expect(await names()).toEqual(["Qualified", "Proposal", "Negotiation"]);
     });
   });
 
