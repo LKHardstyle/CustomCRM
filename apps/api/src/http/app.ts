@@ -130,7 +130,7 @@ export async function buildApp({
   await app.register(interactionsRoutes(db, clock), { prefix: "/api" });
   await app.register(followUpsRoutes(db, clock), { prefix: "/api" });
   await app.register(catalogueRoutes(db, currency), { prefix: "/api" });
-  await app.register(dealsRoutes(db, currency), { prefix: "/api" });
+  await app.register(dealsRoutes(db, currency, clock), { prefix: "/api" });
 
   return app;
 }

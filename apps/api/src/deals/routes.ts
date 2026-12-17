@@ -1,6 +1,9 @@
 import {
   dealCreateSchema,
+  dealLoseSchema,
   dealPageSchema,
+  dealPipelineQuerySchema,
+  dealPipelineSchema,
   dealQuerySchema,
   dealSchema,
   dealUpdateSchema,
@@ -9,16 +12,17 @@ import {
   idParamsSchema,
 } from "@customcrm/shared";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
-import { member, userId } from "../auth/route-access.ts";
+import { actor, member, userId } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
 import * as repo from "./repository.ts";
 
 /**
- * Deals: any User opens, reads and edits them.
+ * Deals: any User opens, reads and edits them; the Company's Owners and Admins lose them.
  *
  * @param currency The one currency the CRM uses (ISO 4217); every amount is in its minor unit.
+ * @param clock The server's clock, which says when a Deal was won or lost.
  */
-export function dealsRoutes(db: Db, currency: string): FastifyPluginCallbackZod {
+export function dealsRoutes(db: Db, currency: string, clock: () => Date): FastifyPluginCallbackZod {
   return (app, _options, done) => {
     app.post(
       "/companies/:id/deals",
@@ -48,6 +52,15 @@ export function dealsRoutes(db: Db, currency: string): FastifyPluginCallbackZod 
     );
 
     app.get(
+      "/deals",
+      {
+        config: member(),
+        schema: { querystring: dealPipelineQuerySchema, response: { 200: dealPipelineSchema } },
+      },
+      (request) => repo.dealPipeline(db, request.query, currency),
+    );
+
+    app.get(
       "/deals/:id",
       {
         config: member("not-found"),
@@ -59,10 +72,27 @@ export function dealsRoutes(db: Db, currency: string): FastifyPluginCallbackZod 
     app.patch(
       "/deals/:id",
       {
-        config: member("not-found", "stale-version"),
+        config: member("not-found", "deal-decided", "stale-version"),
         schema: { params: idParamsSchema, body: dealUpdateSchema, response: { 200: dealSchema } },
       },
       (request) => repo.updateDeal(db, request.params.id, request.body, userId(request), currency),
+    );
+
+    app.post(
+      "/deals/:id/lose",
+      {
+        config: member("not-found", "cannot-decide-deal", "deal-decided", "stale-version"),
+        schema: { params: idParamsSchema, body: dealLoseSchema, response: { 200: dealSchema } },
+      },
+      (request) =>
+        repo.loseDeal(
+          db,
+          request.params.id,
+          request.body.version,
+          actor(request),
+          clock(),
+          currency,
+        ),
     );
 
     app.get(

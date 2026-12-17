@@ -1,9 +1,12 @@
 import {
+  hasAdminPowersEverywhere,
   lineAmount,
   totals,
   type Deal,
   type DealCreateData,
   type DealPage,
+  type DealPipeline,
+  type DealPipelineQueryData,
   type DealQueryData,
   type DealUpdateData,
   type Discount,
@@ -12,11 +15,19 @@ import {
   type HistoryQueryData,
 } from "@customcrm/shared";
 import { sql, type Transaction } from "kysely";
+import type { Actor } from "../auth/actor.ts";
 import { userErrors } from "../contacts/people.ts";
 import { recomputeRelationships } from "../contacts/relationships.ts";
 import type { Database, Db } from "../db/database.ts";
 import { changedFields, readHistory, recordChange } from "../history/history.ts";
-import { invalidRequest, notFound, staleVersion, type FieldErrors } from "../http/errors.ts";
+import {
+  cannotDecideDeal,
+  dealDecided,
+  invalidRequest,
+  notFound,
+  staleVersion,
+  type FieldErrors,
+} from "../http/errors.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
@@ -103,7 +114,8 @@ export async function getDeal(db: Db, id: string, currency: string): Promise<Dea
 
 /**
  * Edits an open Deal, everything but its Company, or moves it to another Stage: 404 if there is no
- * such Deal at an active Company, 409 if it is no longer at the version the client loaded, and
+ * such Deal at an active Company, 409 (`deal-decided`) if it was won or lost, 409
+ * (`stale-version`) if it is no longer at the version the client loaded, and
  * 400 as opening answers, except that Users and Products already on it may stay. A Product that
  * stays keeps the price its line has; one added takes its current price. An edit that changes
  * nothing writes nothing.
@@ -128,12 +140,13 @@ export async function updateDeal(
     if (company === undefined) throw notFound("The Deal");
     const current = await trx
       .selectFrom("deals")
-      .select("version")
+      .select(["version", "state"])
       .where("id", "=", id)
       .forUpdate()
       .executeTakeFirst();
     const before = await findDeal(trx, id, currency);
     if (current === undefined || before === undefined) throw notFound("The Deal");
+    if (current.state !== "open") throw dealDecided(current.state);
     if (current.version !== version) throw staleVersion();
 
     const kept: Kept = {
@@ -174,6 +187,89 @@ export async function updateDeal(
     });
     return after;
   });
+}
+
+/**
+ * Loses an open Deal: 404 if there is no such Deal at an active Company, 403 unless the actor is
+ * an Admin or one of the Company's current Owners, 409 (`deal-decided`) if it was already won or
+ * lost, and 409 (`stale-version`) if it is no longer at the version the client loaded. It leaves
+ * its Stage, records who lost it and when, and the Company's Relationships are recomputed with the
+ * Deal as their cause.
+ */
+export async function loseDeal(
+  db: Db,
+  id: string,
+  version: number,
+  actor: Actor,
+  now: Date,
+  currency: string,
+): Promise<Deal> {
+  return db.transaction().execute(async (trx) => {
+    // The Company `for update`, as every recompute of its Relationships locks it.
+    const company = await trx
+      .selectFrom("companies")
+      .select("id")
+      .where("id", "=", (eb) => eb.selectFrom("deals").select("company_id").where("id", "=", id))
+      .where("archived_at", "is", null)
+      .forUpdate()
+      .executeTakeFirst();
+    if (company === undefined) throw notFound("The Deal");
+    const current = await trx
+      .selectFrom("deals")
+      .select(["version", "state"])
+      .where("id", "=", id)
+      .forUpdate()
+      .executeTakeFirst();
+    const before = await findDeal(trx, id, currency);
+    if (current === undefined || before === undefined) throw notFound("The Deal");
+    if (!(await mayDecide(trx, company.id, actor))) throw cannotDecideDeal();
+    if (current.state !== "open") throw dealDecided(current.state);
+    if (current.version !== version) throw staleVersion();
+
+    await trx
+      .updateTable("deals")
+      .set({
+        state: "lost",
+        stage_id: null,
+        decided_by: actor.id,
+        decided_at: now,
+        version: sql`version + 1`,
+        updated_at: sql`now()`,
+      })
+      .where("id", "=", id)
+      .execute();
+
+    const after = await findDeal(trx, id, currency);
+    if (after === undefined) throw new Error("The lost Deal could not be read back");
+    await recordChange(trx, {
+      record: { dealId: id },
+      kind: "edited",
+      userId: actor.id,
+      changes: [{ field: "state", old: "open", new: "lost" }, ...dealChanges(before, after)],
+    });
+    await recomputeRelationships(trx, company.id, { kind: "deal", id }, actor.id);
+    return after;
+  });
+}
+
+/**
+ * Whether the actor may win or lose a Deal at this Company (ADR 0006): an Admin, or one of its
+ * current Owners. The Owner row is locked, so nobody stops being an Owner until the change is made.
+ */
+async function mayDecide(
+  trx: Transaction<Database>,
+  companyId: string,
+  actor: Actor,
+): Promise<boolean> {
+  if (hasAdminPowersEverywhere(actor.role)) return true;
+  const owner = await trx
+    .selectFrom("company_owners")
+    .select("user_id")
+    .where("company_id", "=", companyId)
+    .where("user_id", "=", actor.id)
+    .forShare()
+    .executeTakeFirst();
+  return owner !== undefined;
 }
 
 /** What is already on a Deal and may stay whatever became of it, with each line's price. */
@@ -443,7 +539,101 @@ export async function companyDeals(
   return { items: await withDetails(db, items, currency), total: count.total };
 }
 
+/**
+ * The pipeline: the Deals asked for at active Companies, in pages, open ones by Stage and then by
+ * expected close date, then won and lost ones, most recently decided first; and every Stage, in
+ * order, with the count and total of those Deals that stand in it, across all pages.
+ */
+export async function dealPipeline(
+  db: Db,
+  query: DealPipelineQueryData,
+  currency: string,
+): Promise<DealPipeline> {
+  const { stageId, userId } = query;
+  const rows = dealRows(db)
+    .where("d.state", "in", query.state)
+    .$if(stageId !== undefined, (qb) => qb.where("d.stage_id", "=", stageId ?? ""))
+    .$if(userId !== undefined, (qb) =>
+      qb.where((eb) =>
+        eb.exists(
+          eb
+            .selectFrom("deal_users as du")
+            .select("du.deal_id")
+            .whereRef("du.deal_id", "=", "d.id")
+            .where("du.user_id", "=", userId ?? ""),
+        ),
+      ),
+    );
+  const [items, count, inStages, stages] = await Promise.all([
+    rows
+      .orderBy(sql`d.state <> 'open'`)
+      .orderBy("s.position")
+      .orderBy("d.decided_at", "desc")
+      .orderBy("d.expected_close_on")
+      .orderBy("d.created_at")
+      .orderBy("d.id")
+      .limit(query.limit)
+      .offset(query.offset)
+      .execute(),
+    rows
+      .clearSelect()
+      .select(sql<number>`count(*)::int`.as("total"))
+      .executeTakeFirstOrThrow(),
+    rows
+      .where("d.state", "=", "open")
+      .clearSelect()
+      .select(["d.id", "d.stage_id", "d.discount_percent", "d.discount_amount"])
+      .execute(),
+    db.selectFrom("stages").select(["id", "name", "position"]).orderBy("position").execute(),
+  ]);
+
+  const lines =
+    inStages.length === 0
+      ? []
+      : await db
+          .selectFrom("deal_lines")
+          .select(["deal_id", "price", sql<string>`quantity::text`.as("quantity")])
+          .where(
+            "deal_id",
+            "in",
+            inStages.map((row) => row.id),
+          )
+          .execute();
+  const sums = new Map<string, { count: number; total: bigint }>();
+  for (const row of inStages) {
+    const { total } = totals(
+      lines
+        .filter((line) => line.deal_id === row.id)
+        .map((line) => lineAmount(line.price, line.quantity)),
+      discountOf(row),
+    );
+    const sum = sums.get(row.stage_id ?? "") ?? { count: 0, total: 0n };
+    sums.set(row.stage_id ?? "", { count: sum.count + 1, total: sum.total + total });
+  }
+
+  return {
+    currency,
+    stages: stages.map((stage) => {
+      const sum = sums.get(stage.id) ?? { count: 0, total: 0n };
+      return { stage, count: sum.count, total: Number(sum.total) };
+    }),
+    items: await withDetails(db, items, currency),
+    total: count.total,
+  };
+}
+
 // ---------- Reading ----------
+
+/** A Deal's Discount from its columns. */
+function discountOf(row: {
+  discount_percent: string | null;
+  discount_amount: number | null;
+}): Discount | null {
+  if (row.discount_percent !== null)
+    return { kind: "percent", value: Number(row.discount_percent) };
+  if (row.discount_amount !== null) return { kind: "amount", value: row.discount_amount };
+  return null;
+}
 
 /** Deals at active Companies, with their Company, Stage and who opened them. */
 function dealRows(db: Db | Transaction<Database>) {
@@ -452,6 +642,7 @@ function dealRows(db: Db | Transaction<Database>) {
     .innerJoin("companies as c", "c.id", "d.company_id")
     .innerJoin("users as creator", "creator.id", "d.created_by")
     .leftJoin("stages as s", "s.id", "d.stage_id")
+    .leftJoin("users as decider", "decider.id", "d.decided_by")
     .select([
       "d.id",
       "d.company_id",
@@ -468,6 +659,10 @@ function dealRows(db: Db | Transaction<Database>) {
       "creator.id as creator_id",
       "creator.display_name as creator_name",
       "creator.deactivated_at as creator_deactivated_at",
+      "decider.id as decider_id",
+      "decider.display_name as decider_name",
+      "decider.deactivated_at as decider_deactivated_at",
+      "d.decided_at",
       "d.created_at",
       "d.updated_at",
       "d.version",
@@ -531,12 +726,7 @@ async function withDetails(
         price: line.price,
         amount: lineAmount(line.price, line.quantity),
       }));
-    const discount: Discount | null =
-      row.discount_percent !== null
-        ? { kind: "percent", value: Number(row.discount_percent) }
-        : row.discount_amount !== null
-          ? { kind: "amount", value: row.discount_amount }
-          : null;
+    const discount = discountOf(row);
     const sums = totals(
       dealLines.map((line) => line.amount),
       discount,
@@ -564,6 +754,17 @@ async function withDetails(
       subtotal: Number(sums.subtotal),
       discountAmount: Number(sums.discountAmount),
       total: Number(sums.total),
+      decided:
+        row.decider_id === null || row.decider_name === null || row.decided_at === null
+          ? null
+          : {
+              by: {
+                id: row.decider_id,
+                displayName: row.decider_name,
+                deactivated: row.decider_deactivated_at !== null,
+              },
+              at: row.decided_at.toISOString(),
+            },
       createdBy: {
         id: row.creator_id,
         displayName: row.creator_name,

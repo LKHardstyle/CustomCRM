@@ -3281,6 +3281,7 @@ describe("Deals", () => {
     subtotal: 99_800,
     discountAmount: 0,
     total: 99_800,
+    decided: null,
     createdBy: ada,
     createdAt: "2026-12-02T09:05:00.000Z",
     updatedAt: "2026-12-02T09:05:00.000Z",

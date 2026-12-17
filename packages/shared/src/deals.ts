@@ -115,6 +115,14 @@ export type DealUpdate = z.input<typeof dealUpdateSchema>;
 /** What the server works with after validation and normalisation. */
 export type DealUpdateData = z.output<typeof dealUpdateSchema>;
 
+/**
+ * Loses an open Deal, at the `version` the client loaded. Only the Company's current Owners and
+ * Admins may; a won or lost Deal is never decided again.
+ */
+export const dealLoseSchema = z.strictObject({ version: versionSchema });
+/** What a client sends. */
+export type DealLose = z.input<typeof dealLoseSchema>;
+
 /** A User named on a Deal. A Deactivated one stays named, marked as such. */
 const dealUserSchema = z.object({
   id: idSchema,
@@ -162,6 +170,8 @@ export const dealSchema = z.object({
   discountAmount: amountSchema,
   /** The subtotal minus the Discount, never below zero. */
   total: amountSchema,
+  /** Who won or lost it, and when; null while it is open. */
+  decided: z.object({ by: dealUserSchema, at: z.iso.datetime({ offset: true }) }).nullable(),
   createdBy: dealUserSchema,
   createdAt: z.iso.datetime({ offset: true }),
   updatedAt: z.iso.datetime({ offset: true }),
@@ -181,3 +191,59 @@ export const dealQuerySchema = historyQuerySchema;
 /** What a client sends (as query-string parameters). */
 export type DealQuery = HistoryQuery;
 export type DealQueryData = z.output<typeof dealQuerySchema>;
+
+// ---------- The pipeline ----------
+
+/**
+ * The Deals across Companies (`GET /api/deals`): open ones unless `state` says otherwise
+ * (repeatable: `state=won&state=lost`), optionally only those in one Stage (`stageId`, so only
+ * open ones) or for one User (`userId`), in pages. A parameter sent once arrives as a string, sent
+ * again as an array.
+ */
+export const dealPipelineQuerySchema = z.strictObject({
+  state: z
+    .union([dealStateSchema, z.array(dealStateSchema).min(1)])
+    .transform((value) => [...new Set(Array.isArray(value) ? value : [value])])
+    .default(["open"]),
+  stageId: idSchema.optional(),
+  userId: idSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  offset: z.coerce.number().int().min(0).max(100_000).default(0),
+});
+/** What a client sends (as query-string parameters). */
+export interface DealPipelineQuery {
+  state?: DealState[];
+  stageId?: string;
+  userId?: string;
+  limit?: number;
+  offset?: number;
+}
+/** What the server works with after validation and normalisation. */
+export type DealPipelineQueryData = z.output<typeof dealPipelineQuerySchema>;
+
+/** One Stage of the pipeline: how many of the Deals asked for stand in it, and their total. */
+export const pipelineStageSchema = z.object({
+  stage: z.object({ id: idSchema, name: z.string(), position: z.number().int().min(1) }),
+  count: z.number().int().min(0),
+  /** The sum of their totals, in the minor unit. */
+  total: amountSchema,
+});
+export type PipelineStage = z.infer<typeof pipelineStageSchema>;
+
+export const dealPipelineSchema = z.object({
+  /** The currency every amount is in (ISO 4217), in its minor unit. */
+  currency: currencySchema,
+  /**
+   * Every Stage, in order, with the count and total of the Deals asked for (across all pages) that
+   * stand in it. Won and lost Deals stand in none.
+   */
+  stages: z.array(pipelineStageSchema),
+  /**
+   * A page of the Deals asked for: the open ones by Stage, then by expected close date; then the
+   * won and lost ones, most recently decided first.
+   */
+  items: z.array(dealSchema),
+  /** How many Deals were asked for, across all pages. */
+  total: z.number().int().min(0),
+});
+export type DealPipeline = z.infer<typeof dealPipelineSchema>;
