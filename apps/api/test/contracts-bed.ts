@@ -8,6 +8,7 @@ import {
   type ContractPage,
   type HistoryEntry,
   type HistoryPage,
+  type Relationship,
   type SalesContract,
   type SupplierContract,
 } from "@customcrm/shared";
@@ -18,7 +19,7 @@ import type { InteractionsBed } from "./interactions-bed.ts";
 /** Helpers for Contract tests, over the same bed as the Interaction tests. */
 export interface ContractHelpers {
   /** A Company that Ada owns, made by an Admin, with these Relationships set by hand. */
-  ownedCompany: (name?: string, relationships?: string[]) => Promise<Company>;
+  ownedCompany: (name?: string, relationships?: Relationship[]) => Promise<Company>;
   company: (id: string) => Promise<Company>;
   companyHistory: (id: string) => Promise<HistoryEntry[]>;
   enter: (companyId: string, body: object) => Promise<LightMyRequestResponse>;
@@ -55,9 +56,11 @@ export function asSupplier(contract: Contract): SupplierContract {
 export function contractHelpers(t: InteractionsBed): ContractHelpers {
   const helpers: ContractHelpers = {
     ownedCompany: async (name = "Globex", relationships = []) => {
-      const res = await t.asAdmin("/companies", { name, ownerIds: [t.ada.id], relationships });
+      const res = await t.asAdmin("/companies", { name, ownerIds: [t.ada.id] });
       expect(res.statusCode).toBe(201);
-      return companySchema.parse(res.json());
+      const { id } = companySchema.parse(res.json());
+      await t.setByHand(id, relationships);
+      return helpers.company(id);
     },
     company: async (id) => {
       const res = await t.call("GET", `/companies/${id}`);

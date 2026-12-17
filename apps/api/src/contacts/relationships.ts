@@ -11,9 +11,9 @@ import { recordChange } from "../history/history.ts";
 
 /**
  * Relationships of Companies (see GLOSSARY.md, Relationship): what each Company is to the Team.
- * They follow from the Company's Deals and Contracts (ADR 0007) through `recomputeRelationships`.
- * Until a Company has a Deal or Contract in a group, any User still sets that group by hand; the
- * shared schema has already refused forbidden combinations.
+ * They follow from the Company's Deals and Contracts (ADR 0007) through `recomputeRelationships`;
+ * no User sets them. Values set by hand before then stay until a Deal or Contract decides their
+ * group.
  */
 
 /** The Relationships of each of these Companies, in the app's fixed order. None is an empty list. */
@@ -64,38 +64,6 @@ export async function withRelationships<Row extends { id: string }>(
     relationships: inOrder(row.id, false),
     relationshipsSetByHand: inOrder(row.id, true),
   }));
-}
-
-/**
- * Gives the Company exactly these Relationships by hand, if that changes them, and returns the
- * History changes: each one removed, then each one added, in the app's fixed order. Call inside
- * the transaction that has locked the Company row.
- */
-export async function changeRelationships(
-  trx: Transaction<Database>,
-  companyId: string,
-  wanted: readonly Relationship[],
-): Promise<HistoryChange[]> {
-  const current = (await relationshipsOf(trx, [companyId])).get(companyId) ?? [];
-  const removed = current.filter((value) => !wanted.includes(value));
-  const added = RELATIONSHIPS.filter((value) => wanted.includes(value) && !current.includes(value));
-  if (removed.length > 0) {
-    await trx
-      .deleteFrom("company_relationships")
-      .where("company_id", "=", companyId)
-      .where("relationship", "in", removed)
-      .execute();
-  }
-  if (added.length > 0) {
-    await trx
-      .insertInto("company_relationships")
-      .values(added.map((relationship) => ({ company_id: companyId, relationship })))
-      .execute();
-  }
-  return [
-    ...removed.map((value) => ({ field: RELATIONSHIPS_HISTORY_FIELD, old: value, new: null })),
-    ...added.map((value) => ({ field: RELATIONSHIPS_HISTORY_FIELD, old: null, new: value })),
-  ];
 }
 
 /** The Relationships of each group, which the rules decide together. */

@@ -8,6 +8,7 @@ import {
   type DevSignIn,
   type Interaction,
   type InteractionPage,
+  type Relationship,
   type User,
 } from "@customcrm/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
@@ -56,6 +57,11 @@ export interface InteractionsBed {
   ) => Promise<LightMyRequestResponse>;
   deactivate: (user: User) => Promise<void>;
   createCompany: (name?: string) => Promise<Company>;
+  /**
+   * Gives the Company these Relationships as set by hand. No route sets them any more (ADR 0007);
+   * this stands for the values Companies had from before Deals and Contracts.
+   */
+  setByHand: (companyId: string, relationships: readonly Relationship[]) => Promise<void>;
   createContactPerson: (
     companyId: string,
     firstName?: string,
@@ -139,6 +145,19 @@ export function interactionsBed(url: string): InteractionsBed {
       const res = await bed.call("POST", "/companies", { name });
       expect(res.statusCode).toBe(201);
       return res.json<Company>();
+    },
+    setByHand: async (companyId, relationships) => {
+      if (relationships.length === 0) return;
+      await bed.db
+        .insertInto("company_relationships")
+        .values(
+          relationships.map((relationship) => ({
+            company_id: companyId,
+            relationship,
+            set_by_hand: true,
+          })),
+        )
+        .execute();
     },
     createContactPerson: async (companyId, firstName = "Maria", lastName = "Schmidt") => {
       const res = await bed.call("POST", `/companies/${companyId}/contact-persons`, {

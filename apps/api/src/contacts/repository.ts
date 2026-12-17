@@ -48,7 +48,7 @@ import {
   requireAdminPowers,
   readerHasAdminPowersAt,
 } from "./owners.ts";
-import { changeRelationships, withRelationships } from "./relationships.ts";
+import { withRelationships } from "./relationships.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
 
@@ -337,7 +337,7 @@ export async function createCompany(
   input: CompanyCreateData,
   actor: Actor,
 ): Promise<Company> {
-  const { name, ownerIds = [], relationships = [], ...rest } = input;
+  const { name, ownerIds = [], ...rest } = input;
   return db.transaction().execute(async (trx) => {
     // Checked first, so a Member naming themselves is refused (403) before a duplicate name (409).
     const owners = await checkFirstOwners(trx, ownerIds, actor);
@@ -348,17 +348,12 @@ export async function createCompany(
       .executeTakeFirstOrThrow()
       .catch(mapUniqueViolation);
     await owners.addTo(row.id);
-    const relationshipChanges = await changeRelationships(trx, row.id, relationships);
     const company = await findCompany(trx, row.id);
     await recordChange(trx, {
       record: { companyId: company.id },
       kind: "created",
       userId: actor.id,
-      changes: [
-        ...changedFields(COMPANY_FIELDS, null, company),
-        ...owners.changes,
-        ...relationshipChanges,
-      ],
+      changes: [...changedFields(COMPANY_FIELDS, null, company), ...owners.changes],
     });
     return company;
   });
@@ -411,12 +406,10 @@ export async function updateCompany(
   input: CompanyUpdateData,
   actor: Actor,
 ): Promise<Company> {
-  const { version, ownerIds, relationships, ...fields } = input;
+  const { version, ownerIds, ...fields } = input;
   return db.transaction().execute(async (trx) => {
     const before = await lockCompanyForEdit(trx, id, version);
     const ownerChanges = ownerIds === undefined ? [] : await changeOwners(trx, id, ownerIds, actor);
-    const relationshipChanges =
-      relationships === undefined ? [] : await changeRelationships(trx, id, relationships);
     await trx
       .updateTable("companies")
       .set({
@@ -428,11 +421,7 @@ export async function updateCompany(
       .execute()
       .catch(mapUniqueViolation);
     const after = await findCompany(trx, id);
-    const changes = [
-      ...changedFields(COMPANY_FIELDS, before, after),
-      ...ownerChanges,
-      ...relationshipChanges,
-    ];
+    const changes = [...changedFields(COMPANY_FIELDS, before, after), ...ownerChanges];
     if (changes.length > 0) {
       await recordChange(trx, {
         record: { companyId: id },

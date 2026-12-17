@@ -1,4 +1,9 @@
-import { companySchema, historyPageSchema, type Company } from "@customcrm/shared";
+import {
+  companySchema,
+  historyPageSchema,
+  type Company,
+  type Relationship,
+} from "@customcrm/shared";
 import { describe, expect, it } from "vitest";
 import { testDatabaseUrl } from "./db.ts";
 import { dealHelpers } from "./deals-bed.ts";
@@ -15,10 +20,13 @@ describe.runIf(url)("Relationships from Deals", () => {
   const { call } = t;
   const { product, opened, edited } = dealHelpers(t);
 
-  async function companyWith(name: string, relationships: string[]): Promise<Company> {
-    const res = await call("POST", "/companies", { name, relationships });
+  /** A Company with these Relationships set by hand. */
+  async function companyWith(name: string, relationships: Relationship[]): Promise<Company> {
+    const res = await call("POST", "/companies", { name });
     expect(res.statusCode).toBe(201);
-    return companySchema.parse(res.json());
+    const { id } = companySchema.parse(res.json());
+    await t.setByHand(id, relationships);
+    return company(id);
   }
 
   async function company(id: string): Promise<Company> {

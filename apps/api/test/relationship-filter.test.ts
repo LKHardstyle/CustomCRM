@@ -23,10 +23,11 @@ describe.runIf(url)("Filtering Companies by Relationship", () => {
   const t = interactionsBed(url ?? "");
   const { call } = t;
 
+  /** A Company with these Relationships, set by hand before Deals and Contracts (ADR 0007). */
   async function company(name: string, relationships: Relationship[], city?: string) {
-    const res = await call("POST", "/companies", { name, relationships, city });
+    const res = await call("POST", "/companies", { name, city });
     expect(res.statusCode).toBe(201);
-    return companySchema.parse(res.json());
+    await t.setByHand(companySchema.parse(res.json()).id, relationships);
   }
 
   /** The names of the Companies the list shows for this query string, and its total. */
