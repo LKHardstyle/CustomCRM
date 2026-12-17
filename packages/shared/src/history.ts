@@ -47,8 +47,9 @@ export const historyEntrySchema = z.object({
   kind: historyKindSchema,
   at: z.iso.datetime({ offset: true }),
   /**
-   * The User who made the change, or null when the CRM itself made it: a Company's Relationships
-   * changed because time passed (the expiry sweep), with the Contract as its cause.
+   * The User who made the change, or null when the CRM itself made it, on a Company's entry with a
+   * cause: its Relationships changed because time passed (the expiry sweep), or a Relationship set
+   * by hand now follows from the Deal or Contract that confirmed it.
    */
   author: historyAuthorSchema.nullable(),
   changes: z.array(historyChangeSchema),

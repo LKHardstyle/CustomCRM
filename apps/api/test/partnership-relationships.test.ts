@@ -66,7 +66,7 @@ describe.runIf(url)("Relationships from partnership Contracts", () => {
     expect((await company(globex.id)).relationships).toEqual(["partner"]);
   });
 
-  it("replaces Partner set by hand: it follows from the Contract, and goes when the Contract ends", async () => {
+  it("replaces Partner set by hand: it follows from the Contract, recorded by the CRM, and goes when the Contract ends", async () => {
     const globex = await ownedCompany("Globex", ["partner"]);
     const before = await companyHistory(globex.id);
 
@@ -74,7 +74,14 @@ describe.runIf(url)("Relationships from partnership Contracts", () => {
     const following = await company(globex.id);
     expect(following.relationships).toEqual(["partner"]);
     expect(following.relationshipsSetByHand).toEqual([]);
-    expect(await companyHistory(globex.id)).toHaveLength(before.length);
+    const history = await companyHistory(globex.id);
+    expect(history.slice(1)).toEqual(before);
+    expect(history[0]).toMatchObject({
+      kind: "edited",
+      author: null,
+      changes: [{ field: "relationshipsSetByHand", old: "partner", new: null }],
+      cause: { kind: "contract", id: running.id },
+    });
 
     await end(running.id, { version: running.version, endDate: "2026-12-09" });
     expect((await company(globex.id)).relationships).toEqual([]);

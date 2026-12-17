@@ -81,6 +81,13 @@ export const relationshipLabels: Record<Relationship, string> = {
 /** The History field a Company's Relationship changes are recorded under, one change per value. */
 export const RELATIONSHIPS_HISTORY_FIELD = "relationships";
 
+/**
+ * The History field under which the CRM records a Relationship set by hand that the rules now give
+ * too: its value stays and it stops being set by hand (`old` is the value, `new` is null), one
+ * change per value.
+ */
+export const RELATIONSHIPS_SET_BY_HAND_HISTORY_FIELD = "relationshipsSetByHand";
+
 /** What the refusal of `relationships` on a Company says (ADR 0007). */
 export const RELATIONSHIPS_FOLLOW = "Relationships follow from Deals and Contracts.";
 

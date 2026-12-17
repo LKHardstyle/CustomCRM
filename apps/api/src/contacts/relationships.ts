@@ -1,6 +1,7 @@
 import {
   RELATIONSHIPS,
   RELATIONSHIPS_HISTORY_FIELD,
+  RELATIONSHIPS_SET_BY_HAND_HISTORY_FIELD,
   type HistoryCause,
   type HistoryChange,
   type Relationship,
@@ -99,8 +100,10 @@ const GROUPS = {
  * Works out the Company's Relationships from its Deals and Contracts, writes the difference, and
  * records it in the Company's History with its cause and author. A group in which the Company has
  * no Deal or Contract that counts keeps what was set by hand, and loses any value that followed
- * from them; once it has one, the rules decide the group and replace anything set by hand in it. Returns the changes, which are empty if nothing changed (and
- * then nothing is recorded).
+ * from them; once it has one, the rules decide the group and replace anything set by hand in it.
+ * A value set by hand that the rules give too stays and stops being set by hand, which the CRM
+ * records in an entry of its own (`author: null`) with the same cause. Returns the changes of both
+ * entries, which are empty if nothing changed (and then nothing is recorded).
  *
  * The sales group: a Customer while a sales Contract is running, a Former customer once one has
  * started and none is running, otherwise a Prospect while a Deal is open. The supplier group: a
@@ -216,7 +219,7 @@ export async function recomputeRelationships(
       .execute();
   }
   // A value set by hand that the rules now give too follows from records from now on. Its value
-  // doesn't change, so History lists nothing.
+  // doesn't change; the CRM records that it stops being set by hand (below).
   if (nowFollowing.length > 0) {
     await trx
       .updateTable("company_relationships")
@@ -257,5 +260,21 @@ export async function recomputeRelationships(
       cause,
     });
   }
-  return changes;
+  // No User chose that a value stops being set by hand, so the CRM is its author, in an entry of
+  // its own beside any change the User made.
+  const confirmed: HistoryChange[] = inOrder(nowFollowing).map((value) => ({
+    field: RELATIONSHIPS_SET_BY_HAND_HISTORY_FIELD,
+    old: value,
+    new: null,
+  }));
+  if (confirmed.length > 0) {
+    await recordChange(trx, {
+      record: { companyId },
+      kind: "edited",
+      userId: null,
+      changes: confirmed,
+      cause,
+    });
+  }
+  return [...changes, ...confirmed];
 }

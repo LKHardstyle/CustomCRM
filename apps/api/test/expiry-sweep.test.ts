@@ -279,6 +279,47 @@ describe.runIf(url)("the expiry sweep", () => {
     expect(await companyHistory(globex.id)).toEqual(before);
   });
 
+  it("records a User's change and a value the same recompute confirms as two entries, the confirmation by the CRM", async () => {
+    const globex = await ownedCompany("Globex", ["supplier"]);
+    const added = await t.asAdmin("/supplies", { name: "Printer paper", unit: "box" });
+    expect(added.statusCode).toBe(201);
+    const paper = supplySchema.parse(added.json());
+    // Starts tomorrow, so today it counts for nothing and Supplier stays set by hand.
+    await entered(globex.id, {
+      kind: "supplier",
+      term: "ongoing",
+      startDate: "2026-12-10",
+      lines: [{ supplyId: paper.id, quantity: 10, price: 450 }],
+    });
+    const before = await companyHistory(globex.id);
+    // The next day, before any sweep, Ada enters a sales Contract.
+    t.travelTo(new Date("2026-12-10T09:00:00.000Z"));
+    t.cookies = await signIn(t.app, ADA);
+
+    const running = await sale(globex.id, { term: "ongoing", startDate: "2026-12-10" });
+
+    expect(await company(globex.id)).toMatchObject({
+      relationships: ["customer", "supplier"],
+      relationshipsSetByHand: [],
+    });
+    const fresh = (await companyHistory(globex.id)).slice(0, -before.length);
+    expect(fresh).toHaveLength(2);
+    expect(fresh).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          author: expect.objectContaining({ id: t.ada.id }),
+          changes: [{ field: "relationships", old: null, new: "customer" }],
+          cause: { kind: "contract", id: running.id },
+        }),
+        expect.objectContaining({
+          author: null,
+          changes: [{ field: "relationshipsSetByHand", old: "supplier", new: null }],
+          cause: { kind: "contract", id: running.id },
+        }),
+      ]),
+    );
+  });
+
   it("names the Contract that ran out among several, and leaves Companies with nothing due alone", async () => {
     const globex = await ownedCompany("Globex");
     const initech = await ownedCompany("Initech");

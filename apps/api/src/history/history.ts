@@ -80,7 +80,7 @@ export async function recordChange(
   entry: {
     record: HistoryRecord;
     kind: HistoryKind;
-    /** The User who made the change, or null for the CRM itself (only the expiry sweep). */
+    /** The User who made the change, or null for the CRM itself (the expiry sweep, and a Relationship set by hand that the rules confirm). */
     userId: string | null;
     changes: HistoryChange[];
     cascadedFrom?: string;

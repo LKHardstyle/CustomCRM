@@ -72,7 +72,7 @@ A Company's sales Relationships follow from its sales Contracts and Deals, its s
 - A Company is a **Supplier** while a supplier Contract of it is running, and a **Former supplier** once one has started and none is running. Supplier Contracts never change the sales Relationships, nor sales Contracts the supplier ones.
 - A Contract whose start date hasn't come yet counts for nothing: a Company whose only sales Contract starts tomorrow keeps its sales Relationships as they are. Moving the only running sales Contract's start date past today takes Customer away, as for Partner below. Relationships are judged on the day of the change, and the expiry sweep (below) brings them up to date when a start date or an end date arrives or a one-time Contract runs out with nobody changing anything.
 - A Company is a **Partner** while a partnership Contract of it is running. Once one has started and none is running it is no Partner; there is no Former partner. Moving the only running partnership Contract's start date past today takes Partner away too.
-- As for Deals, a group in which a Company has no Deal or started Contract that counts keeps what was set by hand and loses what followed from records, and once it has one the rules replace the hand-set value. Where the rules give the same value as the one set by hand, in any group, it stays and just stops being set by hand, with no History entry, since its value doesn't change. Each change is an `edited` entry in the Company's History listing the Relationships removed and added, with `cause: { "kind": "contract", "id": … }`.
+- As for Deals, a group in which a Company has no Deal or started Contract that counts keeps what was set by hand and loses what followed from records, and once it has one the rules replace the hand-set value. Where the rules give the same value as the one set by hand, in any group, it stays and stops being set by hand, and the CRM records that, as [contacts.md](contacts.md) describes. Each change is an `edited` entry in the Company's History listing the Relationships removed and added, with `cause: { "kind": "contract", "id": … }`.
 
 ## The expiry sweep
 
@@ -83,7 +83,7 @@ Relationships are stored, but a Contract can start or stop running with nobody c
 - A change it makes is an `edited` entry in the Company's History with **no author** (`author: null`, shown as **CRM**) and, as `cause`, the Company's Contract whose start, end or period passed most recently, never one archived on its own.
 - It writes only what differs, so running it twice changes nothing the second time. Between a period running out and the next run, a Company's Relationships may be up to an hour behind; any recompute for that Company in the meantime, such as editing another of its Contracts, catches it up early (by the User who made that change), and the sweep then has nothing left to do.
 - Today is the server's UTC day, as for everything else here: a one-time Contract that runs until 2027-01-14 stops counting at the first run after midnight UTC.
-- Only the sweep writes entries with no author; the database refuses one that isn't a Company's `edited` entry with a cause.
+- Only the CRM writes entries with no author: the sweep, and the entry saying a Relationship set by hand now follows from records. The database refuses one that isn't a Company's `edited` entry with a cause.
 
 ## History
 

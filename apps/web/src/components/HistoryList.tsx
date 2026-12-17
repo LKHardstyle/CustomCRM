@@ -1,5 +1,6 @@
 import {
   RELATIONSHIPS_HISTORY_FIELD,
+  RELATIONSHIPS_SET_BY_HAND_HISTORY_FIELD,
   type HistoryEntry,
   type HistoryKind,
   type HistoryPage,
@@ -46,9 +47,13 @@ const FIELDS: Record<
       owners: "Owner",
       // Each Relationship added or removed is a change of its own.
       [RELATIONSHIPS_HISTORY_FIELD]: "Relationship",
+      // A value set by hand that a Deal or Contract now gives too: it follows from them since.
+      [RELATIONSHIPS_SET_BY_HAND_HISTORY_FIELD]: "Relationship set by hand",
     },
     value: (field, text) =>
-      field === RELATIONSHIPS_HISTORY_FIELD ? relationshipLabel(text) : undefined,
+      field === RELATIONSHIPS_HISTORY_FIELD || field === RELATIONSHIPS_SET_BY_HAND_HISTORY_FIELD
+        ? relationshipLabel(text)
+        : undefined,
   },
   "contact-person": {
     labels: {
@@ -280,7 +285,8 @@ function HistoryItem({
     entry.alongWithCompany === null
       ? ""
       : ` along with ${companyName(entry.alongWithCompany.companyId)}`;
-  // No User: the CRM itself made the change, because time passed.
+  // No User: the CRM itself made the change, because time passed or a Deal or Contract confirmed a
+  // Relationship set by hand.
   const author =
     entry.author === null
       ? "CRM"

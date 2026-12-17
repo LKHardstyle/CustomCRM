@@ -77,20 +77,25 @@ describe.runIf(url)("Relationships from sales Contracts", () => {
     });
   });
 
-  it("keeps a hand-set Customer given a running sales Contract, now following from it", async () => {
+  it("keeps a hand-set Customer given a running sales Contract, recording as the CRM that it now follows from it", async () => {
     const globex = await ownedCompany("Globex", ["customer", "supplier"]);
+    const before = await companyHistory(globex.id);
 
-    await sale(globex.id);
+    const running = await sale(globex.id);
 
     expect(await company(globex.id)).toMatchObject({
       relationships: ["customer", "supplier"],
       relationshipsSetByHand: ["supplier"],
     });
-    // The value didn't change, so the Company's History lists no Relationship change.
-    const after = await companyHistory(globex.id);
-    expect(after.flatMap((entry) => entry.changes).map((change) => change.field)).not.toContain(
-      "relationships",
-    );
+    // The value didn't change, so no Relationship change; only where it comes from.
+    const history = await companyHistory(globex.id);
+    expect(history.slice(1)).toEqual(before);
+    expect(history[0]).toMatchObject({
+      kind: "edited",
+      author: null,
+      changes: [{ field: "relationshipsSetByHand", old: "customer", new: null }],
+      cause: { kind: "contract", id: running.id },
+    });
   });
 
   it("makes a Prospect given a sales Contract a Customer", async () => {
@@ -198,11 +203,11 @@ describe.runIf(url)("Relationships from sales Contracts", () => {
     });
   });
 
-  it("replaces a sales Relationship set by hand, and writes nothing when it stays the same", async () => {
+  it("replaces a sales Relationship set by hand, and writes nothing more when it stays the same", async () => {
     const globex = await ownedCompany("Globex", ["customer"]);
+    const running = await sale(globex.id);
     const before = await companyHistory(globex.id);
 
-    const running = await sale(globex.id);
     await edited(running.id, {
       version: running.version,
       lines: [{ productId: licence.id, quantity: 2 }],

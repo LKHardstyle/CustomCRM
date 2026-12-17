@@ -5118,6 +5118,49 @@ describe("Contracts", () => {
     ).toBe(null);
   });
 
+  it("shows the CRM recording that a Relationship set by hand now follows from the Contract behind it", async () => {
+    const running = contract({ startDate: "2026-01-15" });
+    mockCompany([running], {
+      [`GET /api/companies/${COMPANY.id}/history`]: () =>
+        Response.json({
+          startsAt: "2026-12-01T12:00:00.000Z",
+          total: 1,
+          companyNames: {},
+          causes: {
+            deals: {},
+            contracts: {
+              [running.id]: { kind: "sales", startDate: "2026-01-15", archived: false },
+            },
+          },
+          items: [
+            {
+              id: crypto.randomUUID(),
+              kind: "edited",
+              at: "2026-12-09T14:00:00.000Z",
+              author: null,
+              changes: [{ field: "relationshipsSetByHand", old: "customer", new: null }],
+              note: null,
+              alongWithCompany: null,
+              contactPersons: [],
+              cause: { kind: "contract", id: running.id },
+            },
+          ],
+        } satisfies HistoryPage),
+    });
+    renderAt(`/companies/${COMPANY.id}`);
+    await userEvent.setup().click(await screen.findByRole("tab", { name: "History" }));
+
+    const history = await screen.findByRole("tabpanel", { name: "History" });
+    expect(await within(history).findByRole("heading", { name: "Edited by CRM" })).toBeDefined();
+    expect(within(history).getByText(/Because of/).textContent).toBe(
+      "Because of Sales Contract from 15 Jan 2026",
+    );
+    const rows = within(history)
+      .getAllByRole("row")
+      .map((row) => row.textContent);
+    expect(rows).toContain("Relationship set by handCustomer–");
+  });
+
   const partnership = (overrides: Partial<PartnershipContract> = {}): PartnershipContract => ({
     id: crypto.randomUUID(),
     company: { id: COMPANY.id, name: COMPANY.name },
