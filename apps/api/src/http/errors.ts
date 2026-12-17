@@ -208,6 +208,15 @@ export const contractEnded = (endDate: string): HttpProblem =>
     detail: `This Contract ended on ${endDate} and can't be changed. Enter a new Contract instead.`,
   });
 
+/** A merge of two Supplies that a Contract both lists, at this Company. */
+export const suppliesOnOneContract = (companyName: string): HttpProblem =>
+  new HttpProblem({
+    type: problemType("supplies-on-one-contract"),
+    title: "Conflict",
+    status: 409,
+    detail: `A Contract with ${companyName} lists both Supplies. Remove one of its lines first.`,
+  });
+
 export const rateLimited = (): HttpProblem =>
   new HttpProblem({
     type: problemType("rate-limited"),

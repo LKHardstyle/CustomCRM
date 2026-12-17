@@ -17,7 +17,8 @@ import { relationshipLabel } from "../relationships.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 
 /** Whose History it is. */
-type RecordKind = "company" | "contact-person" | "interaction" | "follow-up" | "deal" | "contract";
+type RecordKind =
+  "company" | "contact-person" | "interaction" | "follow-up" | "deal" | "contract" | "supply";
 
 /**
  * How History names and shows each field of each kind of record, as the forms label them. Kept
@@ -116,6 +117,17 @@ const FIELDS: Record<
     },
     value: contractFieldValue,
   },
+  supply: {
+    labels: {
+      name: "Name",
+      unit: "Unit",
+      // Each name added or removed is a change of its own.
+      otherNames: "Other name",
+      // Another Supply merged into this one, by its name.
+      merged: "Merged in",
+    },
+    value: () => undefined,
+  },
 };
 
 const KIND_LABELS: Record<HistoryKind, string> = {
@@ -130,7 +142,8 @@ const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long" });
 const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
 /**
- * The History of a Company, a Contact person, an Interaction, a Follow-up, a Deal or a Contract,
+ * The History of a Company, a Contact person, an Interaction, a Follow-up, a Deal, a Contract or a
+ * Supply,
  * newest first, with older changes on request. A Deal's or Contract's comes with the currency its
  * amounts are in.
  */
@@ -141,7 +154,8 @@ export function HistoryList(
     | { interactionId: string }
     | { followUpId: string }
     | { dealId: string; currency: string }
-    | { contractId: string; currency: string },
+    | { contractId: string; currency: string }
+    | { supplyId: string },
 ): ReactElement {
   const [of, id]: [RecordKind, string] =
     "companyId" in props
@@ -154,7 +168,9 @@ export function HistoryList(
             ? ["follow-up", props.followUpId]
             : "dealId" in props
               ? ["deal", props.dealId]
-              : ["contract", props.contractId];
+              : "contractId" in props
+                ? ["contract", props.contractId]
+                : ["supply", props.supplyId];
   const currency = "currency" in props ? props.currency : "";
   const history = useInfiniteQuery({
     queryKey: ["history", of, id],
@@ -173,6 +189,8 @@ export function HistoryList(
           return api.dealHistory(id, params, signal);
         case "contract":
           return api.contractHistory(id, params, signal);
+        case "supply":
+          return api.supplyHistory(id, params, signal);
       }
     },
     initialPageParam: 0,

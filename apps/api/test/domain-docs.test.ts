@@ -60,7 +60,7 @@ it.each([
   { file: "contacts.md", routes: contactsRoutes },
   { file: "interactions.md", routes: (db: Db) => interactionsRoutes(db, () => new Date()) },
   { file: "follow-ups.md", routes: (db: Db) => followUpsRoutes(db, () => new Date()) },
-  { file: "catalogue.md", routes: (db: Db) => catalogueRoutes(db, "EUR") },
+  { file: "catalogue.md", routes: (db: Db) => catalogueRoutes(db, "EUR", () => new Date()) },
   { file: "deals.md", routes: (db: Db) => dealsRoutes(db, "EUR", () => new Date()) },
   { file: "contracts.md", routes: (db: Db) => contractsRoutes(db, "EUR", () => new Date()) },
 ])(

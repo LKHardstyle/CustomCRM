@@ -277,7 +277,7 @@ function SupplyPicker({
   });
   const addName = useMutation({
     mutationFn: (supply: Supply) =>
-      api.addSupplyNames(supply.id, { version: supply.version, addNames: [name] }),
+      api.updateSupply(supply.id, { version: supply.version, addNames: [name] }),
     onSuccess: choose,
   });
 

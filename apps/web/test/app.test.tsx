@@ -27,6 +27,8 @@ import {
   type Stage,
   type SupplierContract,
   type Supply,
+  type SupplyLineItem,
+  type SupplyLinePage,
   type SupplyPage,
   type User,
 } from "@customcrm/shared";
@@ -2663,6 +2665,24 @@ describe("Admin settings", () => {
     { id: "88888888-8888-4888-8888-888888888883", name: "Negotiation", position: 3, version: 1 },
   ];
 
+  const SUPPLIES: Supply[] = [
+    {
+      id: "99999999-9999-4999-8999-999999999991",
+      name: "A4 paper",
+      otherNames: [],
+      unit: "box",
+      version: 1,
+    },
+    {
+      id: "99999999-9999-4999-8999-999999999992",
+      name: "Printer paper",
+      otherNames: ["Copy paper", "Paper"],
+      unit: "box",
+      version: 4,
+    },
+  ];
+  const [A4, PAPER] = SUPPLIES as [Supply, Supply];
+
   function mockCatalogue(handlers: Record<string, Handler> = {}): void {
     mockApi({
       "GET /api/companies": () => Response.json({ items: [], total: 0 }),
@@ -2674,6 +2694,7 @@ describe("Admin settings", () => {
         }),
       "GET /api/stages": () => Response.json({ items: STAGES }),
       "GET /api/settings/one-time-period": () => Response.json({ months: 12 }),
+      "GET /api/supplies": () => Response.json({ items: SUPPLIES, total: SUPPLIES.length }),
       ...handlers,
     });
   }
@@ -2865,6 +2886,112 @@ describe("Admin settings", () => {
     });
   });
 
+  it("finds Supplies by any name, each linked to its page", async () => {
+    mockCatalogue();
+    renderAt("/admin");
+    const user = userEvent.setup();
+    const supplies = await screen.findByRole("region", { name: "Supplies" });
+    const paper = (await within(supplies).findByRole("link", { name: "Printer paper" })).closest(
+      "tr",
+    );
+    expect(paper?.textContent).toContain("Copy paper");
+    expect(paper?.textContent).toContain("box");
+    expect(within(supplies).getByRole("link", { name: "Printer paper" }).getAttribute("href")).toBe(
+      `/supplies/${PAPER.id}`,
+    );
+
+    await user.type(within(supplies).getByLabelText("Find a Supply"), "copy");
+    await vi.waitFor(() => {
+      expect(
+        calls.some((c) => c.path === "/api/supplies" && c.search.includes("search=copy")),
+      ).toBe(true);
+    });
+  });
+
+  it("renames a Supply and changes its unit, sending only what changed", async () => {
+    mockCatalogue({
+      [`PATCH /api/supplies/${PAPER.id}`]: () =>
+        Response.json({ ...PAPER, name: "Copy paper A4", unit: "ream", version: 5 }),
+    });
+    renderAt("/admin");
+    const user = userEvent.setup();
+    const supplies = await screen.findByRole("region", { name: "Supplies" });
+    await user.click(await within(supplies).findByRole("button", { name: "Edit Printer paper" }));
+    const name = within(supplies).getByLabelText("Name of Printer paper");
+    await user.clear(name);
+    await user.type(name, "Copy paper A4");
+    const unit = within(supplies).getByLabelText("Unit of Printer paper");
+    await user.clear(unit);
+    await user.type(unit, "ream");
+    await user.click(within(supplies).getByRole("button", { name: "Save" }));
+
+    await vi.waitFor(() => {
+      expect(sent("PATCH", `/api/supplies/${PAPER.id}`)).toEqual({
+        version: 4,
+        name: "Copy paper A4",
+        unit: "ream",
+      });
+    });
+  });
+
+  it("removes another name of a Supply", async () => {
+    mockCatalogue({
+      [`PATCH /api/supplies/${PAPER.id}`]: () =>
+        Response.json({ ...PAPER, otherNames: ["Paper"], version: 5 }),
+    });
+    renderAt("/admin");
+    const user = userEvent.setup();
+    const supplies = await screen.findByRole("region", { name: "Supplies" });
+    await user.click(
+      await within(supplies).findByRole("button", { name: "Remove Copy paper from Printer paper" }),
+    );
+    await vi.waitFor(() => {
+      expect(sent("PATCH", `/api/supplies/${PAPER.id}`)).toEqual({
+        version: 4,
+        removeNames: ["Copy paper"],
+      });
+    });
+  });
+
+  it("merges another Supply into one, and says why when a Contract lists both", async () => {
+    let answer: Response = problem("supplies-on-one-contract", {
+      detail: "A Contract with Acme GmbH lists both Supplies. Remove one of its lines first.",
+    });
+    mockCatalogue({ [`POST /api/supplies/${PAPER.id}/merge`]: () => answer });
+    renderAt("/admin");
+    const user = userEvent.setup();
+    const supplies = await screen.findByRole("region", { name: "Supplies" });
+    await user.click(
+      await within(supplies).findByRole("button", { name: "Merge another into Printer paper" }),
+    );
+    const merging = within(supplies).getByRole("form", { name: "Merge into Printer paper" });
+    // Only the others are offered.
+    expect(
+      within(merging)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Choose a Supply", "A4 paper"]);
+    await user.selectOptions(within(merging).getByLabelText("Supply to merge"), "A4 paper");
+    await user.click(within(merging).getByRole("button", { name: "Merge" }));
+
+    expect((await within(merging).findByRole("alert")).textContent).toBe(
+      "A Contract with Acme GmbH lists both Supplies. Remove one of its lines first.",
+    );
+    expect(sent("POST", `/api/supplies/${PAPER.id}/merge`)).toEqual({
+      version: 4,
+      supplyId: A4.id,
+    });
+
+    answer = Response.json({ ...PAPER, otherNames: ["A4 paper", "Copy paper", "Paper"] });
+    calls = [];
+    await user.click(within(merging).getByRole("button", { name: "Merge" }));
+    await vi.waitFor(() => {
+      expect(within(supplies).queryByRole("form", { name: "Merge into Printer paper" })).toBeNull();
+    });
+    // The list is asked again.
+    expect(calls.some((c) => c.method === "GET" && c.path === "/api/supplies")).toBe(true);
+  });
+
   it("is hidden from Members, and refuses them without asking the API", async () => {
     mockCatalogue({
       "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
@@ -2882,9 +3009,140 @@ describe("Admin settings", () => {
     expect(screen.queryByRole("region", { name: "Products" })).toBeNull();
     expect(
       calls.some((c) =>
-        ["/api/products", "/api/stages", "/api/settings/one-time-period"].includes(c.path),
+        ["/api/products", "/api/stages", "/api/settings/one-time-period", "/api/supplies"].includes(
+          c.path,
+        ),
       ),
     ).toBe(false);
+  });
+});
+
+describe("Supply page", () => {
+  const PAPER: Supply = {
+    id: "99999999-9999-4999-8999-999999999992",
+    name: "Printer paper",
+    otherNames: ["A4 paper", "Copy paper"],
+    unit: "box",
+    version: 4,
+  };
+  const GLOBEX = "55555555-5555-4555-8555-555555555551";
+  const INITECH = "55555555-5555-4555-8555-555555555552";
+  const line = ({
+    running,
+    ...overrides
+  }: Omit<Partial<SupplyLineItem>, "contract"> & {
+    running: boolean;
+    supplier: SupplyLineItem["supplier"];
+  }): SupplyLineItem => ({
+    contract: {
+      id: crypto.randomUUID(),
+      term: "ongoing",
+      startDate: "2026-01-01",
+      endDate: null,
+      runsUntil: null,
+      running,
+    },
+    quantity: 10,
+    price: 450,
+    amount: 4_500,
+    ...overrides,
+  });
+  const lines: SupplyLinePage = {
+    supply: PAPER,
+    currency: "EUR",
+    items: [
+      line({
+        running: true,
+        supplier: { id: GLOBEX, name: "Globex" },
+        quantity: 2.5,
+        price: 420,
+        amount: 1_050,
+      }),
+      line({
+        running: false,
+        supplier: { id: INITECH, name: "Initech" },
+        price: 300,
+        amount: 3_000,
+      }),
+    ],
+    total: 2,
+  };
+  const history: HistoryPage = {
+    startsAt: "2026-12-01T12:00:00.000Z",
+    items: [
+      {
+        id: crypto.randomUUID(),
+        kind: "edited",
+        at: "2026-12-07T12:00:00.000Z",
+        author: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+        changes: [
+          { field: "merged", old: null, new: "A4 paper" },
+          { field: "otherNames", old: null, new: "A4 paper" },
+          { field: "unit", old: "ream", new: "box" },
+        ],
+        alongWithCompany: null,
+        note: null,
+        contactPersons: [],
+        cause: null,
+      },
+    ],
+    total: 1,
+    companyNames: {},
+    causes: { deals: {}, contracts: {} },
+  };
+
+  it("shows what the Team buys of a Supply from each Supplier, and its History", async () => {
+    mockApi({
+      [`GET /api/supplies/${PAPER.id}/lines`]: () => Response.json(lines),
+      [`GET /api/supplies/${PAPER.id}/history`]: () => Response.json(history),
+    });
+    renderAt(`/supplies/${PAPER.id}`);
+
+    expect(await screen.findByRole("heading", { name: "Printer paper", level: 1 })).toBeDefined();
+    expect(screen.getByText("Also known as A4 paper, Copy paper · counted in box")).toBeDefined();
+
+    const table = screen.getByRole("table", { name: "Bought from Suppliers" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(
+      rows.map((row) =>
+        within(row)
+          .getAllByRole("cell")
+          .map((cell) => cell.textContent),
+      ),
+    ).toEqual([
+      ["Globex", "2.5 box", "€4.20", "€10.50", "Running"],
+      ["Initech", "10 box", "€3.00", "€30.00", "Not running"],
+    ]);
+    expect(within(table).getByRole("link", { name: "Globex" }).getAttribute("href")).toBe(
+      `/companies/${GLOBEX}?contract=${lines.items[0]?.contract.id ?? ""}`,
+    );
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("tab", { name: "History" }));
+    const panel = await screen.findByRole("tabpanel", { name: "History" });
+    expect(within(panel).getByRole("row", { name: /Merged in/ }).textContent).toBe(
+      "Merged in–A4 paper",
+    );
+    expect(within(panel).getByRole("row", { name: /Other name/ }).textContent).toBe(
+      "Other name–A4 paper",
+    );
+    expect(within(panel).getByRole("row", { name: /Unit/ }).textContent).toBe("Unitreambox");
+  });
+
+  it("says when there is no such Supply, or nothing is bought of it", async () => {
+    mockApi({});
+    renderAt(`/supplies/${PAPER.id}`);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This Supply doesn't exist. It may have been merged into another.",
+    );
+
+    cleanup();
+    mockApi({
+      [`GET /api/supplies/${PAPER.id}/lines`]: () =>
+        Response.json({ ...lines, items: [], total: 0 }),
+    });
+    renderAt(`/supplies/${PAPER.id}`);
+    expect(await screen.findByText("No supplier Contract lists it yet.")).toBeDefined();
   });
 });
 
@@ -4565,6 +4823,9 @@ describe("Contracts", () => {
 
       const item = await listed("Ongoing supplier Contract from 1 Mar 2025");
       expect(item.textContent).toContain("Printer paper × 10 box at €4.50");
+      expect(within(item).getByRole("link", { name: "Printer paper" }).getAttribute("href")).toBe(
+        `/supplies/${PAPER.id}`,
+      );
       expect(within(item).getByText("€45.00")).toBeDefined();
     });
 

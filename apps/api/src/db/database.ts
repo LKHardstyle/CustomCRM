@@ -55,7 +55,8 @@ export interface ContactPersonsTable {
 
 /**
  * Mirrors migrations/0004_history.sql, 0006_history_notes.sql, 0008_interaction_history.sql,
- * 0013_follow_ups.sql, 0015_deals.sql, 0016_contracts.sql and 0021_crm_authored_history.sql.
+ * 0013_follow_ups.sql, 0015_deals.sql, 0016_contracts.sql, 0021_crm_authored_history.sql and
+ * 0023_supply_tidying.sql.
  * Rows are never updated or deleted (ADR 0005). Exactly one of the record ids is set.
  */
 export interface HistoryEntriesTable {
@@ -66,6 +67,7 @@ export interface HistoryEntriesTable {
   follow_up_id: string | null;
   deal_id: string | null;
   contract_id: string | null;
+  supply_id: string | null;
   kind: HistoryKind;
   /** The User who made the change; null when the CRM made it (0021_crm_authored_history.sql). */
   user_id: string | null;
@@ -295,10 +297,12 @@ export interface ContractLinesTable {
   price: number;
 }
 
-/** Mirrors migrations/0017_supplies.sql. */
+/** Mirrors migrations/0017_supplies.sql and 0023_supply_tidying.sql. */
 export interface SuppliesTable {
   id: Generated<string>;
   unit: string;
+  /** The Supply it was merged into; it then has no names and no Contract lines. */
+  merged_into: ColumnType<string | null, never, string>;
   created_by: string;
   created_at: Generated<Date>;
   updated_at: Timestamp;
