@@ -1,5 +1,5 @@
 import { sql } from "kysely";
-import { counts, recomputeRelationships } from "../contacts/relationships.ts";
+import { counts, ran, recomputeRelationships } from "../contacts/relationships.ts";
 import type { Db } from "../db/database.ts";
 import { serverToday } from "../today.ts";
 
@@ -22,14 +22,15 @@ import { serverToday } from "../today.ts";
 export async function endDueContracts(db: Db, now: Date): Promise<number> {
   const today = serverToday(now);
   // Per Company, the started Contract whose last change of running is latest: its start date,
-  // the day after `runsUntil`, or its end date, whichever have come. One archived on its own counts
-  // for nothing, so it is neither a reason to recompute nor a cause.
+  // the day after `runsUntil`, or its end date, whichever have come. One archived on its own or one
+  // that never ran counts for nothing, so it is neither a reason to recompute nor a cause.
   const due = await db
     .selectFrom("contracts")
     .select(["company_id", "id"])
     .distinctOn("company_id")
     .where("starts_on", "<=", today)
     .where(counts)
+    .where(ran)
     .orderBy("company_id")
     .orderBy(
       sql`greatest(

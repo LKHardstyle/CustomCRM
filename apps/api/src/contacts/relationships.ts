@@ -77,6 +77,17 @@ export function counts(
   return eb.or([eb("archived_at", "is", null), eb("archived_along_with_company", "=", true)]);
 }
 
+/**
+ * Whether a Contract ran at all: unless it ended on its start date. A Contract doesn't run on its
+ * end date, so one ended on its start date (an ongoing Contract emptied before it started, or a
+ * partnership Contract ended on its first day) never ran, and counts for nothing.
+ */
+export function ran(
+  eb: ExpressionBuilder<Database, "contracts">,
+): ExpressionWrapper<Database, "contracts", SqlBool> {
+  return eb.or([eb("ends_on", "is", null), eb("ends_on", ">", eb.ref("starts_on"))]);
+}
+
 /** The Relationships of each group, which the rules decide together. */
 const GROUPS = {
   sales: ["prospect", "customer", "former-customer"],
@@ -96,7 +107,7 @@ const GROUPS = {
  * Supplier while a supplier Contract is running, a Former supplier once one has started and none
  * is running. The partner group: a Partner while a partnership Contract is running, and nothing
  * otherwise once one has started; there is no Former partner. A Contract whose start date hasn't
- * come yet counts for nothing until that day.
+ * come yet counts for nothing until that day, and one that never ran (`ran`) counts for nothing.
  *
  * Only Deals and Contracts that aren't archived on their own count. One archived along with its
  * Company counts as it did before, so archiving or restoring a Company changes nothing.
@@ -143,6 +154,7 @@ export async function recomputeRelationships(
     .where("company_id", "=", companyId)
     .where("kind", "in", ["sales", "supplier", "partnership"])
     .where(counts)
+    .where(ran)
     .where("starts_on", "<=", today)
     .groupBy("kind")
     .execute();

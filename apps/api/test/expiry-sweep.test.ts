@@ -187,6 +187,44 @@ describe.runIf(url)("the expiry sweep", () => {
     });
   });
 
+  it("counts an ongoing sales Contract emptied before its start date for nothing, on that day and after", async () => {
+    const globex = await ownedCompany("Globex", ["prospect"]);
+    const never = await sale(globex.id, { term: "ongoing", startDate: "2026-12-12" });
+    // Its last line removed before it starts: it ends on its start date, so it never runs.
+    expect(await edited(never.id, { version: never.version, lines: [] })).toMatchObject({
+      endDate: "2026-12-12",
+    });
+    const before = await companyHistory(globex.id);
+
+    await sweepAt("2026-12-12T00:30:00.000Z");
+    await sweepAt("2027-03-01T00:30:00.000Z");
+
+    expect(await company(globex.id)).toMatchObject({
+      relationships: ["prospect"],
+      relationshipsSetByHand: ["prospect"],
+    });
+    expect(await companyHistory(globex.id)).toEqual(before);
+  });
+
+  it("counts an ongoing supplier Contract emptied before its start date for nothing, on that day and after", async () => {
+    const acme = await ownedCompany("Acme Supplies");
+    const added = await t.asAdmin("/supplies", { name: "Printer paper", unit: "box" });
+    expect(added.statusCode).toBe(201);
+    const paper = supplySchema.parse(added.json());
+    const never = await entered(acme.id, {
+      kind: "supplier",
+      term: "ongoing",
+      startDate: "2026-12-12",
+      lines: [{ supplyId: paper.id, quantity: 10, price: 450 }],
+    });
+    await edited(never.id, { version: never.version, lines: [] });
+
+    await sweepAt("2026-12-12T00:30:00.000Z");
+    await sweepAt("2027-03-01T00:30:00.000Z");
+
+    expect((await company(acme.id)).relationships).toEqual([]);
+  });
+
   it("names the Contract that ran out among several, and leaves Companies with nothing due alone", async () => {
     const globex = await ownedCompany("Globex");
     const initech = await ownedCompany("Initech");
