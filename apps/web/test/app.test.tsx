@@ -3682,7 +3682,7 @@ describe("Deals", () => {
       await dealsTab();
 
       const dialog = await openWinDialog();
-      expect((within(dialog).getByLabelText("Term") as HTMLSelectElement).value).toBe("ongoing");
+      expect(within(dialog).getByLabelText<HTMLSelectElement>("Term").value).toBe("ongoing");
       await userEvent.setup().click(within(dialog).getByRole("button", { name: "Win deal" }));
 
       await vi.waitFor(() => {
