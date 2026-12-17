@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { currencySchema, PRICE_MAX, priceSchema } from "./catalogue.ts";
-import { idSchema, versionSchema } from "./contacts.ts";
+import { archiveSchema, idSchema, versionSchema } from "./contacts.ts";
 import { calendarDateSchema } from "./follow-ups.ts";
 import { historyQuerySchema, type HistoryQuery } from "./history.ts";
 
@@ -194,6 +194,44 @@ export const dealQuerySchema = historyQuerySchema;
 /** What a client sends (as query-string parameters). */
 export type DealQuery = HistoryQuery;
 export type DealQueryData = z.output<typeof dealQuerySchema>;
+
+// ---------- Archiving ----------
+
+/**
+ * Archives a Deal on its own, or restores it: `version` and an optional Note. Only Admins and the
+ * Owners of its Company may, whether it is open, won or lost.
+ */
+export const dealArchiveSchema = archiveSchema;
+/** What a client sends. */
+export type DealArchive = z.input<typeof dealArchiveSchema>;
+/** What the server works with after validation and normalisation. */
+export type DealArchiveData = z.output<typeof dealArchiveSchema>;
+
+/**
+ * An archived Deal, as the Archived view lists it: archived on its own, or along with its Company.
+ * While its Company is archived it can't be restored on its own: restoring the Company restores
+ * those archived along with it.
+ */
+export const archivedDealSchema = dealSchema.extend({
+  company: z.object({ id: idSchema, name: z.string(), archived: z.boolean() }),
+  archivedAt: z.iso.datetime({ offset: true }),
+  /** Archived along with its Company (true) or on its own (false). */
+  archivedAlongWithCompany: z.boolean(),
+});
+export type ArchivedDeal = z.infer<typeof archivedDealSchema>;
+
+export const archivedDealPageSchema = z.object({
+  /** Most recently archived first. */
+  items: z.array(archivedDealSchema),
+  total: z.number().int().min(0),
+});
+export type ArchivedDealPage = z.infer<typeof archivedDealPageSchema>;
+
+/** A page of the Archived view's Deals, most recently archived first. */
+export const archivedDealQuerySchema = historyQuerySchema;
+/** What a client sends (as query-string parameters). */
+export type ArchivedDealQuery = HistoryQuery;
+export type ArchivedDealQueryData = z.output<typeof archivedDealQuerySchema>;
 
 // ---------- The pipeline ----------
 

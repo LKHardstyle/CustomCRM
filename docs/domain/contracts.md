@@ -1,6 +1,6 @@
 # Contracts
 
-A **Contract** is an agreement between the Team and exactly one **Company** (see `GLOSSARY.md`). A **sales Contract** sells **Products**; winning a Deal creates one (see [deals.md](deals.md#winning)), and one is entered by hand for a Company that bought before Deals existed. A **supplier Contract** lists the **Supplies** the Team buys from a Supplier, each at the price agreed with it. A **partnership Contract** says what a partnership with the Company is about and what it accomplishes. Archiving comes with a later ticket; see #81 for the whole of Deals and Contracts, [deals.md](deals.md) for Deals, and [catalogue.md](catalogue.md) for Products, Supplies and the one-time period.
+A **Contract** is an agreement between the Team and exactly one **Company** (see `GLOSSARY.md`). A **sales Contract** sells **Products**; winning a Deal creates one (see [deals.md](deals.md#winning)), and one is entered by hand for a Company that bought before Deals existed. A **supplier Contract** lists the **Supplies** the Team buys from a Supplier, each at the price agreed with it. A **partnership Contract** says what a partnership with the Company is about and what it accomplishes. See #81 for the whole of Deals and Contracts, [deals.md](deals.md) for Deals, and [catalogue.md](catalogue.md) for Products, Supplies and the one-time period.
 
 ## Rules
 
@@ -22,7 +22,7 @@ A **Contract** is an agreement between the Team and exactly one **Company** (see
   - `about`, what the partnership is about, and `accomplishes`, what it accomplishes: each required, trimmed, at most 2,000 characters;
   - who entered it and when, and `version`;
   - no term, no lines and no Discount, and so no amounts.
-- Only the Company's current **Owners** and **Admins** may enter, edit and end its Contracts (ADR 0006, ADR 0007), checked in the same transaction as the change. Any other Member gets `403` (`role-required`). Any User may read them.
+- Only the Company's current **Owners** and **Admins** may enter, edit, end, archive and restore its Contracts (ADR 0006, ADR 0007), checked in the same transaction as the change. Any other Member gets `403` (`role-required`). Any User may read them.
 - A Contract is entered (`POST /api/companies/:id/contracts`) at an active Company (`404` otherwise) with `kind: "sales"`, `term`, `startDate`, `lines` and an optional `discount`. Every Product must be active, not retired (`400` at `/lines/0/productId` otherwise). Lines, quantities and the Discount follow the rules of Deals: a quantity has up to three decimals, a Product is on one line only, at most 100 lines (see [deals.md](deals.md#money-and-the-discount)).
 - A Contract won from a Deal is a sales Contract like any other once it exists: it is edited, ended and counted the same way.
 - A partnership Contract is entered with `kind: "partnership"`, `startDate`, `about` and `accomplishes`. Sending `term`, `lines` or `discount` with it is `400`.
@@ -41,7 +41,8 @@ A **Contract** is an agreement between the Team and exactly one **Company** (see
   - an **ongoing** Contract runs from its start date until the day before its end date;
   - a **one-time** Contract runs from its start date to `runsUntil`, both included;
   - a **partnership** Contract runs from its start date until the day before it was ended by hand;
-  - a Contract whose start date hasn't come yet isn't running, and counts for nothing until that day.
+  - a Contract whose start date hasn't come yet isn't running, and counts for nothing until that day;
+  - a Contract of any kind archived on its own counts for nothing, whatever its dates (see [Archiving and restoring](#archiving-and-restoring)).
 - A one-time Contract's `runsUntil` is the day before its start date plus the **one-time period** as it is when the Contract is entered: 12 months from 2026-01-15 runs until 2027-01-14; 6 months from 31 August runs until 27 February (the end of a shorter month counts as the same day). Changing the period later moves no Contract. Changing a one-time Contract's start date recomputes `runsUntil` with the period as it is then.
 
 ## Money and the Discount
@@ -70,15 +71,15 @@ A Company's sales Relationships follow from its sales Contracts and Deals, its s
 - A Company is a **Supplier** while a supplier Contract of it is running, and a **Former supplier** once one has started and none is running. Supplier Contracts never change the sales Relationships, nor sales Contracts the supplier ones.
 - A Contract whose start date hasn't come yet counts for nothing: a Company whose only sales Contract starts tomorrow keeps its sales Relationships as they are. Relationships are judged on the day of the change, and the expiry sweep (below) brings them up to date when a start date arrives or a one-time Contract runs out with nobody changing anything.
 - A Company is a **Partner** while a partnership Contract of it is running. Once one has started and none is running it is no Partner; there is no Former partner. Moving the only running partnership Contract's start date past today takes Partner away too.
-- As for Deals, a group in which a Company has no Deal or started Contract keeps what was set by hand, and once it has one the rules replace the hand-set value. Each change is an `edited` entry in the Company's History listing the Relationships removed and added, with `cause: { "kind": "contract", "id": … }`.
+- As for Deals, a group in which a Company has no Deal or started Contract that counts keeps what was set by hand and loses what followed from records, and once it has one the rules replace the hand-set value. Each change is an `edited` entry in the Company's History listing the Relationships removed and added, with `cause: { "kind": "contract", "id": … }`.
 
 ## The expiry sweep
 
 Relationships are stored, but a Contract can start or stop running with nobody changing anything: a one-time Contract runs out after `runsUntil`, a Contract entered for a later day starts on it, and a Contract ended for a later day ends on it. The **expiry sweep**, the CRM's first background job, catches up with time.
 
 - The server runs it at startup and then every hour. A run that fails is logged, and the next runs as planned.
-- It recomputes the Relationships of every Company that has a Contract whose start date has come, archived Companies included (a Relationship says nothing about whether a Company is archived). Each Company is recomputed in its own transaction, holding its lock as every recompute does.
-- A change it makes is an `edited` entry in the Company's History with **no author** (`author: null`, shown as **CRM**) and, as `cause`, the Company's Contract whose start, end or period passed most recently.
+- It recomputes the Relationships of every Company that has a Contract whose start date has come and that isn't archived on its own, archived Companies included (a Relationship says nothing about whether a Company is archived). Each Company is recomputed in its own transaction, holding its lock as every recompute does.
+- A change it makes is an `edited` entry in the Company's History with **no author** (`author: null`, shown as **CRM**) and, as `cause`, the Company's Contract whose start, end or period passed most recently, never one archived on its own.
 - It writes only what differs, so running it twice changes nothing the second time. Between a period running out and the next run, a Company's Relationships may be up to an hour behind; any recompute for that Company in the meantime, such as editing another of its Contracts, catches it up early (by the User who made that change), and the sweep then has nothing left to do.
 - Today is the server's UTC day, as for everything else here: a one-time Contract that runs until 2027-01-14 stops counting at the first run after midnight UTC.
 - Only the sweep writes entries with no author; the database refuses one that isn't a Company's `edited` entry with a cause.
@@ -91,11 +92,23 @@ Each Contract has its own **History**, newest first (`GET /api/contracts/:id/his
 - Each edit that changes something is an `edited` entry by the User who made it, with each changed field's old and new value: `startDate`, `runsUntil`, `endDate`, `about`, `accomplishes` and `discount` (`12.5%` for a percentage, the amount in the minor unit such as `500` for an amount).
 - Each line added, removed or given another quantity is a change of its own (`lines`), written as `Licence × 2.5`, as on Deals.
 - On a supplier Contract each line added, removed, or given another quantity or price is a change of its own (`supplies`), written with its price in the minor unit: `Printer paper × 10 at 450`. A price changed from 4.50 to 4.80 is `old: "Printer paper × 10 at 450"`, `new: "Printer paper × 10 at 480"`.
+- Archiving and restoring it are `archived` and `restored` entries by the Admin or Owner who did it, with their Note. One made along with its Company points to the Company's entry (`alongWithCompany`) and shows the Company's Note.
 - As for every History, nobody can change or remove an entry once it is written (ADR 0005).
+
+## Archiving and restoring
+
+These work alike for Contracts of every kind, since they share one table.
+
+- An **Admin**, or an **Owner** of its Company, archives a Contract on its own (`POST /api/contracts/:id/archive`) or restores it (`POST /api/contracts/:id/restore`), running or ended, with the `version` it was loaded at (`409` if stale) and an optional Note (at most 500 characters, `400` if longer). Any other Member gets `403` (`role-required`). The Owners check is made in the same transaction as the change.
+- A Contract archived on its own **stops counting** for its Company's Relationships, as if it had never been entered, and they are recomputed with it as the cause. A Customer whose only sales Contract it was has no sales Relationship left; one that also has an ended sales Contract becomes a Former customer. Likewise a Supplier whose only supplier Contract it was has no supplier Relationship left, and a Partner whose only partnership Contract it was is no longer a Partner. Restoring it recomputes them again.
+- Archiving a **Company** archives all its active Contracts in the same transaction, each with a History entry that points to the Company's. A Contract archived along with its Company counts as it did before, so the Company's Relationships don't change. Restoring the Company restores those, but not Contracts archived on their own, and again changes no Relationship.
+- A Contract can't be restored on its own while its Company is archived (`409`, `company-archived`, whatever the version): restore the Company.
+- Archived Contracts disappear from the Company's Contracts. An archived one can't be edited (`404`). It and its History are for Admins and the Owners of its Company: any other Member gets `404`.
+- The **Archived view** lists archived Contracts too (`GET /api/archived/contracts`), most recently archived first, in pages (`limit` up to 100, `offset`), with whether each was archived along with its Company and whether that Company is archived. An Admin sees all of them, a Member those of the Companies they own.
 
 ## Lists
 
-- **A Company's Contracts** (`GET /api/companies/:id/contracts`): running and ended, newest start date first, in pages (`limit` up to 100, `offset`), at an active Company (`404` otherwise).
+- **A Company's Contracts** (`GET /api/companies/:id/contracts`): active ones, running and ended, newest start date first, in pages (`limit` up to 100, `offset`), at an active Company (`404` otherwise).
 
 ## Web app
 
@@ -103,6 +116,7 @@ Each Contract has its own **History**, newest first (`GET /api/contracts/:id/his
 - Owners and Admins see **Enter contract**, which opens the Contract form, first asking its **Kind** (sales, supplier or partnership). The sales Contract form has the term (ongoing or one-time), the start date, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount, with the subtotal, Discount and total worked out as the User types. **Edit** opens the same form on a Contract that hasn't ended, without the kind or term; a one-time Contract can't lose its last line. Removing every line of an ongoing Contract ends it.
 - The supplier Contract form has the same term, start date and Discount, and lines of a Supply, a quantity and a price each. The **Supply picker** finds Supplies by any of their names. When what was typed names no Supply, it offers **Add Supply** (a new Supply under that name, asking its unit) and **Add as another name** (find the Supply by another name, and add what was typed to it). Either way the Supply goes on the line. The list shows each supplier line as `Printer paper × 10 box at €4.50`, and History shows the prices in the currency.
 - The partnership Contract form takes the start date, About and Accomplishes. **End** on a partnership Contract that hasn't ended asks for its end date, today unless the User chooses another, and refuses a day before it started.
+- Owners and Admins see **Archive** on every Contract, of every kind, which asks for confirmation and an optional Note. The **Archived view** has a **Contracts** tab listing archived Contracts of every kind, marked when they went along with their Company, each with its History and **Restore**; one whose Company is archived sends the User to restore the Company first.
 - Other Members see the same list, read-only, with a note that only the Company's Owners and Admins can enter and change Contracts. Everyone can open a Contract's **History**.
 - In the Company's History, an entry the CRM made shows **CRM** as its author, and a Relationship change says **Because of** the Deal (by its title) or Contract (`Sales Contract from 15 Jan 2026`) that caused it, linking to it: the link opens the Company's Deals or Contracts tab with that one marked.
 
@@ -118,5 +132,8 @@ Every route needs a signed-in User. The Role column is the lowest Role allowed; 
 | PATCH  | `/api/contracts/:id`           | Member | Edit its start date, lines, prices of Supplies, Discount or texts (Owners and Admins, `version`) |
 | POST   | `/api/contracts/:id/end`       | Member | End a partnership Contract by hand (Owners and Admins, `version`)                                |
 | GET    | `/api/contracts/:id/history`   | Member | A Contract's History, newest first (`limit`, `offset`)                                           |
+| POST   | `/api/contracts/:id/archive`   | Member | Archive a Contract on its own (Owners and Admins, `version`, `note`)                             |
+| POST   | `/api/contracts/:id/restore`   | Member | Restore an archived Contract (Owners and Admins, `version`, `note`)                              |
+| GET    | `/api/archived/contracts`      | Member | The Archived view's Contracts of the companies one may see                                       |
 
 Errors are RFC 9457 problem responses; validation errors list the offending fields. A stale `version` answers `409` with the `stale-version` problem, and a change to an ended Contract `409` with `contract-ended`.

@@ -1,17 +1,19 @@
 import type { Deal } from "@customcrm/shared";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useId, useState, type ReactElement } from "react";
-import { api } from "../api.ts";
+import { api, isApiProblem } from "../api.ts";
 import { dealStanding } from "../deals.ts";
 import { formatDueDate } from "../follow-ups.ts";
 import { formatPrice } from "../money.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
 import { useMayArchiveAt } from "../signedInUser.ts";
+import { ArchiveDialog } from "./ArchiveDialog.tsx";
 import { DealDialog } from "./DealDialog.tsx";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 import { HistoryList } from "./HistoryList.tsx";
 import { userName } from "./InteractionDialog.tsx";
 import { LoseDealDialog } from "./LoseDealDialog.tsx";
+import { noteBody } from "./NoteField.tsx";
 import { WinDealDialog } from "./WinDealDialog.tsx";
 
 /**
@@ -89,9 +91,37 @@ export function DealList({
 }
 
 /**
+ * Archives a Deal on its own, with the version it was loaded at and an optional Note. It leaves
+ * the Company's Deals and the pipeline, joins the Archived view, and may change its Company's
+ * Relationships.
+ */
+function useArchive(deal: Deal, onArchived: () => void) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (note: string) =>
+      api.archiveDeal(deal.id, { version: deal.version, ...noteBody(note) }),
+    onSuccess: async () => {
+      onArchived();
+      await Promise.all(
+        ["deals", "archived", "history", "company", "companies"].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
+    },
+    onError: async (err) => {
+      // Someone else changed or archived it meanwhile: show the list as it is now.
+      if (isApiProblem(err, "stale-version") || isApiProblem(err, "not-found")) {
+        await queryClient.invalidateQueries({ queryKey: ["deals"] });
+      }
+    },
+  });
+}
+
+/**
  * One Deal: its title, where it stands, when it is expected to close, who it is for and what it
- * is worth. An open one can be edited, and won or lost by the Company's Owners and Admins; a won or lost
- * one says who decided it and when. Its History is shown on request.
+ * is worth. An open one can be edited, and won or lost by the Company's Owners and Admins; a won
+ * or lost one says who decided it and when. The Owners and Admins archive any of them. Its History
+ * is shown on request.
  */
 function DealItem({
   deal,
@@ -106,6 +136,10 @@ function DealItem({
   const [editing, setEditing] = useState(false);
   const [winning, setWinning] = useState(false);
   const [losing, setLosing] = useState(false);
+  const [archiving, setArchiving] = useState(false);
+  const archive = useArchive(deal, () => {
+    setArchiving(false);
+  });
   const [showHistory, setShowHistory] = useState(false);
   const historyId = useId();
   const mayDecide = useMayArchiveAt(company.id);
@@ -157,6 +191,18 @@ function DealItem({
             </button>
           </>
         ) : null}
+        {mayDecide ? (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              archive.reset();
+              setArchiving(true);
+            }}
+          >
+            Archive
+          </button>
+        ) : null}
         <button
           type="button"
           className="secondary"
@@ -193,6 +239,22 @@ function DealItem({
             setLosing(false);
           }}
         />
+      ) : null}
+      {archiving ? (
+        <ArchiveDialog
+          title="Archive this Deal?"
+          archive={archive}
+          onClose={() => {
+            setArchiving(false);
+          }}
+        >
+          <p>{deal.title}</p>
+          <p>
+            It disappears from the pipeline and every list, and no longer counts for {company.name}
+            &apos;s Relationships. An Admin or an Owner of {company.name} can restore it from the
+            Archived view.
+          </p>
+        </ArchiveDialog>
       ) : null}
       <div id={historyId}>
         {showHistory ? <HistoryList dealId={deal.id} currency={deal.currency} /> : null}

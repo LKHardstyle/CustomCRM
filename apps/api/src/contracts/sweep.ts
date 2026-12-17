@@ -1,5 +1,5 @@
 import { sql } from "kysely";
-import { recomputeRelationships } from "../contacts/relationships.ts";
+import { counts, recomputeRelationships } from "../contacts/relationships.ts";
 import type { Db } from "../db/database.ts";
 import { serverToday } from "../today.ts";
 
@@ -8,7 +8,7 @@ import { serverToday } from "../today.ts";
  * Contract can start or stop running with nobody changing anything: a one-time Contract runs out
  * after `runsUntil`, a Contract entered for a later day starts on it, and a Contract ended for a
  * later day ends on it. The sweep recomputes the Relationships of every Company with a Contract
- * that has started, authored by the CRM, with as cause the Contract whose start, end or period
+ * that has started and counts (not archived on its own), authored by the CRM, with as cause the Contract whose start, end or period
  * passed most recently. A recompute writes only what differs, so running it again writes nothing,
  * and a recompute made in the meantime for any other reason has already caught the Company up.
  *
@@ -22,12 +22,14 @@ import { serverToday } from "../today.ts";
 export async function endDueContracts(db: Db, now: Date): Promise<number> {
   const today = serverToday(now);
   // Per Company, the started Contract whose last change of running is latest: its start date,
-  // the day after `runsUntil`, or its end date, whichever have come.
+  // the day after `runsUntil`, or its end date, whichever have come. One archived on its own counts
+  // for nothing, so it is neither a reason to recompute nor a cause.
   const due = await db
     .selectFrom("contracts")
     .select(["company_id", "id"])
     .distinctOn("company_id")
     .where("starts_on", "<=", today)
+    .where(counts)
     .orderBy("company_id")
     .orderBy(
       sql`greatest(
