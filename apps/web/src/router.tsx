@@ -7,6 +7,7 @@ import {
   Outlet,
 } from "@tanstack/react-router";
 import { SignedInLayout } from "./components/SignedInLayout.tsx";
+import { AdminSettingsPage } from "./pages/AdminSettingsPage.tsx";
 import { ArchivedPage } from "./pages/ArchivedPage.tsx";
 import { CompaniesPage } from "./pages/CompaniesPage.tsx";
 import { CompanyPage } from "./pages/CompanyPage.tsx";
@@ -138,6 +139,13 @@ const archivedRoute = createRoute({
   component: ArchivedPage,
 });
 
+/** Admin settings, for Admins only: the Catalogue that Deals and Contracts draw on. */
+const adminRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/admin",
+  component: AdminSettingsPage,
+});
+
 const devSignInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/dev-sign-in",
@@ -179,6 +187,7 @@ const routeTree = rootRoute.addChildren([
     unansweredRoute,
     followUpsRoute,
     archivedRoute,
+    adminRoute,
   ]),
   devSignInRoute,
   signedOutRoute,

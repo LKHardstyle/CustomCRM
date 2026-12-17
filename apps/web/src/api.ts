@@ -21,7 +21,12 @@ import {
   problemSchema,
   readIdleExpiresIn,
   meSchema,
+  oneTimePeriodSchema,
+  productListSchema,
+  productSchema,
   sessionStatusSchema,
+  stageListSchema,
+  stageSchema,
   userChoiceListSchema,
   type Archive,
   type ArchivedCompanyPage,
@@ -62,7 +67,17 @@ import {
   type Problem,
   type ProblemName,
   type Me,
+  type OneTimePeriod,
+  type Product,
+  type ProductCreate,
+  type ProductList,
+  type ProductListQuery,
+  type ProductUpdate,
   type SessionStatus,
+  type Stage,
+  type StageCreate,
+  type StageList,
+  type StageUpdate,
   type UnansweredQuery,
   type UserChoiceList,
   type UserChoiceQuery,
@@ -186,7 +201,8 @@ function query(
     | UserChoiceQuery
     | UnansweredQuery
     | FollowUpQuery
-    | FollowUpCountQuery,
+    | FollowUpCountQuery
+    | ProductListQuery,
 ): string {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(params)) {
@@ -426,6 +442,30 @@ export const api = {
       method: "POST",
       body,
     }),
+  /** The currency and the Products by name: the active ones, or with `includeRetired` all. */
+  listProducts: (params: ProductListQuery, signal?: AbortSignal): Promise<ProductList> =>
+    request(productListSchema, `/products${query(params)}`, { signal }),
+  addProduct: (body: ProductCreate): Promise<Product> =>
+    request(productSchema, "/products", { method: "POST", body }),
+  /** Renames, reprices or retires it. */
+  updateProduct: (id: string, body: ProductUpdate): Promise<Product> =>
+    request(productSchema, `/products/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+  listStages: (signal?: AbortSignal): Promise<StageList> =>
+    request(stageListSchema, "/stages", { signal }),
+  /** Adds it at the end of the list. */
+  addStage: (body: StageCreate): Promise<Stage> =>
+    request(stageSchema, "/stages", { method: "POST", body }),
+  /** Renames it, or moves it to a position. */
+  updateStage: (id: string, body: StageUpdate): Promise<Stage> =>
+    request(stageSchema, `/stages/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+  /** Refused (`cannot-remove-stage`) for the last Stage and for one an open Deal stands in. */
+  removeStage: (id: string): Promise<null> =>
+    request(noContent, `/stages/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  oneTimePeriod: (signal?: AbortSignal): Promise<OneTimePeriod> =>
+    request(oneTimePeriodSchema, "/settings/one-time-period", { signal }),
+  setOneTimePeriod: (body: OneTimePeriod): Promise<OneTimePeriod> =>
+    request(oneTimePeriodSchema, "/settings/one-time-period", { method: "PUT", body }),
+
   restoreCompany: (id: string, body: CompanyRestore): Promise<Company> =>
     request(companySchema, `/companies/${encodeURIComponent(id)}/restore`, {
       method: "POST",

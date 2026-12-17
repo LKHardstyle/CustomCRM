@@ -1,0 +1,615 @@
+import {
+  hasAdminPowersEverywhere,
+  oneTimePeriodSchema,
+  productCreateSchema,
+  stageCreateSchema,
+  type Product,
+  type ProductUpdate,
+  type Stage,
+} from "@customcrm/shared";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { useId, useState, type ReactElement, type ReactNode } from "react";
+import { api } from "../api.ts";
+import { ErrorMessage } from "../components/ErrorMessage.tsx";
+import { Field } from "../components/Field.tsx";
+import { failureMessage, toFailure, type FormFailure } from "../forms.ts";
+import { formatPrice, parsePrice, priceInput } from "../money.ts";
+import { useSignedInUser } from "../signedInUser.ts";
+
+const PRODUCTS = ["catalogue", "products"] as const;
+const STAGES = ["catalogue", "stages"] as const;
+const PERIOD = ["catalogue", "one-time-period"] as const;
+
+const NO_FAILURE: FormFailure = { fields: {}, message: undefined };
+
+/** A section of the page, named by its heading. */
+function Section({ title, children }: { title: string; children: ReactNode }): ReactElement {
+  const headingId = useId();
+  return (
+    <section className="card" aria-labelledby={headingId}>
+      <h2 id={headingId}>{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * Admin settings: the Catalogue that Deals and Contracts draw on. Admins only: a Member is told so,
+ * and nothing is asked of the API (it would refuse them every change anyway).
+ */
+export function AdminSettingsPage(): ReactElement {
+  const user = useSignedInUser();
+  if (!hasAdminPowersEverywhere(user.role)) {
+    return (
+      <section>
+        <h1>Admin settings</h1>
+        <ErrorMessage message="Only an Admin can change these settings." />
+        <Link to="/">Back to companies</Link>
+      </section>
+    );
+  }
+  return (
+    <section>
+      <header className="page-header">
+        <h1>Admin settings</h1>
+      </header>
+      <ProductsSection />
+      <StagesSection />
+      <PeriodSection />
+    </section>
+  );
+}
+
+// ---------- Products ----------
+
+function ProductsSection(): ReactElement {
+  const queryClient = useQueryClient();
+  const [includeRetired, setIncludeRetired] = useState(false);
+  const products = useQuery({
+    queryKey: [...PRODUCTS, { includeRetired }],
+    queryFn: ({ signal }) => api.listProducts({ includeRetired }, signal),
+  });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: PRODUCTS });
+  const currency = products.data?.currency;
+
+  return (
+    <Section title="Products">
+      <label className="checkbox">
+        <input
+          type="checkbox"
+          checked={includeRetired}
+          onChange={(event) => {
+            setIncludeRetired(event.target.checked);
+          }}
+        />{" "}
+        Show retired
+      </label>
+      <ErrorMessage message={products.isError ? "Could not load the Products." : undefined} />
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col" className="num">
+              Price
+            </th>
+            <th scope="col">
+              <span className="visually-hidden">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {currency === undefined
+            ? null
+            : products.data?.items.map((product) => (
+                <ProductRow
+                  key={product.id}
+                  product={product}
+                  currency={currency}
+                  onChanged={refresh}
+                />
+              ))}
+          {products.data?.items.length === 0 ? (
+            <tr>
+              <td colSpan={3}>No Products yet.</td>
+            </tr>
+          ) : null}
+        </tbody>
+      </table>
+      {currency === undefined ? null : <AddProductForm currency={currency} onAdded={refresh} />}
+    </Section>
+  );
+}
+
+function ProductRow({
+  product,
+  currency,
+  onChanged,
+}: {
+  product: Product;
+  currency: string;
+  onChanged: () => Promise<void>;
+}): ReactElement {
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(product.name);
+  const [price, setPrice] = useState(priceInput(product.price, currency));
+  const [failure, setFailure] = useState(NO_FAILURE);
+  const update = useMutation({
+    mutationFn: (body: ProductUpdate) => api.updateProduct(product.id, body),
+    onSuccess: async () => {
+      setEditing(false);
+      await onChanged();
+    },
+    onError: (error) => {
+      setFailure(toFailure(error));
+    },
+  });
+
+  if (!editing) {
+    return (
+      <tr>
+        <td>{product.name}</td>
+        <td className="num">{formatPrice(product.price, currency)}</td>
+        <td className="actions">
+          {product.retired ? (
+            <span className="muted">Retired</span>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  setName(product.name);
+                  setPrice(priceInput(product.price, currency));
+                  setFailure(NO_FAILURE);
+                  setEditing(true);
+                }}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={update.isPending}
+                onClick={() => {
+                  update.mutate({ version: product.version, retired: true });
+                }}
+              >
+                Retire
+              </button>
+            </>
+          )}
+          <ErrorMessage message={failureMessage(update.error)} />
+        </td>
+      </tr>
+    );
+  }
+
+  const save = (): void => {
+    const parsedName = productCreateSchema.shape.name.safeParse(name);
+    const parsedPrice = parsePrice(price, currency);
+    if (!parsedName.success || !parsedPrice.ok) {
+      setFailure({
+        fields: {
+          ...(parsedName.success ? {} : { name: parsedName.error.issues[0]?.message }),
+          ...(parsedPrice.ok ? {} : { price: parsedPrice.message }),
+        },
+        message: undefined,
+      });
+      return;
+    }
+    update.mutate({
+      version: product.version,
+      ...(parsedName.data === product.name ? {} : { name: parsedName.data }),
+      ...(parsedPrice.minor === product.price ? {} : { price: parsedPrice.minor }),
+    });
+  };
+
+  return (
+    <tr>
+      <td>
+        <Field
+          label={`Name of ${product.name}`}
+          name="name"
+          value={name}
+          onChange={setName}
+          error={failure.fields["name"]}
+        />
+      </td>
+      <td>
+        <Field
+          label={`Price of ${product.name} (${currency})`}
+          name="price"
+          value={price}
+          onChange={setPrice}
+          error={failure.fields["price"]}
+        />
+      </td>
+      <td className="actions">
+        <button type="button" disabled={update.isPending} onClick={save}>
+          Save
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            setEditing(false);
+          }}
+        >
+          Cancel
+        </button>
+        <ErrorMessage message={failure.message} />
+      </td>
+    </tr>
+  );
+}
+
+function AddProductForm({
+  currency,
+  onAdded,
+}: {
+  currency: string;
+  onAdded: () => Promise<void>;
+}): ReactElement {
+  const [name, setName] = useState("");
+  const [price, setPrice] = useState("");
+  const [failure, setFailure] = useState(NO_FAILURE);
+  const add = useMutation({
+    mutationFn: api.addProduct,
+    onSuccess: async () => {
+      setName("");
+      setPrice("");
+      await onAdded();
+    },
+    onError: (error) => {
+      setFailure(toFailure(error));
+    },
+  });
+
+  return (
+    <form
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        const parsedName = productCreateSchema.shape.name.safeParse(name);
+        const parsedPrice = parsePrice(price, currency);
+        if (!parsedName.success || !parsedPrice.ok) {
+          setFailure({
+            fields: {
+              ...(parsedName.success ? {} : { name: "Enter a name" }),
+              ...(parsedPrice.ok ? {} : { price: parsedPrice.message }),
+            },
+            message: undefined,
+          });
+          return;
+        }
+        setFailure(NO_FAILURE);
+        add.mutate({ name: parsedName.data, price: parsedPrice.minor });
+      }}
+    >
+      <h3>Add a Product</h3>
+      <div className="grid">
+        <Field
+          label="Name"
+          name="name"
+          value={name}
+          onChange={setName}
+          error={failure.fields["name"]}
+          required
+        />
+        <Field
+          label={`Price (${currency})`}
+          name="price"
+          value={price}
+          onChange={setPrice}
+          error={failure.fields["price"]}
+          required
+        />
+      </div>
+      <ErrorMessage message={failure.message} />
+      <div className="actions">
+        <button type="submit" disabled={add.isPending}>
+          Add product
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// ---------- Stages ----------
+
+function StagesSection(): ReactElement {
+  const queryClient = useQueryClient();
+  const stages = useQuery({ queryKey: STAGES, queryFn: ({ signal }) => api.listStages(signal) });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: STAGES });
+  const [actionError, setActionError] = useState<unknown>(null);
+  const update = useMutation({
+    mutationFn: ({ stage, position }: { stage: Stage; position: number }) =>
+      api.updateStage(stage.id, { version: stage.version, position }),
+    onSuccess: refresh,
+    onError: setActionError,
+  });
+  const remove = useMutation({
+    mutationFn: (stage: Stage) => api.removeStage(stage.id),
+    onSuccess: refresh,
+    onError: setActionError,
+  });
+  const items = stages.data?.items ?? [];
+
+  return (
+    <Section title="Stages">
+      <p className="muted">
+        The open steps of the pipeline, in order. Won and Lost are how a Deal ends, not Stages.
+      </p>
+      <ErrorMessage message={stages.isError ? "Could not load the Stages." : undefined} />
+      <ErrorMessage message={failureMessage(actionError)} />
+      <ol>
+        {items.map((stage) => (
+          <StageItem
+            key={stage.id}
+            stage={stage}
+            last={stage.position === items.length}
+            only={items.length === 1}
+            busy={update.isPending || remove.isPending}
+            onMove={(position) => {
+              setActionError(null);
+              update.mutate({ stage, position });
+            }}
+            onRemove={() => {
+              setActionError(null);
+              remove.mutate(stage);
+            }}
+            onRenamed={refresh}
+          />
+        ))}
+      </ol>
+      <AddStageForm onAdded={refresh} />
+    </Section>
+  );
+}
+
+function StageItem({
+  stage,
+  last,
+  only,
+  busy,
+  onMove,
+  onRemove,
+  onRenamed,
+}: {
+  stage: Stage;
+  last: boolean;
+  only: boolean;
+  busy: boolean;
+  onMove: (position: number) => void;
+  onRemove: () => void;
+  onRenamed: () => Promise<void>;
+}): ReactElement {
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState(stage.name);
+  const [failure, setFailure] = useState(NO_FAILURE);
+  const rename = useMutation({
+    mutationFn: (newName: string) =>
+      api.updateStage(stage.id, { version: stage.version, name: newName }),
+    onSuccess: async () => {
+      setRenaming(false);
+      await onRenamed();
+    },
+    onError: (error) => {
+      setFailure(toFailure(error));
+    },
+  });
+
+  if (renaming) {
+    return (
+      <li>
+        <form
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            const parsed = stageCreateSchema.shape.name.safeParse(name);
+            if (!parsed.success) {
+              setFailure({ fields: { name: "Enter a name" }, message: undefined });
+              return;
+            }
+            rename.mutate(parsed.data);
+          }}
+        >
+          <Field
+            label={`Name of ${stage.name}`}
+            name="name"
+            value={name}
+            onChange={setName}
+            error={failure.fields["name"]}
+          />
+          <ErrorMessage message={failure.message} />
+          <div className="actions">
+            <button type="submit" disabled={rename.isPending}>
+              Save
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setRenaming(false);
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      </li>
+    );
+  }
+
+  return (
+    <li>
+      <span>{stage.name}</span>{" "}
+      <span className="actions">
+        <button
+          type="button"
+          className="secondary"
+          aria-label={`Move ${stage.name} up`}
+          disabled={busy || stage.position === 1}
+          onClick={() => {
+            onMove(stage.position - 1);
+          }}
+        >
+          ↑
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          aria-label={`Move ${stage.name} down`}
+          disabled={busy || last}
+          onClick={() => {
+            onMove(stage.position + 1);
+          }}
+        >
+          ↓
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          aria-label={`Rename ${stage.name}`}
+          onClick={() => {
+            setName(stage.name);
+            setFailure(NO_FAILURE);
+            setRenaming(true);
+          }}
+        >
+          Rename
+        </button>
+        {/* There is always at least one Stage. */}
+        {only ? null : (
+          <button
+            type="button"
+            className="danger"
+            aria-label={`Remove ${stage.name}`}
+            disabled={busy}
+            onClick={onRemove}
+          >
+            Remove
+          </button>
+        )}
+      </span>
+    </li>
+  );
+}
+
+function AddStageForm({ onAdded }: { onAdded: () => Promise<void> }): ReactElement {
+  const [name, setName] = useState("");
+  const [failure, setFailure] = useState(NO_FAILURE);
+  const add = useMutation({
+    mutationFn: api.addStage,
+    onSuccess: async () => {
+      setName("");
+      await onAdded();
+    },
+    onError: (error) => {
+      setFailure(toFailure(error));
+    },
+  });
+  return (
+    <form
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        const parsed = stageCreateSchema.safeParse({ name });
+        if (!parsed.success) {
+          setFailure({ fields: { name: "Enter a name" }, message: undefined });
+          return;
+        }
+        setFailure(NO_FAILURE);
+        add.mutate(parsed.data);
+      }}
+    >
+      <Field
+        label="New Stage"
+        name="name"
+        value={name}
+        onChange={setName}
+        error={failure.fields["name"]}
+      />
+      <ErrorMessage message={failure.message} />
+      <div className="actions">
+        <button type="submit" disabled={add.isPending}>
+          Add stage
+        </button>
+      </div>
+    </form>
+  );
+}
+
+// ---------- The one-time period ----------
+
+function PeriodSection(): ReactElement {
+  const period = useQuery({
+    queryKey: PERIOD,
+    queryFn: ({ signal }) => api.oneTimePeriod(signal),
+  });
+  return (
+    <Section title="One-time Contracts">
+      <p className="muted">
+        How long a one-time Contract counts as running after it starts. Changing it moves no
+        existing Contract.
+      </p>
+      <ErrorMessage message={period.isError ? "Could not load the period." : undefined} />
+      {period.data === undefined ? null : <PeriodForm months={period.data.months} />}
+    </Section>
+  );
+}
+
+function PeriodForm({ months: loaded }: { months: number }): ReactElement {
+  const queryClient = useQueryClient();
+  const [months, setMonths] = useState(String(loaded));
+  const [failure, setFailure] = useState(NO_FAILURE);
+  const [saved, setSaved] = useState(false);
+  const save = useMutation({
+    mutationFn: api.setOneTimePeriod,
+    onSuccess: async (period) => {
+      queryClient.setQueryData(PERIOD, period);
+      setSaved(true);
+      await queryClient.invalidateQueries({ queryKey: PERIOD });
+    },
+    onError: (error) => {
+      setFailure(toFailure(error));
+    },
+  });
+  return (
+    <form
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        setSaved(false);
+        const parsed = /^\d+$/.test(months.trim())
+          ? oneTimePeriodSchema.safeParse({ months: Number(months) })
+          : undefined;
+        if (parsed?.success !== true) {
+          setFailure({
+            fields: { months: "Enter whole months from 1 to 120" },
+            message: undefined,
+          });
+          return;
+        }
+        setFailure(NO_FAILURE);
+        save.mutate(parsed.data);
+      }}
+    >
+      <Field
+        label="One-time period (months)"
+        name="months"
+        value={months}
+        onChange={setMonths}
+        error={failure.fields["months"]}
+      />
+      <ErrorMessage message={failure.message} />
+      <div className="actions">
+        <button type="submit" disabled={save.isPending}>
+          Save period
+        </button>
+        {saved ? <span role="status">Saved.</span> : null}
+      </div>
+    </form>
+  );
+}

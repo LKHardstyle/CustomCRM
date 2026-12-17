@@ -103,7 +103,9 @@ export async function updateProduct(
     const changes = {
       ...(name === undefined || name === before.name ? {} : { name }),
       ...(price === undefined || price === before.price ? {} : { price }),
-      ...(retired === undefined || before.retired_at !== null ? {} : { retired_at: sql<Date>`now()` }),
+      ...(retired === undefined || before.retired_at !== null
+        ? {}
+        : { retired_at: sql<Date>`now()` }),
     };
     if (Object.keys(changes).length === 0) return toProduct(before);
 
