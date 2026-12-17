@@ -7,6 +7,8 @@ import {
   type ArchivedInteraction,
   type Company,
   type ContactPerson,
+  type Deal,
+  type DealPage,
   type FollowUp,
   type FollowUpPage,
   type HistoryEntry,
@@ -38,6 +40,7 @@ const COMPANY: Company = {
   contactPersonCount: 1,
   owners: [],
   relationships: [],
+  relationshipsSetByHand: [],
   createdAt: "2026-12-06T10:00:00.000Z",
   updatedAt: "2026-12-06T10:00:00.000Z",
   version: 1,
@@ -755,6 +758,7 @@ describe("History", () => {
     alongWithCompany: null,
     note: null,
     contactPersons: [],
+    cause: null,
     ...overrides,
   });
 
@@ -1500,6 +1504,7 @@ describe("Interactions", () => {
                 alongWithCompany: null,
                 note: null,
                 contactPersons: [],
+                cause: null,
               },
             ],
             total: 1,
@@ -1972,6 +1977,7 @@ describe("Archived view", () => {
               alongWithCompany: null,
               note: "Closed down in November.",
               contactPersons: [],
+              cause: null,
             },
           ],
           total: 1,
@@ -2178,6 +2184,7 @@ describe("Archived view", () => {
                 alongWithCompany: null,
                 note: "Logged against the wrong Company.",
                 contactPersons: [],
+                cause: null,
               },
             ],
             total: 1,
@@ -2316,6 +2323,7 @@ describe("Archived view", () => {
                 alongWithCompany: null,
                 note: "Planned by mistake.",
                 contactPersons: [],
+                cause: null,
               },
             ],
             total: 1,
@@ -3162,6 +3170,7 @@ describe("Follow-ups", () => {
               note: null,
               alongWithCompany: null,
               contactPersons: [],
+              cause: null,
             },
           ],
         } satisfies HistoryPage),
@@ -3234,6 +3243,295 @@ describe("Follow-ups", () => {
       expect(within(item).getByRole("button", { name: "Edit" })).toBeDefined();
       expect(within(item).queryByRole("button", { name: "Archive" })).toBeNull();
     });
+  });
+});
+
+describe("Deals", () => {
+  const BEN = { id: "77777777-7777-4777-8777-777777777777", displayName: "Ben Bauer" };
+  const LICENCE = { id: "99999999-9999-4999-8999-999999999991", name: "Licence", price: 49_900 };
+  const SUPPORT = {
+    id: "99999999-9999-4999-8999-999999999992",
+    name: "Support plan",
+    price: 12_000,
+  };
+  const STAGES: Stage[] = [
+    { id: "88888888-8888-4888-8888-888888888881", name: "Qualified", position: 1, version: 1 },
+    { id: "88888888-8888-4888-8888-888888888882", name: "Proposal", position: 2, version: 1 },
+  ];
+  const ada = { id: ADA.id, displayName: ADA.displayName, deactivated: false };
+
+  const deal = (overrides: Partial<Deal>): Deal => ({
+    id: crypto.randomUUID(),
+    company: { id: COMPANY.id, name: COMPANY.name },
+    title: "Licences for 2027",
+    users: [ada],
+    expectedCloseDate: "2027-01-31",
+    state: "open",
+    stage: { id: STAGES[0]?.id ?? "", name: "Qualified", position: 1 },
+    lines: [
+      {
+        product: { id: LICENCE.id, name: "Licence", retired: false },
+        quantity: 2,
+        price: 49_900,
+        amount: 99_800,
+      },
+    ],
+    discount: null,
+    currency: "EUR",
+    subtotal: 99_800,
+    discountAmount: 0,
+    total: 99_800,
+    createdBy: ada,
+    createdAt: "2026-12-02T09:05:00.000Z",
+    updatedAt: "2026-12-02T09:05:00.000Z",
+    version: 1,
+    ...overrides,
+  });
+
+  function mockCompany(deals: Deal[], handlers: Record<string, Handler> = {}): void {
+    mockApi({
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [CONTACT_PERSON], total: 1 }),
+      [`GET /api/companies/${COMPANY.id}/deals`]: () =>
+        Response.json({ items: deals, total: deals.length } satisfies DealPage),
+      "GET /api/products": () =>
+        Response.json({
+          currency: "EUR",
+          items: [LICENCE, SUPPORT].map((p) => ({ ...p, retired: false, version: 1 })),
+        }),
+      "GET /api/stages": () => Response.json({ items: STAGES }),
+      "GET /api/users": () => Response.json({ items: [ada, { ...BEN, deactivated: false }] }),
+      ...handlers,
+    });
+  }
+
+  /** Opens the Company's Deals tab. */
+  async function dealsTab(): Promise<void> {
+    renderAt(`/companies/${COMPANY.id}`);
+    await userEvent.setup().click(await screen.findByRole("tab", { name: "Deals" }));
+  }
+
+  /** The listed Deal whose title this is. */
+  const listed = async (title: string): Promise<HTMLElement> => {
+    const heading = await screen.findByRole("heading", { name: title });
+    const item = heading.closest("li");
+    if (item === null) throw new Error(`${title} is not listed`);
+    return item;
+  };
+
+  it("lists a Company's Deals with their Stage, expected close date, Users and total", async () => {
+    mockCompany([
+      deal({
+        title: "Support",
+        users: [ada, { ...BEN, deactivated: true }],
+        stage: { id: STAGES[1]?.id ?? "", name: "Proposal", position: 2 },
+        expectedCloseDate: "2027-03-01",
+        discount: { kind: "percent", value: 10 },
+        subtotal: 12_000,
+        discountAmount: 1_200,
+        total: 10_800,
+      }),
+    ]);
+    await dealsTab();
+
+    const item = await listed("Support");
+    expect(item.textContent).toContain("Proposal");
+    expect(item.textContent).toContain("closes 1 Mar 2027");
+    expect(item.textContent).toContain("Ada Lovelace, Ben Bauer (no longer has access)");
+    expect(within(item).getByText("€108.00")).toBeDefined();
+  });
+
+  it("says when a Company has no Deals", async () => {
+    mockCompany([]);
+    await dealsTab();
+    expect(await screen.findByText("No Deals yet.")).toBeDefined();
+  });
+
+  it("opens a Deal with lines and a Discount, showing the total as the User types", async () => {
+    mockCompany([], {
+      [`POST /api/companies/${COMPANY.id}/deals`]: () => Response.json(deal({}), { status: 201 }),
+    });
+    await dealsTab();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Open deal" }));
+    const dialog = screen.getByRole("dialog", { name: "Open deal" });
+
+    // The browser checks what it can before sending.
+    await user.click(within(dialog).getByRole("button", { name: "Open deal" }));
+    expect(within(dialog).getByText("Give the Deal a title.")).toBeDefined();
+    expect(within(dialog).getByText("Choose the day it is expected to close.")).toBeDefined();
+    expect(within(dialog).getByText("Choose a Product.")).toBeDefined();
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+
+    await user.type(within(dialog).getByLabelText("Title *"), "  Licences and support ");
+    fireEvent.change(within(dialog).getByLabelText("Expected close date *"), {
+      target: { value: "2027-01-31" },
+    });
+    // The first Stage and the signed-in User to start with.
+    expect(within(dialog).getByLabelText<HTMLSelectElement>("Stage").value).toBe(STAGES[0]?.id);
+    const users = within(dialog).getByRole("group", { name: "Users it is for *" });
+    expect(await within(users).findByRole("checkbox", { name: "Ada Lovelace" })).toHaveProperty(
+      "checked",
+      true,
+    );
+
+    await within(dialog).findByRole("option", { name: "Licence (€499.00)" });
+    await user.selectOptions(within(dialog).getByLabelText("Product 1"), "Licence (€499.00)");
+    await user.clear(within(dialog).getByLabelText("Quantity 1"));
+    await user.type(within(dialog).getByLabelText("Quantity 1"), "2,5");
+    await user.click(within(dialog).getByRole("button", { name: "Add line" }));
+    await user.selectOptions(within(dialog).getByLabelText("Product 2"), "Support plan (€120.00)");
+    // 49,900 × 2.5 = 124,750 and 12,000 × 1: 136,750 in all.
+    const totals = within(dialog).getByRole("group", { name: "Total" });
+    expect(totals.textContent).toContain("Subtotal€1,367.50");
+
+    await user.selectOptions(within(dialog).getByLabelText("Discount"), "Percentage");
+    await user.type(within(dialog).getByLabelText("Discount %"), "12.5");
+    // 12.5% of 136,750 is 17,093.75, rounded half up to 17,094.
+    expect(totals.textContent).toContain("Discount−€170.94");
+    expect(totals.textContent).toContain("Total€1,196.56");
+
+    await user.selectOptions(within(dialog).getByLabelText("Discount"), "Amount");
+    await user.type(within(dialog).getByLabelText("Discount amount"), "2000");
+    // Never below zero.
+    expect(totals.textContent).toContain("Discount−€1,367.50");
+    expect(totals.textContent).toContain("Total€0.00");
+    await user.clear(within(dialog).getByLabelText("Discount amount"));
+    await user.type(within(dialog).getByLabelText("Discount amount"), "100");
+    expect(totals.textContent).toContain("Total€1,267.50");
+
+    await user.click(within(dialog).getByRole("button", { name: "Open deal" }));
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+      title: "Licences and support",
+      expectedCloseDate: "2027-01-31",
+      stageId: STAGES[0]?.id,
+      userIds: [ADA.id],
+      lines: [
+        { productId: LICENCE.id, quantity: 2.5 },
+        { productId: SUPPORT.id, quantity: 1 },
+      ],
+      discount: { kind: "amount", value: 10_000 },
+    });
+  });
+
+  it("shows the API's refusals at their fields", async () => {
+    mockCompany([], {
+      [`POST /api/companies/${COMPANY.id}/deals`]: () =>
+        problem("invalid-request", {
+          errors: [{ path: "/lines/0/productId", message: "Licence has been retired." }],
+        }),
+    });
+    await dealsTab();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Open deal" }));
+    const dialog = screen.getByRole("dialog", { name: "Open deal" });
+    await user.type(within(dialog).getByLabelText("Title *"), "Licences");
+    fireEvent.change(within(dialog).getByLabelText("Expected close date *"), {
+      target: { value: "2027-01-31" },
+    });
+    await within(dialog).findByRole("option", { name: "Licence (€499.00)" });
+    await user.selectOptions(within(dialog).getByLabelText("Product 1"), "Licence (€499.00)");
+    await user.click(within(dialog).getByRole("button", { name: "Open deal" }));
+
+    expect(await within(dialog).findByText("Licence has been retired.")).toBeDefined();
+  });
+
+  it("edits a Deal, keeping a retired Product on it, and moves it to another Stage", async () => {
+    const opened = deal({
+      version: 4,
+      lines: [
+        {
+          product: { id: "99999999-9999-4999-8999-999999999993", name: "Old plan", retired: true },
+          quantity: 1,
+          price: 1_000,
+          amount: 1_000,
+        },
+      ],
+      discount: { kind: "amount", value: 250 },
+      subtotal: 1_000,
+      discountAmount: 250,
+      total: 750,
+    });
+    mockCompany([opened], {
+      [`PATCH /api/deals/${opened.id}`]: () => Response.json(deal({ version: 5 })),
+    });
+    await dealsTab();
+    const user = userEvent.setup();
+    await user.click(
+      within(await listed("Licences for 2027")).getByRole("button", { name: "Edit" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Edit Deal" });
+
+    expect(within(dialog).getByLabelText<HTMLInputElement>("Title *").value).toBe(
+      "Licences for 2027",
+    );
+    expect(within(dialog).getByLabelText<HTMLInputElement>("Discount amount").value).toBe("2.50");
+    const product = within(dialog).getByLabelText<HTMLSelectElement>("Product 1");
+    expect(product.selectedOptions[0]?.textContent).toBe("Old plan (retired, €10.00)");
+    expect(within(dialog).getByRole("group", { name: "Total" }).textContent).toContain(
+      "Total€7.50",
+    );
+
+    await user.selectOptions(within(dialog).getByLabelText("Stage"), "Proposal");
+    await user.clear(within(dialog).getByLabelText("Quantity 1"));
+    await user.type(within(dialog).getByLabelText("Quantity 1"), "3");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await vi.waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({
+      version: 4,
+      title: "Licences for 2027",
+      expectedCloseDate: "2027-01-31",
+      stageId: STAGES[1]?.id,
+      userIds: [ADA.id],
+      lines: [{ productId: "99999999-9999-4999-8999-999999999993", quantity: 3 }],
+      discount: { kind: "amount", value: 250 },
+    });
+  });
+
+  it("shows a Deal's History, with Stages, lines and Discounts in words", async () => {
+    const item = deal({});
+    mockCompany([item], {
+      [`GET /api/deals/${item.id}/history`]: () =>
+        Response.json({
+          startsAt: "2026-12-01T00:00:00.000Z",
+          total: 1,
+          companyNames: {},
+          items: [
+            {
+              id: crypto.randomUUID(),
+              kind: "edited",
+              at: "2026-12-09T10:00:00.000Z",
+              author: { ...BEN, deactivated: false },
+              changes: [
+                { field: "stage", old: "Qualified", new: "Proposal" },
+                { field: "discount", old: "500", new: "12.5%" },
+                { field: "lines", old: "Licence × 2", new: "Licence × 3" },
+              ],
+              note: null,
+              alongWithCompany: null,
+              contactPersons: [],
+              cause: null,
+            },
+          ],
+        } satisfies HistoryPage),
+    });
+    await dealsTab();
+    const user = userEvent.setup();
+    await user.click(
+      within(await listed("Licences for 2027")).getByRole("button", { name: "History" }),
+    );
+
+    const rows = (await screen.findAllByRole("row")).map((row) => row.textContent);
+    expect(rows).toContain("StageQualifiedProposal");
+    expect(rows).toContain("Discount€5.0012.5%");
+    expect(rows).toContain("ProductLicence × 2Licence × 3");
   });
 });
 

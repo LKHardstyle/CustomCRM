@@ -52,6 +52,12 @@ import {
   type FollowUpCreate,
   type FollowUpPage,
   type FollowUpQuery,
+  dealPageSchema,
+  dealSchema,
+  type Deal,
+  type DealCreate,
+  type DealPage,
+  type DealUpdate,
   type FollowUpUpdate,
   type Health,
   type HistoryPage,
@@ -465,6 +471,23 @@ export const api = {
     request(oneTimePeriodSchema, "/settings/one-time-period", { signal }),
   setOneTimePeriod: (body: OneTimePeriod): Promise<OneTimePeriod> =>
     request(oneTimePeriodSchema, "/settings/one-time-period", { method: "PUT", body }),
+
+  openDeal: (companyId: string, body: DealCreate): Promise<Deal> =>
+    request(dealSchema, `/companies/${encodeURIComponent(companyId)}/deals`, {
+      method: "POST",
+      body,
+    }),
+  /** Edits it, or moves it to another Stage. */
+  updateDeal: (id: string, body: DealUpdate): Promise<Deal> =>
+    request(dealSchema, `/deals/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+  companyDeals: (id: string, params: HistoryQuery, signal?: AbortSignal): Promise<DealPage> =>
+    request(dealPageSchema, `/companies/${encodeURIComponent(id)}/deals${query(params)}`, {
+      signal,
+    }),
+  dealHistory: (id: string, params: HistoryQuery, signal?: AbortSignal): Promise<HistoryPage> =>
+    request(historyPageSchema, `/deals/${encodeURIComponent(id)}/history${query(params)}`, {
+      signal,
+    }),
 
   restoreCompany: (id: string, body: CompanyRestore): Promise<Company> =>
     request(companySchema, `/companies/${encodeURIComponent(id)}/restore`, {

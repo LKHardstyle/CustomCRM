@@ -6,6 +6,7 @@ import {
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { api } from "../api.ts";
+import { dealFieldValue } from "../deals.ts";
 import { followUpFieldValue } from "../follow-ups.ts";
 import { interactionFieldValue } from "../interactions.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
@@ -13,7 +14,7 @@ import { relationshipLabel } from "../relationships.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
 
 /** Whose History it is. */
-type RecordKind = "company" | "contact-person" | "interaction" | "follow-up";
+type RecordKind = "company" | "contact-person" | "interaction" | "follow-up" | "deal";
 
 /**
  * How History names and shows each field of each kind of record, as the forms label them. Kept
@@ -23,7 +24,8 @@ const FIELDS: Record<
   RecordKind,
   {
     labels: Readonly<Record<string, string>>;
-    value: (field: string, text: string) => string | undefined;
+    /** `currency`: the one a Deal's amounts are in. */
+    value: (field: string, text: string, currency: string) => string | undefined;
   }
 > = {
   company: {
@@ -81,6 +83,18 @@ const FIELDS: Record<
     },
     value: followUpFieldValue,
   },
+  deal: {
+    // Each User and each line added, removed or changed is a change of its own.
+    labels: {
+      title: "Title",
+      expectedCloseDate: "Expected close date",
+      stage: "Stage",
+      discount: "Discount",
+      users: "User",
+      lines: "Product",
+    },
+    value: dealFieldValue,
+  },
 };
 
 const KIND_LABELS: Record<HistoryKind, string> = {
@@ -95,15 +109,16 @@ const day = new Intl.DateTimeFormat("en-GB", { dateStyle: "long" });
 const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
 /**
- * The History of a Company, a Contact person, an Interaction or a Follow-up, newest first, with
- * older changes on request.
+ * The History of a Company, a Contact person, an Interaction, a Follow-up or a Deal, newest first,
+ * with older changes on request. A Deal's comes with the currency its amounts are in.
  */
 export function HistoryList(
   props:
     | { companyId: string }
     | { contactPersonId: string }
     | { interactionId: string }
-    | { followUpId: string },
+    | { followUpId: string }
+    | { dealId: string; currency: string },
 ): ReactElement {
   const [of, id]: [RecordKind, string] =
     "companyId" in props
@@ -112,7 +127,10 @@ export function HistoryList(
         ? ["contact-person", props.contactPersonId]
         : "interactionId" in props
           ? ["interaction", props.interactionId]
-          : ["follow-up", props.followUpId];
+          : "followUpId" in props
+            ? ["follow-up", props.followUpId]
+            : ["deal", props.dealId];
+  const currency = "currency" in props ? props.currency : "";
   const history = useInfiniteQuery({
     queryKey: ["history", of, id],
     queryFn: ({ pageParam, signal }) => {
@@ -126,6 +144,8 @@ export function HistoryList(
           return api.interactionHistory(id, params, signal);
         case "follow-up":
           return api.followUpHistory(id, params, signal);
+        case "deal":
+          return api.dealHistory(id, params, signal);
       }
     },
     initialPageParam: 0,
@@ -145,7 +165,13 @@ export function HistoryList(
         {pages
           .flatMap((page) => page.items)
           .map((entry) => (
-            <HistoryItem key={entry.id} of={of} entry={entry} companyNames={companyNames} />
+            <HistoryItem
+              key={entry.id}
+              of={of}
+              entry={entry}
+              companyNames={companyNames}
+              currency={currency}
+            />
           ))}
       </ol>
       {history.hasNextPage ? (
@@ -171,10 +197,12 @@ function HistoryItem({
   of,
   entry,
   companyNames,
+  currency,
 }: {
   of: RecordKind;
   entry: HistoryEntry;
   companyNames: Readonly<Record<string, string>>;
+  currency: string;
 }): ReactElement {
   const companyName = (id: string | null): string =>
     id === null ? "–" : (companyNames[id] ?? "an unknown Company");
@@ -182,7 +210,7 @@ function HistoryItem({
     // A Contact person's move, or a restore into another Company.
     if (field === "companyId") return companyName(text);
     if (text === null) return "–";
-    return FIELDS[of].value(field, text) ?? text;
+    return FIELDS[of].value(field, text, currency) ?? text;
   };
 
   // A restore into another Company is one entry: "Restored, into Initech (was Globex)".

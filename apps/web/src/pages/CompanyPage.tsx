@@ -6,6 +6,7 @@ import { api, isApiProblem } from "../api.ts";
 import { ArchiveDialog } from "../components/ArchiveDialog.tsx";
 import { CompanyForm } from "../components/CompanyForm.tsx";
 import { CompanyPicker } from "../components/CompanyPicker.tsx";
+import { DealList } from "../components/DealList.tsx";
 import { ContactPersonForm } from "../components/ContactPersonForm.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
 import { FollowUpList } from "../components/FollowUpList.tsx";
@@ -144,6 +145,10 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
             content: () => (
               <FollowUpList of="company" company={{ id: company.id, name: company.name }} />
             ),
+          },
+          {
+            label: "Deals",
+            content: () => <DealList company={{ id: company.id, name: company.name }} />,
           },
           { label: "History", content: () => <HistoryList companyId={company.id} /> },
         ]}

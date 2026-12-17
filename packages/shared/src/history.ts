@@ -2,7 +2,7 @@ import { z } from "zod";
 import { idSchema } from "./contacts.ts";
 
 /**
- * History: every change made to a Company, Contact person, Interaction or Follow-up, who made it,
+ * History: every change made to a Company, Contact person, Interaction, Follow-up or Deal, who made it,
  * when, and what changed (see GLOSSARY.md). Nobody can change or remove an entry once it is
  * written (ADR 0005).
  */
@@ -35,6 +35,13 @@ export const historyAuthorSchema = z.object({
 });
 export type HistoryAuthor = z.infer<typeof historyAuthorSchema>;
 
+/** The Deal or Contract whose change changed a Company's Relationships. */
+export const historyCauseSchema = z.object({
+  kind: z.enum(["deal", "contract"]),
+  id: idSchema,
+});
+export type HistoryCause = z.infer<typeof historyCauseSchema>;
+
 export const historyEntrySchema = z.object({
   id: idSchema,
   kind: historyKindSchema,
@@ -53,6 +60,11 @@ export const historyEntrySchema = z.object({
   note: z.string().nullable(),
   /** On a Company's archive or restore entry: the Contact persons archived or restored along with it. */
   contactPersons: z.array(z.object({ id: idSchema, firstName: z.string(), lastName: z.string() })),
+  /**
+   * On a Company's entry that changes its Relationships because of a Deal or Contract: that Deal
+   * or Contract. Null on every other entry, and on Relationships set by hand.
+   */
+  cause: historyCauseSchema.nullable(),
 });
 export type HistoryEntry = z.infer<typeof historyEntrySchema>;
 

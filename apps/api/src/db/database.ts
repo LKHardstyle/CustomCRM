@@ -1,4 +1,5 @@
 import type {
+  DealState,
   HistoryChange,
   HistoryKind,
   InteractionDirection,
@@ -52,8 +53,8 @@ export interface ContactPersonsTable {
 }
 
 /**
- * Mirrors migrations/0004_history.sql, 0006_history_notes.sql, 0008_interaction_history.sql and
- * 0013_follow_ups.sql.
+ * Mirrors migrations/0004_history.sql, 0006_history_notes.sql, 0008_interaction_history.sql,
+ * 0013_follow_ups.sql and 0015_deals.sql.
  * Rows are never updated or deleted (ADR 0005). Exactly one of the record ids is set.
  */
 export interface HistoryEntriesTable {
@@ -62,6 +63,7 @@ export interface HistoryEntriesTable {
   contact_person_id: string | null;
   interaction_id: string | null;
   follow_up_id: string | null;
+  deal_id: string | null;
   kind: HistoryKind;
   user_id: string;
   seq: Generated<string>;
@@ -71,6 +73,8 @@ export interface HistoryEntriesTable {
   cascaded_from: string | null;
   /** An Admin's note on an archive or restore; never on a cascaded entry. */
   note: string | null;
+  /** On a Company's entry: the Deal whose change changed its Relationships. */
+  cause_deal_id: string | null;
 }
 
 /** Mirrors migrations/0007_interactions.sql, 0009_unanswered.sql and 0010_archived_interactions.sql. */
@@ -139,11 +143,13 @@ export interface CompanyOwnersTable {
   user_id: string;
 }
 
-/** Mirrors migrations/0012_company_relationships.sql. */
+/** Mirrors migrations/0012_company_relationships.sql and 0015_deals.sql. */
 export interface CompanyRelationshipsTable {
   company_id: string;
   relationship: Relationship;
   exclusive_group: GeneratedAlways<string>;
+  /** Set by hand (true), or following from the Company's Deals and Contracts (false). */
+  set_by_hand: Generated<boolean>;
 }
 
 /** Mirrors migrations/0002_users_sessions.sql. */
@@ -198,8 +204,44 @@ export interface SettingsTable {
   updated_at: Timestamp;
 }
 
+/** Mirrors migrations/0015_deals.sql. */
+export interface DealsTable {
+  id: Generated<string>;
+  company_id: string;
+  title: string;
+  /** A calendar day; read back as `YYYY-MM-DD` text, never as a Date. */
+  expected_close_on: ColumnType<string, string, string>;
+  state: Generated<DealState>;
+  /** Set while open, and only then. */
+  stage_id: string | null;
+  /** numeric(5, 2): read back as text. */
+  discount_percent: ColumnType<string | null, string | null, string | null>;
+  discount_amount: number | null;
+  created_by: string;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+  version: Generated<number>;
+}
+
+export interface DealUsersTable {
+  deal_id: string;
+  user_id: string;
+}
+
+export interface DealLinesTable {
+  deal_id: string;
+  product_id: string;
+  position: number;
+  /** numeric(12, 3): read back as text. */
+  quantity: ColumnType<string, string, string>;
+  price: number;
+}
+
 export interface Database {
   companies: CompaniesTable;
+  deals: DealsTable;
+  deal_lines: DealLinesTable;
+  deal_users: DealUsersTable;
   company_owners: CompanyOwnersTable;
   company_relationships: CompanyRelationshipsTable;
   contact_persons: ContactPersonsTable;
