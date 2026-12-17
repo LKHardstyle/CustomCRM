@@ -22,7 +22,8 @@ export type HistoryRecord =
   | { interactionId: string }
   | { followUpId: string }
   | { dealId: string }
-  | { contractId: string };
+  | { contractId: string }
+  | { supplyId: string };
 
 /** The record's id in each of the History table's record columns: one set, the others null. */
 function recordColumns(record: HistoryRecord): {
@@ -32,6 +33,7 @@ function recordColumns(record: HistoryRecord): {
   follow_up_id: string | null;
   deal_id: string | null;
   contract_id: string | null;
+  supply_id: string | null;
 } {
   return {
     company_id: "companyId" in record ? record.companyId : null,
@@ -40,6 +42,7 @@ function recordColumns(record: HistoryRecord): {
     follow_up_id: "followUpId" in record ? record.followUpId : null,
     deal_id: "dealId" in record ? record.dealId : null,
     contract_id: "contractId" in record ? record.contractId : null,
+    supply_id: "supplyId" in record ? record.supplyId : null,
   };
 }
 
@@ -49,6 +52,7 @@ function historyMigration(record: HistoryRecord): string {
   if ("followUpId" in record) return "0013_follow_ups.sql";
   if ("dealId" in record) return "0015_deals.sql";
   if ("contractId" in record) return "0016_contracts.sql";
+  if ("supplyId" in record) return "0023_supply_tidying.sql";
   return "0004_history.sql";
 }
 
@@ -143,6 +147,7 @@ export async function readHistory(
     if ("interactionId" in record) return eb("h.interaction_id", "=", record.interactionId);
     if ("followUpId" in record) return eb("h.follow_up_id", "=", record.followUpId);
     if ("dealId" in record) return eb("h.deal_id", "=", record.dealId);
+    if ("supplyId" in record) return eb("h.supply_id", "=", record.supplyId);
     return eb("h.contract_id", "=", record.contractId);
   });
 

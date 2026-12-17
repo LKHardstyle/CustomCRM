@@ -1,4 +1,6 @@
 import {
+  historyPageSchema,
+  historyQuerySchema,
   idParamsSchema,
   oneTimePeriodSchema,
   productCreateSchema,
@@ -137,7 +139,8 @@ export function catalogueRoutes(db: Db, currency: string): FastifyPluginCallback
         reply.code(201).send(await supplies.addSupply(db, request.body, actor(request))),
     );
 
-    // Adds other names (Owners of any Company and Admins).
+    // Adds other names (Owners of any Company and Admins); renames it, removes other names and
+    // changes its unit (Admins). The repository checks, refusing others with 403.
     app.patch(
       "/supplies/:id",
       {
@@ -148,7 +151,20 @@ export function catalogueRoutes(db: Db, currency: string): FastifyPluginCallback
           response: { 200: supplySchema },
         },
       },
-      (request) => supplies.addSupplyNames(db, request.params.id, request.body, actor(request)),
+      (request) => supplies.updateSupply(db, request.params.id, request.body, actor(request)),
+    );
+
+    app.get(
+      "/supplies/:id/history",
+      {
+        config: member("not-found"),
+        schema: {
+          params: idParamsSchema,
+          querystring: historyQuerySchema,
+          response: { 200: historyPageSchema },
+        },
+      },
+      (request) => supplies.supplyHistory(db, request.params.id, request.query),
     );
 
     done();
