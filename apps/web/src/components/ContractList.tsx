@@ -17,7 +17,14 @@ import { noteBody } from "./NoteField.tsx";
  * A Company's Contracts, running and ended, newest start date first. Its Owners and Admins enter
  * and edit them (the same rule the API enforces, ADR 0006); everyone else reads them.
  */
-export function ContractList({ company }: { company: { id: string; name: string } }): ReactElement {
+export function ContractList({
+  company,
+  shown,
+}: {
+  company: { id: string; name: string };
+  /** The Contract a link pointed to, which is marked. */
+  shown?: string | undefined;
+}): ReactElement {
   const [entering, setEntering] = useState(false);
   const mayChange = useMayArchiveAt(company.id);
   const contracts = useInfiniteQuery({
@@ -72,6 +79,7 @@ export function ContractList({ company }: { company: { id: string; name: string 
                     contract={contract}
                     company={company}
                     mayChange={mayChange}
+                    shown={contract.id === shown}
                   />
                 ))}
             </ol>
@@ -130,17 +138,20 @@ function useArchive(contract: Contract, onArchived: () => void) {
 
 /**
  * One Contract: its term and start date, whether it runs, until when, its lines and what it is
- * worth. One that hasn't ended can be edited by those who may, and any of them archived. Its
- * History is shown on request.
+ * worth, and the Deal it was won from. One that hasn't ended can be edited by those who may, and
+ * any of them archived. Its History, and that Deal's, are shown on request.
  */
 function ContractItem({
   contract,
   company,
   mayChange,
+  shown,
 }: {
   contract: Contract;
   company: { id: string; name: string };
   mayChange: boolean;
+  /** Whether a link pointed to it. */
+  shown: boolean;
 }): ReactElement {
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
@@ -148,10 +159,12 @@ function ContractItem({
     setArchiving(false);
   });
   const [showHistory, setShowHistory] = useState(false);
+  const [showDealHistory, setShowDealHistory] = useState(false);
   const historyId = useId();
+  const dealHistoryId = useId();
 
   return (
-    <li className="card">
+    <li className="card" aria-current={shown ? "true" : undefined}>
       <h3>{contractHeading(contract)}</h3>
       <p>
         {status(contract)}
@@ -162,6 +175,7 @@ function ContractItem({
           </>
         )}
       </p>
+      {contract.deal === null ? null : <p>Won from the Deal {contract.deal.title}</p>}
       {contract.lines.length === 0 ? null : (
         <p>
           {contract.lines
@@ -207,6 +221,19 @@ function ContractItem({
         >
           History
         </button>
+        {contract.deal === null ? null : (
+          <button
+            type="button"
+            className="secondary"
+            aria-expanded={showDealHistory}
+            aria-controls={dealHistoryId}
+            onClick={() => {
+              setShowDealHistory((shown) => !shown);
+            }}
+          >
+            Deal history
+          </button>
+        )}
       </div>
       {editing ? (
         <ContractDialog
@@ -236,6 +263,13 @@ function ContractItem({
       <div id={historyId}>
         {showHistory ? <HistoryList contractId={contract.id} currency={contract.currency} /> : null}
       </div>
+      {contract.deal === null ? null : (
+        <div id={dealHistoryId}>
+          {showDealHistory ? (
+            <HistoryList dealId={contract.deal.id} currency={contract.currency} />
+          ) : null}
+        </div>
+      )}
     </li>
   );
 }

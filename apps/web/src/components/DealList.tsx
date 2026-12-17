@@ -14,9 +14,19 @@ import { HistoryList } from "./HistoryList.tsx";
 import { userName } from "./InteractionDialog.tsx";
 import { LoseDealDialog } from "./LoseDealDialog.tsx";
 import { noteBody } from "./NoteField.tsx";
+import { WinDealDialog } from "./WinDealDialog.tsx";
 
-/** A Company's Deals, newest first, with a button to open one. */
-export function DealList({ company }: { company: { id: string; name: string } }): ReactElement {
+/**
+ * A Company's Deals, newest first, with a button to open one. `shown` is the Deal a link pointed
+ * to, which is marked.
+ */
+export function DealList({
+  company,
+  shown,
+}: {
+  company: { id: string; name: string };
+  shown?: string | undefined;
+}): ReactElement {
   const [opening, setOpening] = useState(false);
   const deals = useInfiniteQuery({
     queryKey: ["deals", "company", company.id],
@@ -58,7 +68,7 @@ export function DealList({ company }: { company: { id: string; name: string } })
               {deals.data.pages
                 .flatMap((page) => page.items)
                 .map((deal) => (
-                  <DealItem key={deal.id} deal={deal} company={company} />
+                  <DealItem key={deal.id} deal={deal} company={company} shown={deal.id === shown} />
                 ))}
             </ol>
           )}
@@ -109,18 +119,22 @@ function useArchive(deal: Deal, onArchived: () => void) {
 
 /**
  * One Deal: its title, where it stands, when it is expected to close, who it is for and what it
- * is worth. An open one can be edited, and lost by the Company's Owners and Admins; a won or lost
- * one says who decided it and when. The Owners and Admins archive any of them. Its History is
- * shown on request.
+ * is worth. An open one can be edited, and won or lost by the Company's Owners and Admins; a won
+ * or lost one says who decided it and when. The Owners and Admins archive any of them. Its History
+ * is shown on request.
  */
 function DealItem({
   deal,
   company,
+  shown,
 }: {
   deal: Deal;
   company: { id: string; name: string };
+  /** Whether a link pointed to it. */
+  shown: boolean;
 }): ReactElement {
   const [editing, setEditing] = useState(false);
+  const [winning, setWinning] = useState(false);
   const [losing, setLosing] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const archive = useArchive(deal, () => {
@@ -132,7 +146,7 @@ function DealItem({
   const open = deal.state === "open";
 
   return (
-    <li className="card">
+    <li className="card" aria-current={shown ? "true" : undefined}>
       <h3>{deal.title}</h3>
       <p>
         {dealStanding(deal)} · closes{" "}
@@ -156,15 +170,26 @@ function DealItem({
           </button>
         ) : null}
         {open && mayDecide ? (
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              setLosing(true);
-            }}
-          >
-            Lose
-          </button>
+          <>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setWinning(true);
+              }}
+            >
+              Win
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                setLosing(true);
+              }}
+            >
+              Lose
+            </button>
+          </>
         ) : null}
         {mayDecide ? (
           <button
@@ -196,6 +221,14 @@ function DealItem({
           editing={deal}
           onClose={() => {
             setEditing(false);
+          }}
+        />
+      ) : null}
+      {winning ? (
+        <WinDealDialog
+          deal={deal}
+          onClose={() => {
+            setWinning(false);
           }}
         />
       ) : null}

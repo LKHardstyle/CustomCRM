@@ -1,13 +1,23 @@
 import { useId, useState, type ReactElement, type ReactNode } from "react";
 
-/** Tabs for the parts of a record's page, such as its details and its History. */
+/**
+ * Tabs for the parts of a record's page, such as its details and its History. `initial` is the
+ * label of the tab selected first; the first tab otherwise.
+ */
 export function Tabs({
   tabs,
+  initial,
 }: {
   tabs: { label: string; content: () => ReactNode }[];
+  initial?: string | undefined;
 }): ReactElement {
   const id = useId();
-  const [selected, setSelected] = useState(0);
+  const [selected, setSelected] = useState(() =>
+    Math.max(
+      0,
+      tabs.findIndex((tab) => tab.label === initial),
+    ),
+  );
   const current = tabs[selected];
 
   return (

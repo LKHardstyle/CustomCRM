@@ -176,6 +176,20 @@ describe.runIf(url)("Archiving and restoring Deals", () => {
       expect(back).toMatchObject({ state: "lost", version: 4 });
     });
 
+    it("archives and restores a won Deal, which stays won, and leaves its Contract counting", async () => {
+      const globex = await t.createCompany();
+      const theDeal = await openDeal(globex.id);
+      await as(ADMIN);
+      const win = await call("POST", `/deals/${theDeal.id}/win`, { version: 1, term: "ongoing" });
+      expect(win.statusCode).toBe(200);
+      expect((await company(globex.id)).relationships).toEqual(["customer"]);
+
+      await archived(theDeal.id, { version: 2 });
+      expect((await company(globex.id)).relationships).toEqual(["customer"]);
+      const back = await restored(theDeal.id, { version: 3 });
+      expect(back).toMatchObject({ state: "won", version: 4 });
+    });
+
     it("makes a Prospect whose only open Deal it was have no sales Relationship, and restoring it makes it a Prospect again, naming the Deal", async () => {
       const globex = await t.createCompany();
       const theDeal = await openDeal(globex.id);

@@ -5,7 +5,7 @@ import {
   type HistoryChange,
   type Relationship,
 } from "@customcrm/shared";
-import type { ExpressionBuilder, Transaction } from "kysely";
+import type { ExpressionBuilder, ExpressionWrapper, SqlBool, Transaction } from "kysely";
 import type { Database, Db } from "../db/database.ts";
 import { recordChange } from "../history/history.ts";
 
@@ -103,7 +103,9 @@ export async function changeRelationships(
  * archived along with its Company counts as it did before (`archived_along_with_company` is null
  * while it is active, true along with its Company, false on its own).
  */
-function counts(eb: ExpressionBuilder<Database, "deals" | "contracts">) {
+export function counts(
+  eb: ExpressionBuilder<Database, "deals" | "contracts">,
+): ExpressionWrapper<Database, "deals" | "contracts", SqlBool> {
   return eb.or([eb("archived_at", "is", null), eb("archived_along_with_company", "=", true)]);
 }
 
@@ -132,14 +134,15 @@ const GROUPS = {
  * that two recomputes for one Company run one after the other.
  *
  * @param cause The Deal or Contract whose change is the reason to recompute.
- * @param userId The User who made that change.
+ * @param userId The User who made that change, or null for the CRM itself: the expiry sweep, when
+ *   only time has passed.
  * @param today The server's today (`YYYY-MM-DD`), which decides what is running.
  */
 export async function recomputeRelationships(
   trx: Transaction<Database>,
   companyId: string,
   cause: HistoryCause,
-  userId: string,
+  userId: string | null,
   today: string,
 ): Promise<HistoryChange[]> {
   const deals = await trx

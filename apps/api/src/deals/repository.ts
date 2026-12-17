@@ -13,6 +13,7 @@ import {
   type DealPipelineQueryData,
   type DealQueryData,
   type DealUpdateData,
+  type DealWinData,
   type HistoryChange,
   type HistoryPage,
   type HistoryQueryData,
@@ -32,6 +33,7 @@ import {
 } from "../catalogue/product-lines.ts";
 import { hasAdminPowers, readerHasAdminPowersAt, requireAdminPowers } from "../contacts/owners.ts";
 import { userErrors } from "../contacts/people.ts";
+import { createSalesContract } from "../contracts/repository.ts";
 import { recomputeRelationships } from "../contacts/relationships.ts";
 import type { Database, Db } from "../db/database.ts";
 import { serverToday } from "../today.ts";
@@ -250,43 +252,8 @@ export async function loseDeal(
   currency: string,
 ): Promise<Deal> {
   return db.transaction().execute(async (trx) => {
-    // The Company `for update`, as every recompute of its Relationships locks it.
-    const company = await trx
-      .selectFrom("companies")
-      .select("id")
-      .where("id", "=", (eb) => eb.selectFrom("deals").select("company_id").where("id", "=", id))
-      .where("archived_at", "is", null)
-      .forUpdate()
-      .executeTakeFirst();
-    if (company === undefined) throw notFound("The Deal");
-    const current = await trx
-      .selectFrom("deals")
-      .select(["version", "state"])
-      .where("id", "=", id)
-      .where("archived_at", "is", null)
-      .forUpdate()
-      .executeTakeFirst();
-    const before = await findDeal(trx, id, currency);
-    if (current === undefined || before === undefined) throw notFound("The Deal");
-    if (!(await mayDecide(trx, company.id, actor))) throw cannotDecideDeal();
-    if (current.state !== "open") throw dealDecided(current.state);
-    if (current.version !== version) throw staleVersion();
-
-    await trx
-      .updateTable("deals")
-      .set({
-        state: "lost",
-        stage_id: null,
-        decided_by: actor.id,
-        decided_at: now,
-        version: sql`version + 1`,
-        updated_at: sql`now()`,
-      })
-      .where("id", "=", id)
-      .execute();
-
-    const after = await findDeal(trx, id, currency);
-    if (after === undefined) throw new Error("The lost Deal could not be read back");
+    const { company, before } = await lockForDecision(trx, id, version, actor, currency);
+    const after = await decide(trx, id, "lost", actor, now, currency);
     await recordChange(trx, {
       record: { dealId: id },
       kind: "edited",
@@ -296,6 +263,120 @@ export async function loseDeal(
     await recomputeRelationships(trx, company.id, { kind: "deal", id }, actor.id, serverToday(now));
     return after;
   });
+}
+
+/**
+ * Wins an open Deal as a whole: 404 if there is no such Deal at an active Company, 403 unless the
+ * actor is an Admin or one of the Company's current Owners, 409 (`deal-decided`) if it was already
+ * won or lost, 409 (`stale-version`) if it is no longer at the version the client loaded, and 400
+ * if it has no lines. It leaves its Stage and records who won it and when; a sales Contract is
+ * created with its lines, their prices and its Discount, linked to it, of the term asked for and
+ * starting on the day asked for (today by default); and the Company's Relationships are
+ * recomputed with the Deal as their cause.
+ */
+export async function winDeal(
+  db: Db,
+  id: string,
+  input: DealWinData,
+  actor: Actor,
+  now: Date,
+  currency: string,
+): Promise<Deal> {
+  const today = serverToday(now);
+  return db.transaction().execute(async (trx) => {
+    const { company, before } = await lockForDecision(trx, id, input.version, actor, currency);
+    if (before.lines.length === 0) {
+      throw invalidRequest(400, [
+        { path: "/lines", message: "A Deal with no lines can't be won; add what was sold." },
+      ]);
+    }
+
+    const after = await decide(trx, id, "won", actor, now, currency);
+    await recordChange(trx, {
+      record: { dealId: id },
+      kind: "edited",
+      userId: actor.id,
+      changes: [{ field: "state", old: "open", new: "won" }, ...dealChanges(before, after)],
+    });
+    await createSalesContract(trx, {
+      companyId: company.id,
+      term: input.term,
+      startDate: input.startDate ?? today,
+      lines: before.lines.map((line) => ({
+        productId: line.product.id,
+        quantity: line.quantity,
+        price: line.price,
+      })),
+      discount: before.discount,
+      dealId: id,
+      createdBy: actor.id,
+      currency,
+      today,
+    });
+    await recomputeRelationships(trx, company.id, { kind: "deal", id }, actor.id, today);
+    return after;
+  });
+}
+
+/**
+ * Locks a Deal's Company `for update`, as every recompute of its Relationships locks it, and then
+ * the Deal, and checks that the actor may decide it and that it is open and at this version (404,
+ * 403, 409 in that order). Returns the Company and the Deal as it is.
+ */
+async function lockForDecision(
+  trx: Transaction<Database>,
+  id: string,
+  version: number,
+  actor: Actor,
+  currency: string,
+): Promise<{ company: { id: string }; before: Deal }> {
+  const company = await trx
+    .selectFrom("companies")
+    .select("id")
+    .where("id", "=", (eb) => eb.selectFrom("deals").select("company_id").where("id", "=", id))
+    .where("archived_at", "is", null)
+    .forUpdate()
+    .executeTakeFirst();
+  if (company === undefined) throw notFound("The Deal");
+  const current = await trx
+    .selectFrom("deals")
+    .select(["version", "state"])
+    .where("id", "=", id)
+    .where("archived_at", "is", null)
+    .forUpdate()
+    .executeTakeFirst();
+  const before = await findDeal(trx, id, currency);
+  if (current === undefined || before === undefined) throw notFound("The Deal");
+  if (!(await mayDecide(trx, company.id, actor))) throw cannotDecideDeal();
+  if (current.state !== "open") throw dealDecided(current.state);
+  if (current.version !== version) throw staleVersion();
+  return { company, before };
+}
+
+/** Marks an open Deal won or lost by the actor now, out of its Stage, and reads it back. */
+async function decide(
+  trx: Transaction<Database>,
+  id: string,
+  state: "won" | "lost",
+  actor: Actor,
+  now: Date,
+  currency: string,
+): Promise<Deal> {
+  await trx
+    .updateTable("deals")
+    .set({
+      state,
+      stage_id: null,
+      decided_by: actor.id,
+      decided_at: now,
+      version: sql`version + 1`,
+      updated_at: sql`now()`,
+    })
+    .where("id", "=", id)
+    .execute();
+  const after = await findDeal(trx, id, currency);
+  if (after === undefined) throw new Error(`The ${state} Deal could not be read back`);
+  return after;
 }
 
 /**

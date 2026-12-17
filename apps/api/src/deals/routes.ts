@@ -10,6 +10,7 @@ import {
   dealQuerySchema,
   dealSchema,
   dealUpdateSchema,
+  dealWinSchema,
   historyPageSchema,
   historyQuerySchema,
   idParamsSchema,
@@ -22,8 +23,8 @@ import { serverToday } from "../today.ts";
 import * as repo from "./repository.ts";
 
 /**
- * Deals: any User opens, reads and edits them; the Company's Owners and Admins lose, archive and
- * restore them.
+ * Deals: any User opens, reads and edits them; the Company's Owners and Admins win, lose, archive
+ * and restore them.
  *
  * @param currency The one currency the CRM uses (ISO 4217); every amount is in its minor unit.
  * @param clock The server's clock: when a Deal was won or lost, and the today that decides which
@@ -90,6 +91,16 @@ export function dealsRoutes(db: Db, currency: string, clock: () => Date): Fastif
         schema: { params: idParamsSchema, body: dealUpdateSchema, response: { 200: dealSchema } },
       },
       (request) => repo.updateDeal(db, request.params.id, request.body, userId(request), currency),
+    );
+
+    app.post(
+      "/deals/:id/win",
+      {
+        config: member("not-found", "cannot-decide-deal", "deal-decided", "stale-version"),
+        schema: { params: idParamsSchema, body: dealWinSchema, response: { 200: dealSchema } },
+      },
+      (request) =>
+        repo.winDeal(db, request.params.id, request.body, actor(request), clock(), currency),
     );
 
     app.post(

@@ -76,7 +76,8 @@ export async function recordChange(
   entry: {
     record: HistoryRecord;
     kind: HistoryKind;
-    userId: string;
+    /** The User who made the change, or null for the CRM itself (only the expiry sweep). */
+    userId: string | null;
     changes: HistoryChange[];
     cascadedFrom?: string;
     /** An Admin's note on an archive or restore. A cascaded entry shows its parent's instead. */
@@ -147,7 +148,8 @@ export async function readHistory(
 
   const [rows, count, started] = await Promise.all([
     base
-      .innerJoin("users as u", "u.id", "h.user_id")
+      // The CRM itself writes entries with no User.
+      .leftJoin("users as u", "u.id", "h.user_id")
       .leftJoin("history_entries as parent", "parent.id", "h.cascaded_from")
       .select([
         "h.id",
@@ -199,11 +201,14 @@ export async function readHistory(
     id: row.id,
     kind: row.kind,
     at: row.at.toISOString(),
-    author: {
-      id: row.author_id,
-      displayName: row.author_name,
-      deactivated: row.author_deactivated_at !== null,
-    },
+    author:
+      row.author_id === null || row.author_name === null
+        ? null
+        : {
+            id: row.author_id,
+            displayName: row.author_name,
+            deactivated: row.author_deactivated_at !== null,
+          },
     changes: row.changes,
     note: row.note,
     alongWithCompany:
@@ -226,6 +231,37 @@ export async function readHistory(
     items,
     total: count.total,
     companyNames: await companyNames(db, mentionedCompanies(items)),
+    causes: await causes(db, items),
+  };
+}
+
+/** What names each Deal and Contract these entries give as their cause, archived or not. */
+async function causes(db: Db, items: HistoryEntry[]): Promise<HistoryPage["causes"]> {
+  const ids = (kind: "deal" | "contract"): string[] => [
+    ...new Set(items.flatMap((item) => (item.cause?.kind === kind ? [item.cause.id] : []))),
+  ];
+  const dealIds = ids("deal");
+  const contractIds = ids("contract");
+  const [deals, contracts] = await Promise.all([
+    dealIds.length === 0
+      ? []
+      : db.selectFrom("deals").select(["id", "title"]).where("id", "in", dealIds).execute(),
+    contractIds.length === 0
+      ? []
+      : db
+          .selectFrom("contracts")
+          .select(["id", "kind", sql<string>`to_char(starts_on, 'YYYY-MM-DD')`.as("start_date")])
+          .where("id", "in", contractIds)
+          .execute(),
+  ]);
+  return {
+    deals: Object.fromEntries(deals.map((deal) => [deal.id, { title: deal.title }])),
+    contracts: Object.fromEntries(
+      contracts.map((contract) => [
+        contract.id,
+        { kind: contract.kind, startDate: contract.start_date },
+      ]),
+    ),
   };
 }
 

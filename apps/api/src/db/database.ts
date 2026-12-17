@@ -55,7 +55,7 @@ export interface ContactPersonsTable {
 
 /**
  * Mirrors migrations/0004_history.sql, 0006_history_notes.sql, 0008_interaction_history.sql,
- * 0013_follow_ups.sql, 0015_deals.sql and 0016_contracts.sql.
+ * 0013_follow_ups.sql, 0015_deals.sql, 0016_contracts.sql and 0021_crm_authored_history.sql.
  * Rows are never updated or deleted (ADR 0005). Exactly one of the record ids is set.
  */
 export interface HistoryEntriesTable {
@@ -67,7 +67,8 @@ export interface HistoryEntriesTable {
   deal_id: string | null;
   contract_id: string | null;
   kind: HistoryKind;
-  user_id: string;
+  /** The User who made the change; null when the CRM made it (0021_crm_authored_history.sql). */
+  user_id: string | null;
   seq: Generated<string>;
   at: Generated<Date>;
   /** Written as JSON text, read back parsed. */

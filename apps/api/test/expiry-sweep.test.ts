@@ -1,0 +1,174 @@
+import { historyPageSchema, type Contract } from "@customcrm/shared";
+import { describe, expect, it } from "vitest";
+import { endDueContracts } from "../src/contracts/sweep.ts";
+import { contractHelpers } from "./contracts-bed.ts";
+import { testDatabaseUrl } from "./db.ts";
+import { dealHelpers } from "./deals-bed.ts";
+import { interactionsBed } from "./interactions-bed.ts";
+import { ADA, signIn } from "./sign-in.ts";
+
+const url = testDatabaseUrl();
+
+/**
+ * The expiry sweep (#90, Seam 2 of #81): Relationships keep up with time without anyone doing
+ * anything. Contracts are entered through the API with the server's today at 2026-12-09; the
+ * tests then move the server's clock and run the sweep as the server does.
+ */
+describe.runIf(url)("the expiry sweep", () => {
+  const t = interactionsBed(url ?? "");
+  const { product } = dealHelpers(t);
+  const { ownedCompany, company, companyHistory, entered, edited } = contractHelpers(t);
+
+  async function sale(companyId: string, extra: object = {}): Promise<Contract> {
+    const licence = await product(`Licence ${String(Math.random())}`, 49_900);
+    return entered(companyId, {
+      kind: "sales",
+      term: "one-time",
+      startDate: "2026-01-15",
+      lines: [{ productId: licence.id, quantity: 1 }],
+      ...extra,
+    });
+  }
+
+  /**
+   * Moves the server's clock to this moment and runs the sweep, as the server does hourly. Ada
+   * signs in again, since her session doesn't last that long.
+   */
+  async function sweepAt(moment: string): Promise<void> {
+    t.travelTo(new Date(moment));
+    t.cookies = await signIn(t.app, ADA);
+    await endDueContracts(t.db, t.now);
+  }
+
+  it("makes a Customer whose one-time Contract has run out a Former customer, authored by the CRM", async () => {
+    const globex = await ownedCompany();
+    // 12 months from 2026-01-15 runs until 2027-01-14.
+    const once = await sale(globex.id);
+    expect((await company(globex.id)).relationships).toEqual(["customer"]);
+
+    await sweepAt("2027-01-14T23:30:00.000Z");
+    expect((await company(globex.id)).relationships).toEqual(["customer"]);
+
+    await sweepAt("2027-01-15T00:30:00.000Z");
+
+    expect((await company(globex.id)).relationships).toEqual(["former-customer"]);
+    const [latest] = await companyHistory(globex.id);
+    expect(latest).toMatchObject({
+      kind: "edited",
+      author: null,
+      changes: [
+        { field: "relationships", old: "customer", new: null },
+        { field: "relationships", old: null, new: "former-customer" },
+      ],
+      cause: { kind: "contract", id: once.id },
+    });
+    const res = await t.call("GET", `/companies/${globex.id}/history`);
+    expect(historyPageSchema.parse(res.json()).causes).toEqual({
+      deals: {},
+      contracts: { [once.id]: { kind: "sales", startDate: "2026-01-15" } },
+    });
+  });
+
+  it("writes nothing when it runs a second time", async () => {
+    const globex = await ownedCompany();
+    await sale(globex.id);
+    await sweepAt("2027-01-15T00:30:00.000Z");
+    const before = await companyHistory(globex.id);
+
+    const changed = await endDueContracts(t.db, t.now);
+
+    expect(changed).toBe(0);
+    expect(await companyHistory(globex.id)).toEqual(before);
+    expect((await company(globex.id)).relationships).toEqual(["former-customer"]);
+  });
+
+  it("makes a Contract starting on a later day count on its day, replacing what was set by hand", async () => {
+    const globex = await ownedCompany("Globex", ["prospect"]);
+    const later = await sale(globex.id, { term: "ongoing", startDate: "2026-12-12" });
+
+    await sweepAt("2026-12-11T23:30:00.000Z");
+    expect((await company(globex.id)).relationships).toEqual(["prospect"]);
+
+    await sweepAt("2026-12-12T00:30:00.000Z");
+
+    const after = await company(globex.id);
+    expect(after.relationships).toEqual(["customer"]);
+    expect(after.relationshipsSetByHand).toEqual([]);
+    const [latest] = await companyHistory(globex.id);
+    expect(latest).toMatchObject({
+      author: null,
+      changes: [
+        { field: "relationships", old: "prospect", new: null },
+        { field: "relationships", old: null, new: "customer" },
+      ],
+      cause: { kind: "contract", id: later.id },
+    });
+  });
+
+  it("has nothing left to do for a Company a recompute has already caught up", async () => {
+    const globex = await ownedCompany();
+    await sale(globex.id);
+    const ongoing = await sale(globex.id, { term: "ongoing", startDate: "2026-02-01" });
+    t.travelTo(new Date("2027-01-20T09:00:00.000Z"));
+    t.cookies = await signIn(t.app, ADA);
+
+    // Removing the ongoing one's last line judges the one-time one by today: it ran out already.
+    await edited(ongoing.id, { version: ongoing.version, lines: [] });
+
+    expect((await company(globex.id)).relationships).toEqual(["former-customer"]);
+    const before = await companyHistory(globex.id);
+    expect(before[0]).toMatchObject({
+      author: { id: t.ada.id },
+      changes: [
+        { field: "relationships", old: "customer", new: null },
+        { field: "relationships", old: null, new: "former-customer" },
+      ],
+      cause: { kind: "contract", id: ongoing.id },
+    });
+
+    expect(await endDueContracts(t.db, t.now)).toBe(0);
+    expect(await companyHistory(globex.id)).toEqual(before);
+  });
+
+  it("neither counts nor names as the cause a Contract archived on its own", async () => {
+    const globex = await ownedCompany();
+    // Runs until 2027-01-14.
+    const once = await sale(globex.id);
+    // Would start after that ran out, and so be the most recent change, were it not archived.
+    const mistake = await sale(globex.id, { term: "ongoing", startDate: "2027-01-16" });
+    const archived = await t.call("POST", `/contracts/${mistake.id}/archive`, {
+      version: mistake.version,
+    });
+    expect(archived.statusCode).toBe(204);
+
+    await sweepAt("2027-01-16T00:30:00.000Z");
+
+    expect((await company(globex.id)).relationships).toEqual(["former-customer"]);
+    const [latest] = await companyHistory(globex.id);
+    expect(latest).toMatchObject({
+      author: null,
+      changes: [
+        { field: "relationships", old: "customer", new: null },
+        { field: "relationships", old: null, new: "former-customer" },
+      ],
+      cause: { kind: "contract", id: once.id },
+    });
+  });
+
+  it("names the Contract that ran out among several, and leaves Companies with nothing due alone", async () => {
+    const globex = await ownedCompany("Globex");
+    const initech = await ownedCompany("Initech");
+    await sale(globex.id, { startDate: "2025-12-20" });
+    const last = await sale(globex.id, { startDate: "2026-01-10" });
+    await sale(initech.id, { term: "ongoing" });
+    const initechBefore = await companyHistory(initech.id);
+
+    // They ran until 2026-12-19 and 2027-01-09.
+    await sweepAt("2027-01-10T06:00:00.000Z");
+
+    expect((await company(globex.id)).relationships).toEqual(["former-customer"]);
+    expect((await companyHistory(globex.id))[0]?.cause).toEqual({ kind: "contract", id: last.id });
+    expect((await company(initech.id)).relationships).toEqual(["customer"]);
+    expect(await companyHistory(initech.id)).toEqual(initechBefore);
+  });
+});

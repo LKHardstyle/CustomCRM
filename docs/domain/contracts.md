@@ -1,6 +1,6 @@
 # Contracts
 
-A **Contract** is an agreement between the Team and exactly one **Company** (see `GLOSSARY.md`). A **sales Contract** sells **Products**; it is entered by hand for a Company that bought before Deals existed. Supplier and partnership Contracts, Contracts won from Deals and the expiry sweep come with later tickets; see #81 for the whole of Deals and Contracts, [deals.md](deals.md) for Deals, and [catalogue.md](catalogue.md) for Products and the one-time period.
+A **Contract** is an agreement between the Team and exactly one **Company** (see `GLOSSARY.md`). A **sales Contract** sells **Products**; winning a Deal creates one (see [deals.md](deals.md#winning)), and one is entered by hand for a Company that bought before Deals existed. Supplier and partnership Contracts come with later tickets; see #81 for the whole of Deals and Contracts, [deals.md](deals.md) for Deals, and [catalogue.md](catalogue.md) for Products and the one-time period.
 
 ## Rules
 
@@ -13,9 +13,11 @@ A **Contract** is an agreement between the Team and exactly one **Company** (see
   - if one-time, `runsUntil`, the last day it runs;
   - one or more **lines**, one per Product: the Product, a **quantity** and the **price** the Product had when the line was added (an ended ongoing Contract has none);
   - optionally a **Discount**;
+  - if it was won from a Deal, that Deal (`deal: { id, title }`; `null` for one entered by hand);
   - who entered it and when, and `version`.
 - Only the Company's current **Owners** and **Admins** may enter, edit, archive and restore its Contracts (ADR 0006, ADR 0007), checked in the same transaction as the change. Any other Member gets `403` (`role-required`). Any User may read them.
 - A Contract is entered (`POST /api/companies/:id/contracts`) at an active Company (`404` otherwise) with `kind: "sales"`, `term`, `startDate`, `lines` and an optional `discount`. Every Product must be active, not retired (`400` at `/lines/0/productId` otherwise). Lines, quantities and the Discount follow the rules of Deals: a quantity has up to three decimals, a Product is on one line only, at most 100 lines (see [deals.md](deals.md#money-and-the-discount)).
+- A Contract won from a Deal is a sales Contract like any other once it exists: it is edited, ended and counted the same way.
 - The start date may be in the past, for a Company that bought before Deals existed, or in the future.
 
 ## Running
@@ -47,14 +49,25 @@ A Company's sales Relationships follow from its sales Contracts and Deals (ADR 0
 - A Company is a **Customer** while a sales Contract of it is running.
 - It is a **Former customer** once a sales Contract has started and none is running: an ongoing one has ended, or a one-time one has run past `runsUntil`. That holds while it has an open Deal too: a win-back isn't a Prospect.
 - A Company that has had a sales Contract is never a **Prospect**. One with an open Deal and no started sales Contract is.
-- A Contract whose start date hasn't come yet counts for nothing: a Company whose only sales Contract starts tomorrow keeps its sales Relationships as they are. Relationships are judged on the day of the change; a later ticket (the expiry sweep) brings them up to date when a start date arrives or a one-time Contract runs out with nobody changing anything.
+- A Contract whose start date hasn't come yet counts for nothing: a Company whose only sales Contract starts tomorrow keeps its sales Relationships as they are. Relationships are judged on the day of the change, and the expiry sweep (below) brings them up to date when a start date arrives or a one-time Contract runs out with nobody changing anything.
 - As for Deals, a group in which a Company has no Deal or started Contract that counts keeps what was set by hand and loses what followed from records, and once it has one the rules replace the hand-set value. Each change is an `edited` entry in the Company's History listing the Relationships removed and added, with `cause: { "kind": "contract", "id": … }`.
+
+## The expiry sweep
+
+Relationships are stored, but a Contract can start or stop running with nobody changing anything: a one-time Contract runs out after `runsUntil`, a Contract entered for a later day starts on it, and a Contract ended for a later day ends on it. The **expiry sweep**, the CRM's first background job, catches up with time.
+
+- The server runs it at startup and then every hour. A run that fails is logged, and the next runs as planned.
+- It recomputes the Relationships of every Company that has a Contract whose start date has come and that isn't archived on its own, archived Companies included (a Relationship says nothing about whether a Company is archived). Each Company is recomputed in its own transaction, holding its lock as every recompute does.
+- A change it makes is an `edited` entry in the Company's History with **no author** (`author: null`, shown as **CRM**) and, as `cause`, the Company's Contract whose start, end or period passed most recently, never one archived on its own.
+- It writes only what differs, so running it twice changes nothing the second time. Between a period running out and the next run, a Company's Relationships may be up to an hour behind; any recompute for that Company in the meantime, such as editing another of its Contracts, catches it up early (by the User who made that change), and the sweep then has nothing left to do.
+- Today is the server's UTC day, as for everything else here: a one-time Contract that runs until 2027-01-14 stops counting at the first run after midnight UTC.
+- Only the sweep writes entries with no author; the database refuses one that isn't a Company's `edited` entry with a cause.
 
 ## History
 
 Each Contract has its own **History**, newest first (`GET /api/contracts/:id/history`, `limit` up to 100, `offset`).
 
-- Entering it is a `created` entry by the User who entered it, listing `kind`, `term`, `startDate`, `runsUntil` if one-time, `discount` if it has one, and each line.
+- Entering it, or winning the Deal it comes from, is a `created` entry by the User who did, listing `kind`, `term`, `startDate`, `runsUntil` if one-time, `discount` if it has one, and each line.
 - Each edit that changes something is an `edited` entry by the User who made it, with each changed field's old and new value: `startDate`, `runsUntil`, `endDate` and `discount` (`12.5%` for a percentage, the amount in the minor unit such as `500` for an amount).
 - Each line added, removed or given another quantity is a change of its own (`lines`), written as `Licence × 2.5`, as on Deals.
 - Archiving and restoring it are `archived` and `restored` entries by the Admin or Owner who did it, with their Note. One made along with its Company points to the Company's entry (`alongWithCompany`) and shows the Company's Note.
@@ -77,10 +90,11 @@ These work alike for Contracts of every kind, since they share one table.
 
 ## Web app
 
-- The Company page has a **Contracts** tab listing the Company's Contracts, each with its term, start date, end date or `runsUntil`, whether it is running or ended, its lines and its total.
+- The Company page has a **Contracts** tab listing the Company's Contracts, each with its term, start date, end date or `runsUntil`, whether it is running or ended, its lines and its total. One won from a Deal names the Deal ("Won from the Deal …") and offers **Deal history**, which shows that Deal's History in place.
 - Owners and Admins see **Enter contract**, which opens the sales Contract form: the term (ongoing or one-time), the start date, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount, with the subtotal, Discount and total worked out as the User types. **Edit** opens the same form on a Contract that hasn't ended, without the term; a one-time Contract can't lose its last line. Removing every line of an ongoing Contract ends it.
 - Owners and Admins see **Archive** on every Contract, which asks for confirmation and an optional Note. The **Archived view** has a **Contracts** tab listing archived Contracts, marked when they went along with their Company, each with its History and **Restore**; one whose Company is archived sends the User to restore the Company first.
 - Other Members see the same list, read-only, with a note that only the Company's Owners and Admins can enter and change Contracts. Everyone can open a Contract's **History**.
+- In the Company's History, an entry the CRM made shows **CRM** as its author, and a Relationship change says **Because of** the Deal (by its title) or Contract (`Sales Contract from 15 Jan 2026`) that caused it, linking to it: the link opens the Company's Deals or Contracts tab with that one marked.
 
 ## API
 
