@@ -17,28 +17,9 @@ import { recordChange } from "../history/history.ts";
  * group.
  */
 
-/** The Relationships of each of these Companies, in the app's fixed order. None is an empty list. */
-export async function relationshipsOf(
-  db: Db | Transaction<Database>,
-  companyIds: readonly string[],
-): Promise<Map<string, Relationship[]>> {
-  const found = new Map<string, Set<Relationship>>(companyIds.map((id) => [id, new Set()]));
-  if (companyIds.length > 0) {
-    const rows = await db
-      .selectFrom("company_relationships")
-      .select(["company_id", "relationship"])
-      .where("company_id", "in", companyIds)
-      .execute();
-    for (const row of rows) found.get(row.company_id)?.add(row.relationship);
-  }
-  return new Map(
-    [...found].map(([id, values]) => [id, RELATIONSHIPS.filter((value) => values.has(value))]),
-  );
-}
-
 /**
- * These Companies' rows, each with its Relationships (`relationshipsOf`) and those of them set by
- * hand, in one query.
+ * These Companies' rows, each with its Relationships in the app's fixed order (none is an empty
+ * list) and those of them set by hand, in one query.
  */
 export async function withRelationships<Row extends { id: string }>(
   db: Db | Transaction<Database>,
