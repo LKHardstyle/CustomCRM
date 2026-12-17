@@ -45,7 +45,7 @@ const envSchema = z
       .string()
       .default("EUR")
       .refine((code) => Intl.supportedValuesOf("currency").includes(code), {
-        message: "Must be an ISO 4217 currency code, such as EUR",
+        error: "Must be an ISO 4217 currency code, such as EUR",
       }),
     /** Lets anyone sign in as any fake User and Role. Development and tests only. */
     DEV_SIGN_IN: flag,
