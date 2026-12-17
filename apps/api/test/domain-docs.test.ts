@@ -8,6 +8,7 @@ import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import type { Access } from "../src/auth/guard.ts";
 import { catalogueRoutes } from "../src/catalogue/routes.ts";
 import { contactsRoutes } from "../src/contacts/routes.ts";
+import { contractsRoutes } from "../src/contracts/routes.ts";
 import { createDb, type Db } from "../src/db/database.ts";
 import { dealsRoutes } from "../src/deals/routes.ts";
 import { followUpsRoutes } from "../src/follow-ups/routes.ts";
@@ -60,7 +61,8 @@ it.each([
   { file: "interactions.md", routes: (db: Db) => interactionsRoutes(db, () => new Date()) },
   { file: "follow-ups.md", routes: (db: Db) => followUpsRoutes(db, () => new Date()) },
   { file: "catalogue.md", routes: (db: Db) => catalogueRoutes(db, "EUR") },
-  { file: "deals.md", routes: (db: Db) => dealsRoutes(db, "EUR") },
+  { file: "deals.md", routes: (db: Db) => dealsRoutes(db, "EUR", () => new Date()) },
+  { file: "contracts.md", routes: (db: Db) => contractsRoutes(db, "EUR", () => new Date()) },
 ])(
   "lists every route, with its Role, in the API table of docs/domain/$file",
   async ({ file, routes }) => {

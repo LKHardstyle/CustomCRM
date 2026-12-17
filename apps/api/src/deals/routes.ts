@@ -11,14 +11,16 @@ import {
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import { member, userId } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
+import { serverToday } from "../today.ts";
 import * as repo from "./repository.ts";
 
 /**
  * Deals: any User opens, reads and edits them.
  *
  * @param currency The one currency the CRM uses (ISO 4217); every amount is in its minor unit.
+ * @param clock The server's clock, whose today decides which Contracts are running.
  */
-export function dealsRoutes(db: Db, currency: string): FastifyPluginCallbackZod {
+export function dealsRoutes(db: Db, currency: string, clock: () => Date): FastifyPluginCallbackZod {
   return (app, _options, done) => {
     app.post(
       "/companies/:id/deals",
@@ -30,7 +32,14 @@ export function dealsRoutes(db: Db, currency: string): FastifyPluginCallbackZod 
         reply
           .code(201)
           .send(
-            await repo.openDeal(db, request.params.id, request.body, userId(request), currency),
+            await repo.openDeal(
+              db,
+              request.params.id,
+              request.body,
+              userId(request),
+              currency,
+              serverToday(clock()),
+            ),
           ),
     );
 

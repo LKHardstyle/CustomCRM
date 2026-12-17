@@ -1,0 +1,83 @@
+# Contracts
+
+A **Contract** is an agreement between the Team and exactly one **Company** (see `GLOSSARY.md`). A **sales Contract** sells **Products**; it is entered by hand for a Company that bought before Deals existed. Supplier and partnership Contracts, Contracts won from Deals, the expiry sweep and archiving come with later tickets; see #81 for the whole of Deals and Contracts, [deals.md](deals.md) for Deals, and [catalogue.md](catalogue.md) for Products and the one-time period.
+
+## Rules
+
+- A sales Contract has:
+  - exactly one **Company**, which never changes;
+  - its `kind`, `sales`;
+  - its **term**: `ongoing` (it runs until its last line is removed) or `one-time` (a single purchase that counts as running for the one-time period);
+  - a **start date**, a calendar day (`YYYY-MM-DD`) with no time of day;
+  - once ended, an **end date** (`endDate`);
+  - if one-time, `runsUntil`, the last day it runs;
+  - one or more **lines**, one per Product: the Product, a **quantity** and the **price** the Product had when the line was added (an ended ongoing Contract has none);
+  - optionally a **Discount**;
+  - who entered it and when, and `version`.
+- Only the Company's current **Owners** and **Admins** may enter and edit its Contracts (ADR 0006, ADR 0007), checked in the same transaction as the change. Any other Member gets `403` (`role-required`). Any User may read them.
+- A Contract is entered (`POST /api/companies/:id/contracts`) at an active Company (`404` otherwise) with `kind: "sales"`, `term`, `startDate`, `lines` and an optional `discount`. Every Product must be active, not retired (`400` at `/lines/0/productId` otherwise). Lines, quantities and the Discount follow the rules of Deals: a quantity has up to three decimals, a Product is on one line only, at most 100 lines (see [deals.md](deals.md#money-and-the-discount)).
+- The start date may be in the past, for a Company that bought before Deals existed, or in the future.
+
+## Running
+
+- `running` says whether a Contract runs on the server's **today**, the UTC calendar day of the server's clock:
+  - an **ongoing** Contract runs from its start date until the day before its end date;
+  - a **one-time** Contract runs from its start date to `runsUntil`, both included;
+  - a Contract whose start date hasn't come yet isn't running, and counts for nothing until that day.
+- A one-time Contract's `runsUntil` is the day before its start date plus the **one-time period** as it is when the Contract is entered: 12 months from 2026-01-15 runs until 2027-01-14; 6 months from 31 August runs until 27 February (the end of a shorter month counts as the same day). Changing the period later moves no Contract. Changing a one-time Contract's start date recomputes `runsUntil` with the period as it is then.
+
+## Money and the Discount
+
+As on Deals: every amount is an integer in the minor unit of the one currency (`currency`); each line's `amount` is price × quantity rounded half up, `subtotal` their sum, `discountAmount` what the Discount takes off (never more than the subtotal) and `total` what is left, never below zero. A percentage stays a percentage and an amount stays the same amount when the lines change. See [deals.md](deals.md#money-and-the-discount).
+
+## Editing and ending
+
+- An Owner or Admin edits a Contract (`PATCH /api/contracts/:id`) at an active Company (`404` otherwise): `startDate`, `lines` (all of them, replacing those there were) and `discount` (`null` removes it). Fields left out stay as they are. Never editable: its Company, its kind, its term, who entered it, and a line's price.
+- A line's price is never edited. A Product that stays on the Contract keeps its line's price, and may stay though it has since been retired; a Product added, or removed and added again in a later edit, takes its price at that moment.
+- Removing the last line of an **ongoing** Contract (`lines: []`) **ends** it that day: its `endDate` is today (or its start date, if that is later), and it no longer runs. An ended Contract can't be changed any more, so adding a line to it is `409` (`contract-ended`); enter a new Contract instead.
+- A **one-time** Contract keeps at least one line (`400` at `/lines`); it ends only by its period.
+- An edit sends the `version` it was loaded at, and gets `409` (`stale-version`) if someone changed the Contract since. The `403` comes before that. An edit that changes nothing writes nothing: no new version and no History entry.
+- The Company, the Owners and the Products are locked while a Contract is entered or edited, so none can be archived, stop being an Owner, or be retired in between.
+
+## Relationships
+
+A Company's sales Relationships follow from its sales Contracts and Deals (ADR 0007). Entering or editing a Contract recomputes them in the same transaction, with the Contract as the **cause** and the User who changed it as the author.
+
+- A Company is a **Customer** while a sales Contract of it is running.
+- It is a **Former customer** once a sales Contract has started and none is running: an ongoing one has ended, or a one-time one has run past `runsUntil`. That holds while it has an open Deal too: a win-back isn't a Prospect.
+- A Company that has had a sales Contract is never a **Prospect**. One with an open Deal and no started sales Contract is.
+- A Contract whose start date hasn't come yet counts for nothing: a Company whose only sales Contract starts tomorrow keeps its sales Relationships as they are. Relationships are judged on the day of the change; a later ticket (the expiry sweep) brings them up to date when a start date arrives or a one-time Contract runs out with nobody changing anything.
+- As for Deals, a group in which a Company has no Deal or started Contract keeps what was set by hand, and once it has one the rules replace the hand-set value. Each change is an `edited` entry in the Company's History listing the Relationships removed and added, with `cause: { "kind": "contract", "id": … }`.
+
+## History
+
+Each Contract has its own **History**, newest first (`GET /api/contracts/:id/history`, `limit` up to 100, `offset`).
+
+- Entering it is a `created` entry by the User who entered it, listing `kind`, `term`, `startDate`, `runsUntil` if one-time, `discount` if it has one, and each line.
+- Each edit that changes something is an `edited` entry by the User who made it, with each changed field's old and new value: `startDate`, `runsUntil`, `endDate` and `discount` (`12.5%` for a percentage, the amount in the minor unit such as `500` for an amount).
+- Each line added, removed or given another quantity is a change of its own (`lines`), written as `Licence × 2.5`, as on Deals.
+- As for every History, nobody can change or remove an entry once it is written (ADR 0005).
+
+## Lists
+
+- **A Company's Contracts** (`GET /api/companies/:id/contracts`): running and ended, newest start date first, in pages (`limit` up to 100, `offset`), at an active Company (`404` otherwise).
+
+## Web app
+
+- The Company page has a **Contracts** tab listing the Company's Contracts, each with its term, start date, end date or `runsUntil`, whether it is running or ended, its lines and its total.
+- Owners and Admins see **Enter contract**, which opens the sales Contract form: the term (ongoing or one-time), the start date, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount, with the subtotal, Discount and total worked out as the User types. **Edit** opens the same form on a Contract that hasn't ended, without the term; a one-time Contract can't lose its last line. Removing every line of an ongoing Contract ends it.
+- Other Members see the same list, read-only, with a note that only the Company's Owners and Admins can enter and change Contracts. Everyone can open a Contract's **History**.
+
+## API
+
+Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/contracts/routes.ts`. Entering and editing are open to Members, but a Member may do them only at Companies they own (see [contacts.md](contacts.md#what-owners-may-do)).
+
+| Method | Path                           | Role   | Purpose                                                                |
+| ------ | ------------------------------ | ------ | ---------------------------------------------------------------------- |
+| POST   | `/api/companies/:id/contracts` | Member | Enter a sales Contract (Owners and Admins)                             |
+| GET    | `/api/companies/:id/contracts` | Member | A company's Contracts, newest start date first (`limit`, `offset`)     |
+| GET    | `/api/contracts/:id`           | Member | One Contract, with its totals and whether it is running                |
+| PATCH  | `/api/contracts/:id`           | Member | Edit its start date, lines and Discount (Owners and Admins, `version`) |
+| GET    | `/api/contracts/:id/history`   | Member | A Contract's History, newest first (`limit`, `offset`)                 |
+
+Errors are RFC 9457 problem responses; validation errors list the offending fields. A stale `version` answers `409` with the `stale-version` problem, and a change to an ended Contract `409` with `contract-ended`.

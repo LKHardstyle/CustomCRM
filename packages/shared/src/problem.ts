@@ -48,6 +48,8 @@ export const problemNameSchema = z.enum([
   "company-archived",
   /** A Stage that an open Deal stands in, or the last Stage, can't be removed. */
   "cannot-remove-stage",
+  /** An ongoing Contract that has ended (its last line removed) can't be changed any more. */
+  "contract-ended",
   "rate-limited",
   "internal-error",
   /** Sign-in can't start right now. */
@@ -75,6 +77,7 @@ export const PROBLEM_STATUS = {
   "restore-clash": 409,
   "company-archived": 409,
   "cannot-remove-stage": 409,
+  "contract-ended": 409,
   "rate-limited": 429,
   "internal-error": 500,
   "sign-in-unavailable": 503,
@@ -139,6 +142,7 @@ const problemSchemas = {
   }),
   "company-archived": fixed("company-archived"),
   "cannot-remove-stage": fixed("cannot-remove-stage"),
+  "contract-ended": fixed("contract-ended"),
   "rate-limited": fixed("rate-limited"),
   "internal-error": fixed("internal-error"),
   "sign-in-unavailable": fixed("sign-in-unavailable"),
@@ -159,6 +163,7 @@ export const problemSchema = z.discriminatedUnion("type", [
   problemSchemas["restore-clash"],
   problemSchemas["company-archived"],
   problemSchemas["cannot-remove-stage"],
+  problemSchemas["contract-ended"],
   problemSchemas["rate-limited"],
   problemSchemas["internal-error"],
   problemSchemas["sign-in-unavailable"],

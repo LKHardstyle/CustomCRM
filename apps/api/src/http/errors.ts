@@ -169,6 +169,15 @@ export const cannotRemoveStage = (detail: string): HttpProblem =>
     detail,
   });
 
+/** An ongoing Contract that has ended can't be changed: no line can be added to it. */
+export const contractEnded = (endDate: string): HttpProblem =>
+  new HttpProblem({
+    type: problemType("contract-ended"),
+    title: "Conflict",
+    status: 409,
+    detail: `This Contract ended on ${endDate} and can't be changed. Enter a new Contract instead.`,
+  });
+
 export const rateLimited = (): HttpProblem =>
   new HttpProblem({
     type: problemType("rate-limited"),

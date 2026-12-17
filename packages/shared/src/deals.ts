@@ -51,13 +51,13 @@ export type Discount = z.infer<typeof discountSchema>;
 const titleSchema = z.string().trim().min(1).max(DEAL_TITLE_MAX_LENGTH);
 
 /**
- * The lines of a Deal, one per Product: the Product and a quantity. A line keeps the price its
- * Product had when the line was added; a Product already on the Deal keeps its price however the
- * Product's price changes, and is added anew (at its current price) only after being removed.
+ * The lines of a Deal or sales Contract, one per Product: the Product and a quantity, at most
+ * `DEAL_LINES_MAX` of them. A line keeps the price its Product had when the line was added; a
+ * Product already on it keeps its price however the Product's price changes, and is added anew
+ * (at its current price) only after being removed.
  */
-const linesSchema = z
+export const productLinesSchema = z
   .array(z.strictObject({ productId: idSchema, quantity: quantitySchema }))
-  .min(1)
   .max(DEAL_LINES_MAX)
   .superRefine((lines, ctx) => {
     const seen = new Set<string>();
@@ -72,6 +72,9 @@ const linesSchema = z
       seen.add(line.productId);
     });
   });
+
+/** A Deal's lines: one or more. */
+const linesSchema = productLinesSchema.min(1);
 
 /** The Users a Deal is for: one or more, each named once. */
 const userIdsSchema = z
@@ -123,7 +126,7 @@ const dealUserSchema = z.object({
 });
 
 /** An amount of money in the minor unit; a sum of prices, so not limited to a price's range. */
-const amountSchema = z.number().int().min(0);
+export const amountSchema = z.number().int().min(0);
 
 export const dealLineSchema = z.object({
   /** A Product retired since stays on the line, marked as such. */

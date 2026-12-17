@@ -1,6 +1,7 @@
 import {
   RELATIONSHIPS,
   RELATIONSHIPS_HISTORY_FIELD,
+  type HistoryCause,
   type HistoryChange,
   type Relationship,
 } from "@customcrm/shared";
@@ -105,23 +106,29 @@ const GROUPS = {
 } as const satisfies Record<string, readonly Relationship[]>;
 
 /**
- * Works out the Company's Relationships from its Deals (and, once they exist, its Contracts),
- * writes the difference, and records it in the Company's History with its cause and author. A
- * group in which the Company has no Deal or Contract keeps what was set by hand; once it has one,
- * the rules decide the group and replace anything set by hand in it. Returns the changes, which
- * are empty if nothing changed (and then nothing is recorded).
+ * Works out the Company's Relationships from its Deals and Contracts, writes the difference, and
+ * records it in the Company's History with its cause and author. A group in which the Company has
+ * no Deal or Contract keeps what was set by hand; once it has one, the rules decide the group and
+ * replace anything set by hand in it. Returns the changes, which are empty if nothing changed (and
+ * then nothing is recorded).
+ *
+ * The sales group: a Customer while a sales Contract is running, a Former customer once one has
+ * started and none is running, otherwise a Prospect while a Deal is open. A Contract whose start
+ * date hasn't come yet counts for nothing until that day.
  *
  * Call inside the transaction that makes the change, holding the Company row `for update`, so
  * that two recomputes for one Company run one after the other.
  *
- * @param cause The Deal whose change is the reason to recompute.
+ * @param cause The Deal or Contract whose change is the reason to recompute.
  * @param userId The User who made that change.
+ * @param today The server's today (`YYYY-MM-DD`), which decides what is running.
  */
 export async function recomputeRelationships(
   trx: Transaction<Database>,
   companyId: string,
-  cause: { kind: "deal"; id: string },
+  cause: HistoryCause,
   userId: string,
+  today: string,
 ): Promise<HistoryChange[]> {
   const deals = await trx
     .selectFrom("deals")
@@ -131,11 +138,30 @@ export async function recomputeRelationships(
     ])
     .where("company_id", "=", companyId)
     .executeTakeFirstOrThrow();
+  const sales = await trx
+    .selectFrom("contracts")
+    .select((eb) => [
+      eb.fn.countAll<string>().as("started"),
+      eb.fn
+        .countAll<string>()
+        .filterWhere((w) =>
+          w.and([
+            w.or([w("ends_on", "is", null), w("ends_on", ">", today)]),
+            w.or([w("runs_until", "is", null), w("runs_until", ">=", today)]),
+          ]),
+        )
+        .as("running"),
+    ])
+    .where("company_id", "=", companyId)
+    .where("kind", "=", "sales")
+    .where("starts_on", "<=", today)
+    .executeTakeFirstOrThrow();
 
-  // Group by group: undefined leaves the group as it is. No Contracts exist yet, so a Company
-  // with a Deal has never had a sales Contract, and is a Prospect while one is open.
-  const decided: Partial<Record<keyof typeof GROUPS, readonly Relationship[]>> =
-    Number(deals.all) > 0 ? { sales: Number(deals.open) > 0 ? ["prospect"] : [] } : {};
+  // Group by group: undefined leaves the group as it is.
+  const decided: Partial<Record<keyof typeof GROUPS, readonly Relationship[]>> = {};
+  if (Number(sales.running) > 0) decided.sales = ["customer"];
+  else if (Number(sales.started) > 0) decided.sales = ["former-customer"];
+  else if (Number(deals.all) > 0) decided.sales = Number(deals.open) > 0 ? ["prospect"] : [];
 
   const current = await trx
     .selectFrom("company_relationships")
