@@ -246,16 +246,23 @@ export type RelationshipFilterValue = z.infer<typeof relationshipFilterSchema>;
  * The Companies list: a list query, plus `relationship`, repeatable. A Company matches if it has
  * any of the chosen Relationships, or has none at all when `none` is chosen. Left out, every
  * Company matches. A parameter sent once arrives as a string, sent again as an array.
+ * `setByHand=true` keeps only the Companies with any Relationship still set by hand (ADR 0007),
+ * whose Contracts the Team has yet to enter.
  */
 export const companyListQuerySchema = listQuerySchema.extend({
   relationship: z
     .union([relationshipFilterSchema, z.array(relationshipFilterSchema)])
     .transform((value) => (Array.isArray(value) ? value : [value]))
     .optional(),
+  setByHand: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
 });
 /** What a client sends (as query-string parameters). */
 export interface CompanyListQuery extends ListQuery {
   relationship?: RelationshipFilterValue[];
+  setByHand?: boolean;
 }
 /** What the server works with after validation and normalisation. */
 export type CompanyListQueryData = z.output<typeof companyListQuerySchema>;

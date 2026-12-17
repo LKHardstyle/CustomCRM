@@ -265,6 +265,16 @@ export async function listCompanies(db: Db, options: CompanyListQueryData): Prom
       ]);
     });
   }
+  if (options.setByHand) {
+    query = query.where(({ exists, selectFrom }) =>
+      exists(
+        selectFrom("company_relationships as cr")
+          .whereRef("cr.company_id", "=", "c.id")
+          .where("cr.set_by_hand", "=", true)
+          .select(sql.lit(1).as("one")),
+      ),
+    );
+  }
   if (options.search !== undefined && options.search !== "") {
     const pattern = likePattern(options.search);
     query = query.where((eb) =>

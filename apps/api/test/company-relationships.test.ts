@@ -5,10 +5,12 @@ import {
   isProblem,
   problemSchema,
   type Company,
+  supplySchema,
   type DevSignIn,
 } from "@customcrm/shared";
 import type { LightMyRequestResponse } from "fastify";
 import { describe, expect, it } from "vitest";
+import { contractHelpers } from "./contracts-bed.ts";
 import { testDatabaseUrl } from "./db.ts";
 import { interactionsBed } from "./interactions-bed.ts";
 import { signIn } from "./sign-in.ts";
@@ -31,6 +33,7 @@ const FOLLOW = "Relationships follow from Deals and Contracts.";
 describe.runIf(url)("Relationships on Companies", () => {
   const t = interactionsBed(url ?? "");
   const { call } = t;
+  const { ownedCompany, entered } = contractHelpers(t);
 
   async function created(name = "Globex"): Promise<Company> {
     const res = await call("POST", "/companies", { name });
@@ -149,6 +152,86 @@ describe.runIf(url)("Relationships on Companies", () => {
         ["Initech", []],
         ["Globex", ["former-customer", "partner"]],
       ]);
+    });
+  });
+  describe("the set-by-hand filter", () => {
+    /** The names of the Companies the list shows for this query string, and its total. */
+    async function listed(queryString: string): Promise<{ names: string[]; total: number }> {
+      const res = await call("GET", `/companies?${queryString}`);
+      expect(res.statusCode).toBe(200);
+      const page = companyPageSchema.parse(res.json());
+      return { names: page.items.map((item) => item.name), total: page.total };
+    }
+
+    async function cityCompany(name: string, city: string): Promise<Company> {
+      const res = await call("POST", "/companies", { name, city });
+      expect(res.statusCode).toBe(201);
+      return companySchema.parse(res.json());
+    }
+
+    it("lists exactly the Companies with a Relationship set by hand, alone and combined", async () => {
+      const acme = await cityCompany("Acme", "Hamburg");
+      await t.setByHand(acme.id, ["customer", "supplier"]);
+      const globex = await cityCompany("Globex", "Berlin");
+      await t.setByHand(globex.id, ["partner"]);
+      const hooli = await cityCompany("Hooli", "Hamburg");
+      await t.setByHand(hooli.id, ["prospect"]);
+      await cityCompany("Initech", "Hamburg");
+
+      expect(await listed("setByHand=true")).toEqual({
+        names: ["Acme", "Globex", "Hooli"],
+        total: 3,
+      });
+      expect(await listed("setByHand=true&search=hamburg")).toEqual({
+        names: ["Acme", "Hooli"],
+        total: 2,
+      });
+      expect(await listed("setByHand=true&relationship=partner&relationship=prospect")).toEqual({
+        names: ["Globex", "Hooli"],
+        total: 2,
+      });
+      expect(await listed("setByHand=true&search=hamburg&relationship=supplier")).toEqual({
+        names: ["Acme"],
+        total: 1,
+      });
+      // Nobody has none set by hand and none at all.
+      expect(await listed("setByHand=true&relationship=none")).toEqual({ names: [], total: 0 });
+      // Left out, or false, it filters nothing.
+      expect((await listed("setByHand=false")).total).toBe(4);
+      expect((await listed("")).total).toBe(4);
+    });
+
+    it("empties itself as Contracts are entered, group by group", async () => {
+      const acme = await ownedCompany("Acme", ["supplier", "partner"]);
+      await ownedCompany("Initech");
+      const res = await t.asAdmin("/supplies", { name: "Paper", unit: "box" });
+      expect(res.statusCode).toBe(201);
+      const paper = supplySchema.parse(res.json());
+
+      await entered(acme.id, {
+        kind: "supplier",
+        term: "ongoing",
+        startDate: "2026-01-01",
+        lines: [{ supplyId: paper.id, quantity: 10, price: 450 }],
+      });
+      // Partner is still set by hand.
+      expect(await listed("setByHand=true")).toEqual({ names: ["Acme"], total: 1 });
+
+      await entered(acme.id, {
+        kind: "partnership",
+        startDate: "2026-01-01",
+        about: "Joint stand at the trade fair",
+        accomplishes: "Leads from their visitors",
+      });
+      expect(await listed("setByHand=true")).toEqual({ names: [], total: 0 });
+      expect((await listed("relationship=supplier&relationship=partner")).names).toEqual(["Acme"]);
+    });
+
+    it("refuses a value other than true or false (400)", async () => {
+      for (const queryString of ["setByHand=yes", "setByHand=", "setByHand=1"]) {
+        const res = await call("GET", `/companies?${queryString}`);
+        expect(t.invalidPaths(res), queryString).toEqual(["/setByHand"]);
+      }
     });
   });
 });
