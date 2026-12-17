@@ -20,7 +20,7 @@ const entra =
         adminGroupId: env.ENTRA.adminGroupId,
         sessionSecret: env.ENTRA.sessionSecret,
       };
-const app = await buildApp({ env, db, entra });
+const app = await buildApp({ env, db, entra, currency: env.CURRENCY });
 
 let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {

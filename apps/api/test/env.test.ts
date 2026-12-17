@@ -96,6 +96,14 @@ describe("loadEnv", () => {
     expect(loadEnv(valid)).toMatchObject({ HOST: "127.0.0.1", PORT: 3000, LOG_LEVEL: "info" });
   });
 
+  it("uses EUR unless another ISO 4217 currency is configured", () => {
+    expect(loadEnv(valid).CURRENCY).toBe("EUR");
+    expect(loadEnv({ ...valid, CURRENCY: "CHF" }).CURRENCY).toBe("CHF");
+    for (const CURRENCY of ["eur", "EURO", "XYZ", ""]) {
+      expect(() => loadEnv({ ...valid, CURRENCY })).toThrow(/CURRENCY/);
+    }
+  });
+
   it("rejects a non-Postgres database URL", () => {
     expect(() => loadEnv({ ...valid, DATABASE_URL: "mysql://db/crm" })).toThrow(/DATABASE_URL/);
   });
