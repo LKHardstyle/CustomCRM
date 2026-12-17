@@ -17,7 +17,7 @@ import { noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
 import { toFailure } from "../forms.ts";
 import { ownerNames } from "../owners.ts";
-import { relationshipNames } from "../relationships.ts";
+import { RelationshipsSetByHand } from "../components/RelationshipsSetByHand.tsx";
 import { useMayArchiveAt } from "../signedInUser.ts";
 
 /** The Deal or Contract the page shows, opening its tab (a link from the History names it). */
@@ -223,7 +223,18 @@ function CompanyFacts({
   ) : (
     <dl className="card details">
       <dt>Relationships</dt>
-      <dd>{relationshipNames(company.relationships)}</dd>
+      <dd>
+        <RelationshipsSetByHand
+          relationships={company.relationships}
+          setByHand={company.relationshipsSetByHand}
+        />
+      </dd>
+      <dd className="hint">
+        Relationships follow from this company&apos;s Deals and Contracts.
+        {company.relationshipsSetByHand.length > 0
+          ? " Those set by hand stay until a Deal or Contract decides them."
+          : null}
+      </dd>
       <dt>Owners</dt>
       <dd>{company.owners.length === 0 ? "None" : ownerNames(company.owners)}</dd>
       <dt>Legal name</dt>

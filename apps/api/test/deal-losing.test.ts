@@ -208,12 +208,10 @@ describe.runIf(url)("Losing Deals", () => {
 
     it("keeps the other groups set by hand", async () => {
       await as(ADMIN);
-      const res = await call("POST", "/companies", {
-        name: "Globex",
-        relationships: ["supplier", "partner"],
-      });
+      const res = await call("POST", "/companies", { name: "Globex" });
       expect(res.statusCode).toBe(201);
       const globex = companySchema.parse(res.json());
+      await t.setByHand(globex.id, ["supplier", "partner"]);
       const opening = await openDeal(globex.id);
 
       await lost(opening.id, { version: 1 });

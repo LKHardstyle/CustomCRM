@@ -17,15 +17,23 @@ export function CompaniesPage(): ReactElement {
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
   const [relationship, setRelationship] = useState<RelationshipFilterValue[]>([]);
+  const [setByHand, setSetByHand] = useState(false);
   const [offset, setOffset] = useState(0);
   const [creating, setCreating] = useState(false);
   const debouncedSearch = useDebounced(search);
 
   const companies = useQuery({
-    queryKey: ["companies", { search: debouncedSearch, relationship, offset }],
+    queryKey: ["companies", { search: debouncedSearch, relationship, setByHand, offset }],
     queryFn: ({ signal }) =>
       api.listCompanies(
-        { search: debouncedSearch, relationship, limit: PAGE_SIZE, offset },
+        {
+          search: debouncedSearch,
+          relationship,
+          // Sent only when ticked: left out, it filters nothing.
+          ...(setByHand ? { setByHand } : {}),
+          limit: PAGE_SIZE,
+          offset,
+        },
         signal,
       ),
     placeholderData: (previous) => previous,
@@ -90,6 +98,18 @@ export function CompaniesPage(): ReactElement {
           setOffset(0);
         }}
       />
+
+      <label className="checkbox filter-toggle">
+        <input
+          type="checkbox"
+          checked={setByHand}
+          onChange={(event) => {
+            setSetByHand(event.target.checked);
+            setOffset(0);
+          }}
+        />{" "}
+        Set by hand
+      </label>
 
       <ErrorMessage message={companies.isError ? "Could not load companies." : undefined} />
 

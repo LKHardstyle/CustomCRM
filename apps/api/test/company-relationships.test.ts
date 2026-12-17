@@ -2,14 +2,15 @@ import {
   archivedCompanyPageSchema,
   companyPageSchema,
   companySchema,
-  historyPageSchema,
   isProblem,
   problemSchema,
   type Company,
+  supplySchema,
   type DevSignIn,
 } from "@customcrm/shared";
 import type { LightMyRequestResponse } from "fastify";
 import { describe, expect, it } from "vitest";
+import { contractHelpers } from "./contracts-bed.ts";
 import { testDatabaseUrl } from "./db.ts";
 import { interactionsBed } from "./interactions-bed.ts";
 import { signIn } from "./sign-in.ts";
@@ -23,27 +24,25 @@ const ADMIN: DevSignIn = {
   role: "admin",
 };
 
-/** Relationships on Companies (#67): what a Company is to the Team, and their History. */
+const FOLLOW = "Relationships follow from Deals and Contracts.";
+
+/**
+ * Relationships on Companies: read-only, following from Deals and Contracts (ADR 0007, #91). Those
+ * set by hand before then stay, marked as such.
+ */
 describe.runIf(url)("Relationships on Companies", () => {
   const t = interactionsBed(url ?? "");
   const { call } = t;
+  const { ownedCompany, entered } = contractHelpers(t);
 
-  async function create(body: object): Promise<LightMyRequestResponse> {
-    return call("POST", "/companies", { name: "Globex", ...body });
-  }
-
-  async function created(body: object): Promise<Company> {
-    const res = await create(body);
+  async function created(name = "Globex"): Promise<Company> {
+    const res = await call("POST", "/companies", { name });
     expect(res.statusCode).toBe(201);
     return companySchema.parse(res.json());
   }
 
-  async function update(company: Company, body: object): Promise<LightMyRequestResponse> {
-    return call("PATCH", `/companies/${company.id}`, { version: company.version, ...body });
-  }
-
-  async function updated(company: Company, body: object): Promise<Company> {
-    const res = await update(company, body);
+  async function read(company: Company): Promise<Company> {
+    const res = await call("GET", `/companies/${company.id}`);
     expect(res.statusCode).toBe(200);
     return companySchema.parse(res.json());
   }
@@ -61,190 +60,178 @@ describe.runIf(url)("Relationships on Companies", () => {
     return problem.errors;
   }
 
-  describe("creating a Company", () => {
-    it("has none, one or several Relationships, listed on every read", async () => {
-      const none = await created({ name: "Initech" });
-      expect(none.relationships).toEqual([]);
-
-      const one = await created({ name: "Globex", relationships: ["prospect"] });
-      expect(one.relationships).toEqual(["prospect"]);
-
-      // Listed in the app's fixed order, whatever order they were sent in.
-      const several = await created({
-        name: "Hooli",
-        relationships: ["supplier", "partner", "customer"],
-      });
-      expect(several.relationships).toEqual(["customer", "partner", "supplier"]);
-
-      const read = await call("GET", `/companies/${several.id}`);
-      expect(companySchema.parse(read.json())).toEqual(several);
-      const list = companyPageSchema.parse((await call("GET", "/companies")).json());
-      expect(list.items.map((company) => company.relationships)).toEqual([
-        ["prospect"],
-        ["customer", "partner", "supplier"],
-        [],
-      ]);
-    });
-
-    it("allows Customer with Supplier, and Partner with anything", async () => {
-      expect(
-        (await created({ name: "Hooli", relationships: ["customer", "supplier"] })).relationships,
-      ).toEqual(["customer", "supplier"]);
-      expect(
-        (
-          await created({
-            name: "Initech",
-            relationships: ["former-supplier", "partner", "former-customer"],
-          })
-        ).relationships,
-      ).toEqual(["former-customer", "partner", "former-supplier"]);
-    });
-
-    it("refuses Prospect with Customer, and Supplier with Former supplier (400)", async () => {
-      const both = await create({ relationships: ["prospect", "customer"] });
-      expect(errorsOf(both)).toEqual([
-        {
-          path: "/relationships",
-          message: "A company can be only one of Prospect, Customer and Former customer.",
-        },
-      ]);
-
-      const supplier = await create({ relationships: ["partner", "supplier", "former-supplier"] });
-      expect(errorsOf(supplier)).toEqual([
-        {
-          path: "/relationships",
-          message: "A company can be only one of Supplier and Former supplier.",
-        },
-      ]);
-
-      // Nothing was created.
+  describe("no User sets them", () => {
+    it("refuses relationships when creating a Company (400), and creates nothing", async () => {
+      for (const relationships of [["customer"], [], ["lead"]]) {
+        const res = await call("POST", "/companies", { name: "Globex", relationships });
+        expect(errorsOf(res), JSON.stringify(relationships)).toEqual([
+          { path: "/relationships", message: FOLLOW },
+        ]);
+      }
       expect(companyPageSchema.parse((await call("GET", "/companies")).json()).total).toBe(0);
     });
 
-    it("refuses a value that is no Relationship (400)", async () => {
-      expect(t.invalidPaths(await create({ relationships: ["lead"] }))).toEqual([
-        "/relationships/0",
-      ]);
-    });
-  });
-
-  describe("changing a Company's Relationships", () => {
-    it("lets any User change them, clear them all, or keep them by leaving them out", async () => {
-      let globex = await created({ relationships: ["prospect"] });
-
-      globex = await updated(globex, { relationships: ["customer", "partner"] });
-      expect(globex.relationships).toEqual(["customer", "partner"]);
-
-      // Leaving them out of an edit keeps them.
-      globex = await updated(globex, { city: "Berlin" });
-      expect(globex.relationships).toEqual(["customer", "partner"]);
-
-      globex = await updated(globex, { relationships: [] });
-      expect(globex.relationships).toEqual([]);
-      const read = companySchema.parse((await call("GET", `/companies/${globex.id}`)).json());
-      expect(read.relationships).toEqual([]);
-    });
-
-    it("refuses a forbidden combination (400), and changes nothing then", async () => {
-      const globex = await created({ relationships: ["supplier"] });
-      const res = await update(globex, {
-        city: "Berlin",
-        relationships: ["supplier", "former-supplier"],
+    it("refuses relationships when editing a Company (400), and changes nothing", async () => {
+      const globex = await created();
+      await t.setByHand(globex.id, ["prospect"]);
+      for (const relationships of [["customer"], [], ["prospect"]]) {
+        const res = await call("PATCH", `/companies/${globex.id}`, {
+          version: globex.version,
+          city: "Berlin",
+          relationships,
+        });
+        expect(errorsOf(res), JSON.stringify(relationships)).toEqual([
+          { path: "/relationships", message: FOLLOW },
+        ]);
+      }
+      expect(await read(globex)).toMatchObject({
+        city: null,
+        relationships: ["prospect"],
+        relationshipsSetByHand: ["prospect"],
+        version: 1,
       });
-      expect(errorsOf(res).map((error) => error.path)).toEqual(["/relationships"]);
-      const read = companySchema.parse((await call("GET", `/companies/${globex.id}`)).json());
-      expect(read).toMatchObject({ city: null, relationships: ["supplier"], version: 1 });
-    });
-
-    it("needs the version the client loaded (409 if stale), and changes nothing then", async () => {
-      const globex = await created({ relationships: ["prospect"] });
-      await updated(globex, { city: "Berlin" });
-
-      const res = await update(globex, { relationships: ["customer"] });
-      expect(res.statusCode).toBe(409);
-      expect(isProblem(problemSchema.parse(res.json()), "stale-version")).toBe(true);
-      const read = companySchema.parse((await call("GET", `/companies/${globex.id}`)).json());
-      expect(read.relationships).toEqual(["prospect"]);
     });
   });
 
-  it("can't change the Relationships of an archived Company (404); archive and restore keep them", async () => {
-    await signInAs(ADMIN);
-    const globex = await created({ relationships: ["customer", "supplier"] });
-    const archive = await call("POST", `/companies/${globex.id}/archive`, {
-      version: globex.version,
-    });
-    expect(archive.statusCode).toBe(204);
+  describe("set by hand before Deals and Contracts", () => {
+    it("are listed on every read, in the app's fixed order, marked as set by hand", async () => {
+      const hooli = await created("Hooli");
+      await t.setByHand(hooli.id, ["supplier", "partner", "customer"]);
+      await created("Initech");
 
-    const archived = { ...globex, version: globex.version + 1 };
-    expect((await update(archived, { relationships: [] })).statusCode).toBe(404);
-
-    const restored = await call("POST", `/companies/${globex.id}/restore`, {
-      version: archived.version,
-    });
-    expect(restored.statusCode).toBe(200);
-    expect(companySchema.parse(restored.json()).relationships).toEqual(["customer", "supplier"]);
-  });
-
-  it("lists them in the Archived view's Companies list", async () => {
-    await signInAs(ADMIN);
-    const globex = await created({ relationships: ["former-customer", "partner"] });
-    await call("POST", `/companies/${globex.id}/archive`, { version: globex.version });
-    const initech = await created({ name: "Initech" });
-    await call("POST", `/companies/${initech.id}/archive`, { version: initech.version });
-
-    const res = await call("GET", "/archived/companies");
-    expect(res.statusCode).toBe(200);
-    const archived = archivedCompanyPageSchema.parse(res.json());
-    expect(archived.items.map((company) => [company.name, company.relationships])).toEqual([
-      ["Initech", []],
-      ["Globex", ["former-customer", "partner"]],
-    ]);
-  });
-
-  describe("History", () => {
-    const historyOf = async (company: Company) =>
-      historyPageSchema.parse((await call("GET", `/companies/${company.id}/history`)).json());
-
-    it("lists each Relationship added and removed, one by one", async () => {
-      let globex = await created({ relationships: ["prospect", "partner"] });
-      globex = await updated(globex, { relationships: ["customer", "partner", "supplier"] });
-      await updated(globex, { relationships: [] });
-
-      const history = await historyOf(globex);
-      expect(history.items.map((entry) => [entry.kind, entry.changes])).toEqual([
-        [
-          "edited",
-          [
-            { field: "relationships", old: "customer", new: null },
-            { field: "relationships", old: "partner", new: null },
-            { field: "relationships", old: "supplier", new: null },
-          ],
-        ],
-        [
-          "edited",
-          [
-            { field: "relationships", old: "prospect", new: null },
-            { field: "relationships", old: null, new: "customer" },
-            { field: "relationships", old: null, new: "supplier" },
-          ],
-        ],
-        [
-          "created",
-          [
-            { field: "name", old: null, new: "Globex" },
-            { field: "relationships", old: null, new: "prospect" },
-            { field: "relationships", old: null, new: "partner" },
-          ],
-        ],
+      expect(await read(hooli)).toMatchObject({
+        relationships: ["customer", "partner", "supplier"],
+        relationshipsSetByHand: ["customer", "partner", "supplier"],
+      });
+      const list = companyPageSchema.parse((await call("GET", "/companies")).json());
+      expect(
+        list.items.map((company) => [
+          company.name,
+          company.relationships,
+          company.relationshipsSetByHand,
+        ]),
+      ).toEqual([
+        ["Hooli", ["customer", "partner", "supplier"], ["customer", "partner", "supplier"]],
+        ["Initech", [], []],
       ]);
-      expect(history.items[0]?.author?.id).toBe(t.ada.id);
     });
 
-    it("records nothing when the Relationships sent are the ones it has", async () => {
-      const globex = await created({ relationships: ["customer"] });
-      await updated(globex, { relationships: ["customer", "customer"] });
-      expect((await historyOf(globex)).items.map((entry) => entry.kind)).toEqual(["created"]);
+    it("stay through editing, archiving and restoring the Company", async () => {
+      await signInAs(ADMIN);
+      const globex = await created();
+      await t.setByHand(globex.id, ["customer", "supplier"]);
+      const edited = await call("PATCH", `/companies/${globex.id}`, {
+        version: globex.version,
+        city: "Berlin",
+      });
+      expect(edited.statusCode).toBe(200);
+      expect(companySchema.parse(edited.json()).relationships).toEqual(["customer", "supplier"]);
+
+      const archive = await call("POST", `/companies/${globex.id}/archive`, { version: 2 });
+      expect(archive.statusCode).toBe(204);
+      const restored = await call("POST", `/companies/${globex.id}/restore`, { version: 3 });
+      expect(restored.statusCode).toBe(200);
+      expect(companySchema.parse(restored.json())).toMatchObject({
+        relationships: ["customer", "supplier"],
+        relationshipsSetByHand: ["customer", "supplier"],
+      });
+    });
+
+    it("are listed in the Archived view's Companies list", async () => {
+      await signInAs(ADMIN);
+      const globex = await created();
+      await t.setByHand(globex.id, ["former-customer", "partner"]);
+      await call("POST", `/companies/${globex.id}/archive`, { version: globex.version });
+      const initech = await created("Initech");
+      await call("POST", `/companies/${initech.id}/archive`, { version: initech.version });
+
+      const res = await call("GET", "/archived/companies");
+      expect(res.statusCode).toBe(200);
+      const archived = archivedCompanyPageSchema.parse(res.json());
+      expect(archived.items.map((company) => [company.name, company.relationships])).toEqual([
+        ["Initech", []],
+        ["Globex", ["former-customer", "partner"]],
+      ]);
+    });
+  });
+  describe("the set-by-hand filter", () => {
+    /** The names of the Companies the list shows for this query string, and its total. */
+    async function listed(queryString: string): Promise<{ names: string[]; total: number }> {
+      const res = await call("GET", `/companies?${queryString}`);
+      expect(res.statusCode).toBe(200);
+      const page = companyPageSchema.parse(res.json());
+      return { names: page.items.map((item) => item.name), total: page.total };
+    }
+
+    async function cityCompany(name: string, city: string): Promise<Company> {
+      const res = await call("POST", "/companies", { name, city });
+      expect(res.statusCode).toBe(201);
+      return companySchema.parse(res.json());
+    }
+
+    it("lists exactly the Companies with a Relationship set by hand, alone and combined", async () => {
+      const acme = await cityCompany("Acme", "Hamburg");
+      await t.setByHand(acme.id, ["customer", "supplier"]);
+      const globex = await cityCompany("Globex", "Berlin");
+      await t.setByHand(globex.id, ["partner"]);
+      const hooli = await cityCompany("Hooli", "Hamburg");
+      await t.setByHand(hooli.id, ["prospect"]);
+      await cityCompany("Initech", "Hamburg");
+
+      expect(await listed("setByHand=true")).toEqual({
+        names: ["Acme", "Globex", "Hooli"],
+        total: 3,
+      });
+      expect(await listed("setByHand=true&search=hamburg")).toEqual({
+        names: ["Acme", "Hooli"],
+        total: 2,
+      });
+      expect(await listed("setByHand=true&relationship=partner&relationship=prospect")).toEqual({
+        names: ["Globex", "Hooli"],
+        total: 2,
+      });
+      expect(await listed("setByHand=true&search=hamburg&relationship=supplier")).toEqual({
+        names: ["Acme"],
+        total: 1,
+      });
+      // Nobody has none set by hand and none at all.
+      expect(await listed("setByHand=true&relationship=none")).toEqual({ names: [], total: 0 });
+      // Left out, or false, it filters nothing.
+      expect((await listed("setByHand=false")).total).toBe(4);
+      expect((await listed("")).total).toBe(4);
+    });
+
+    it("empties itself as Contracts are entered, group by group", async () => {
+      const acme = await ownedCompany("Acme", ["supplier", "partner"]);
+      await ownedCompany("Initech");
+      const res = await t.asAdmin("/supplies", { name: "Paper", unit: "box" });
+      expect(res.statusCode).toBe(201);
+      const paper = supplySchema.parse(res.json());
+
+      await entered(acme.id, {
+        kind: "supplier",
+        term: "ongoing",
+        startDate: "2026-01-01",
+        lines: [{ supplyId: paper.id, quantity: 10, price: 450 }],
+      });
+      // Partner is still set by hand.
+      expect(await listed("setByHand=true")).toEqual({ names: ["Acme"], total: 1 });
+
+      await entered(acme.id, {
+        kind: "partnership",
+        startDate: "2026-01-01",
+        about: "Joint stand at the trade fair",
+        accomplishes: "Leads from their visitors",
+      });
+      expect(await listed("setByHand=true")).toEqual({ names: [], total: 0 });
+      expect((await listed("relationship=supplier&relationship=partner")).names).toEqual(["Acme"]);
+    });
+
+    it("refuses a value other than true or false (400)", async () => {
+      for (const queryString of ["setByHand=yes", "setByHand=", "setByHand=1"]) {
+        const res = await call("GET", `/companies?${queryString}`);
+        expect(t.invalidPaths(res), queryString).toEqual(["/setByHand"]);
+      }
     });
   });
 });

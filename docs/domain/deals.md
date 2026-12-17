@@ -54,16 +54,15 @@ A **Deal** is an attempt by the Team to sell one or more **Products** to exactly
 
 ## Relationships
 
-A Company's **Relationships** start to follow from its Deals (ADR 0007). The Relationships module recomputes them, in the transaction that changes a Deal, with that Deal as the **cause** and the User who changed it as the author.
+A Company's **Relationships** follow from its Deals and Contracts (ADR 0007); no User sets them (see [contacts.md](contacts.md#relationships)). The Relationships module recomputes them, in the transaction that changes a Deal, with that Deal as the **cause** and the User who changed it as the author.
 
 - Opening a Deal makes its Company a **Prospect** if it has never had a sales Contract (see [contracts.md](contracts.md#relationships)). Any other sales Relationship set by hand (Customer, Former customer) is replaced. A Company that has had a sales Contract stays a Customer or Former customer.
 - Winning a Deal makes its Company a **Customer** while the new Contract runs: a Prospect becomes a Customer, and so does a Former customer whose win-back Deal is won. A Contract starting later counts for nothing until that day, so a Prospect whose Deal is won into one has no sales Relationship until then (the expiry sweep brings it up to date on the day).
 - Losing a Deal recomputes them: a Prospect whose last open Deal is lost has no sales Relationship left, while one with another open Deal stays a Prospect.
-- A group in which a Company has no Deal or Contract that counts keeps its Relationships as they were set by hand, and loses any that followed from its Deals and Contracts: today the supplier group (Supplier, Former supplier) and Partner always keep theirs, as does the sales group of a Company without a Deal or sales Contract.
+- A group in which a Company has no Deal or Contract that counts keeps its Relationships as they were set by hand before Deals and Contracts, and loses any that followed from its Deals and Contracts.
 - A Deal archived on its own counts for nothing (see [Archiving and restoring](#archiving-and-restoring)).
-- Each Relationship is **set by hand** or **follows from records**. Every Relationship there was before Deals came through set by hand. Company responses list those still set by hand as `relationshipsSetByHand`; the web app doesn't show it yet. A Prospect set by hand that a Deal then makes a Prospect follows from records from then on, with no History entry, since nothing about its value changed.
-- Each change is an `edited` entry in the Company's History by the User who changed the Deal, listing the Relationships removed and added, with `cause: { "kind": "deal", "id": … }`. Entries made by hand have `cause: null`. Editing a Deal changes no Relationship.
-- Until ticket "Relationships become read-only", Users can still set a Company's Relationships by hand on the Company, whatever its Deals.
+- Each Relationship is **set by hand** or **follows from records**. Every Relationship there was before Deals came through set by hand. Company responses list those still set by hand as `relationshipsSetByHand`, and the web app marks them. A Prospect set by hand that a Deal then makes a Prospect follows from records from then on, with no History entry, since nothing about its value changed.
+- Each change is an `edited` entry in the Company's History by the User who changed the Deal, listing the Relationships removed and added, with `cause: { "kind": "deal", "id": … }`. Entries from before Deals and Contracts, when Users set Relationships by hand, have `cause: null`. Editing a Deal changes no Relationship.
 
 ## History
 

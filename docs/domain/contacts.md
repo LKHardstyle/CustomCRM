@@ -33,18 +33,19 @@ A company's **Owners** are the Users who look after it (see `GLOSSARY.md`, Owner
 
 A company's **Relationships** say what it is to the Team (see `GLOSSARY.md`, Relationship): Prospect, Customer, Former customer, Partner, Supplier or Former supplier, a fixed list defined by the app. A company may have several, such as Customer and Supplier, or none. Contact persons have no Relationships of their own.
 
-- Every company response lists its `relationships`: an array of the values `prospect`, `customer`, `former-customer`, `partner`, `supplier` and `former-supplier`, always in that order and each at most once. So does each company in the Archived view's list.
-- They are set with `relationships`, the same array, on `POST /api/companies` and `PATCH /api/companies/:id`. On a `PATCH` it is the full new list: leave it out to keep them as they are, send `[]` to clear them all. A repeated value counts once, and the order sent doesn't matter. Changing them is an ordinary edit any User may make, so it sends `version` (`409` if stale).
-- A company is at most one of Prospect, Customer and Former customer, and at most one of Supplier and Former supplier. Anything else is refused with `400` at `/relationships`, and a value that isn't a Relationship at `/relationships/<n>`. Partner combines with anything. The database refuses a forbidden combination too.
-- Nothing sets them automatically: only a User, by hand.
-- A company with none shows "Not set" on its page, in the Companies list's Relationships column and in the Archived view. "Not set" isn't a value you can pick.
-- The Companies list (`GET /api/companies`) filters by Relationship with `relationship`, repeatable: `?relationship=customer&relationship=supplier`. A company matches if it has **any** of the chosen values. The value `none` matches companies without any Relationship, and combines with the others the same way (`?relationship=none&relationship=prospect`). Left out, every company matches. The filter works with `search`, and `total` and paging count only the companies that match. Any other value is `400` at `/relationship`. The Archived view's list has no such filter, and nothing sorts by Relationship.
-- The web app's Companies list has the filter as a row of checkboxes, each Relationship and "Not set" (sent as `none`). Ticking one starts again from the first page.
-- Each Relationship added or removed is listed in the company's History, one change each (`field: "relationships"`, the value as above): a removed one as `old`, an added one as `new`, those removed first. A company's creation lists the Relationships it was created with. Sending exactly the ones it has records nothing.
-- They can't be changed while the company is archived: it can't be edited then (`404`). Archiving and restoring keep them unchanged.
-- The web app's picker offers each of the two groups as a choice of one (with "None"), and Partner as a checkbox, so it can't offer a forbidden combination.
+- They follow from the company's Deals and Contracts (ADR 0007); no User sets them. Opening a Deal makes a company a Prospect (see [deals.md](deals.md#relationships)); a running sales Contract makes it a Customer, or a Former customer once none is running; a running supplier Contract a Supplier, or a Former supplier once none is running; and a running partnership Contract a Partner (see [contracts.md](contracts.md#relationships)). To fix a wrong Relationship, fix the Deal or Contract behind it.
+- Every company response lists its `relationships`: an array of the values `prospect`, `customer`, `former-customer`, `partner`, `supplier` and `former-supplier`, always in that order and each at most once. So does each company in the Archived view's list. A company is at most one of Prospect, Customer and Former customer, and at most one of Supplier and Former supplier; the database refuses anything else.
+- Sending `relationships` on `POST /api/companies` or `PATCH /api/companies/:id`, whatever its value, is `400` at `/relationships` ("Relationships follow from Deals and Contracts."), and nothing changes.
+- **Set by hand**: before Deals and Contracts, Users set Relationships by hand. Migration 0015 marked every Relationship there was as set by hand, with no History. Each company response lists `relationshipsSetByHand`, those of its Relationships still set by hand, in the same order. They fall into three groups: sales (Prospect, Customer, Former customer), supplier (Supplier, Former supplier) and partner (Partner). A group's hand-set values stay until the company's first Deal or Contract in that group; from then on the rules decide the group and replace them, with History. A hand-set value the rules give too stays, now following from records, and History lists nothing for it.
+- A company with none shows "Not set" on its page, in the Companies list's Relationships column and in the Archived view.
+- The Companies list (`GET /api/companies`) filters by Relationship with `relationship`, repeatable: `?relationship=customer&relationship=supplier`. A company matches if it has **any** of the chosen values. The value `none` matches companies without any Relationship, and combines with the others the same way (`?relationship=none&relationship=prospect`). Left out, every company matches. Any other value is `400` at `/relationship`.
+- `setByHand=true` keeps only the companies with any Relationship still set by hand: those whose Contracts the Team has yet to enter. It empties itself as Deals and Contracts are entered, group by group. `false` or left out filters nothing; any other value is `400` at `/setByHand`.
+- The filters work together and with `search`, and `total` and paging count only the companies that match. The Archived view's list has neither filter, and nothing sorts by Relationship.
+- The web app's Companies list has the Relationship filter as a row of checkboxes, each Relationship and "Not set" (sent as `none`), and a **Set by hand** checkbox. Ticking one starts again from the first page.
+- The company page shows the Relationships read-only, with a hint that they come from its Deals and Contracts, and marks each one still set by hand. The company form has no Relationship picker.
+- Each Relationship added or removed is listed in the company's History, one change each (`field: "relationships"`, the value as above): a removed one as `old`, an added one as `new`, those removed first, with the Deal or Contract that caused it (see [contracts.md](contracts.md#relationships)).
+- Archiving and restoring a company keep them unchanged.
 - Migration 0012 added Relationships. Companies created before it started with none, and no History was written for them.
-- A company's Relationships start to follow from its Deals and sales Contracts: opening a Deal makes the company a Prospect (see [deals.md](deals.md#relationships)), a running sales Contract a Customer, or a Former customer once none is running, and a running supplier Contract a Supplier, or a Former supplier once none is running (see [contracts.md](contracts.md#relationships)). Each company response also lists `relationshipsSetByHand`, those of its Relationships still set by hand, in the same order. Migration 0015 marked every Relationship there was as set by hand, with no History.
 
 ## What Owners may do
 
@@ -89,24 +90,24 @@ Every company and Contact person has a **History**: each change, who made it (a 
 
 Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/contacts/routes.ts`. Archiving, restoring and the Archived view are open to Members, but a Member may archive and restore only at companies they own, and the Archived lists show them only those companies' records (see [What Owners may do](#what-owners-may-do)).
 
-| Method | Path                                 | Role   | Purpose                                                                                                       |
-| ------ | ------------------------------------ | ------ | ------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/companies`                     | Member | List active companies (`search`, `relationship`, `limit`, `offset`)                                           |
-| POST   | `/api/companies`                     | Member | Create a company (optional `ownerIds`, `relationships`)                                                       |
-| GET    | `/api/companies/:id`                 | Member | Read a company (with `contactPersonCount`)                                                                    |
-| PATCH  | `/api/companies/:id`                 | Member | Update a company, its Owners and Relationships too (`version` required, optional `ownerIds`, `relationships`) |
-| POST   | `/api/companies/:id/archive`         | Member | Archive a company, its Contact persons, Interactions and Follow-ups (`version`, optional `note`)              |
-| GET    | `/api/companies/:id/history`         | Member | A company's History (`limit`, `offset`), newest first                                                         |
-| GET    | `/api/companies/:id/contact-persons` | Member | List a company's Contact persons                                                                              |
-| POST   | `/api/companies/:id/contact-persons` | Member | Add a Contact person                                                                                          |
-| GET    | `/api/contact-persons/:id`           | Member | Read a Contact person                                                                                         |
-| PATCH  | `/api/contact-persons/:id`           | Member | Update or move a Contact person (`version` required)                                                          |
-| POST   | `/api/contact-persons/:id/archive`   | Member | Archive a Contact person (`version`, optional `note`)                                                         |
-| GET    | `/api/contact-persons/:id/history`   | Member | A Contact person's History (`limit`, `offset`)                                                                |
-| POST   | `/api/companies/:id/restore`         | Member | Restore a company and the records archived along with it (`version`, optional `note`)                         |
-| POST   | `/api/contact-persons/:id/restore`   | Member | Restore a Contact person (`version`, `companyId` if their company is archived, optional `note`)               |
-| GET    | `/api/archived/companies`            | Member | List archived companies (`search`, `limit`, `offset`)                                                         |
-| GET    | `/api/archived/contact-persons`      | Member | List archived Contact persons (`search`, `limit`, `offset`)                                                   |
+| Method | Path                                 | Role   | Purpose                                                                                          |
+| ------ | ------------------------------------ | ------ | ------------------------------------------------------------------------------------------------ |
+| GET    | `/api/companies`                     | Member | List active companies (`search`, `relationship`, `setByHand`, `limit`, `offset`)                 |
+| POST   | `/api/companies`                     | Member | Create a company (optional `ownerIds`)                                                           |
+| GET    | `/api/companies/:id`                 | Member | Read a company (with `contactPersonCount`)                                                       |
+| PATCH  | `/api/companies/:id`                 | Member | Update a company and its Owners (`version` required, optional `ownerIds`)                        |
+| POST   | `/api/companies/:id/archive`         | Member | Archive a company, its Contact persons, Interactions and Follow-ups (`version`, optional `note`) |
+| GET    | `/api/companies/:id/history`         | Member | A company's History (`limit`, `offset`), newest first                                            |
+| GET    | `/api/companies/:id/contact-persons` | Member | List a company's Contact persons                                                                 |
+| POST   | `/api/companies/:id/contact-persons` | Member | Add a Contact person                                                                             |
+| GET    | `/api/contact-persons/:id`           | Member | Read a Contact person                                                                            |
+| PATCH  | `/api/contact-persons/:id`           | Member | Update or move a Contact person (`version` required)                                             |
+| POST   | `/api/contact-persons/:id/archive`   | Member | Archive a Contact person (`version`, optional `note`)                                            |
+| GET    | `/api/contact-persons/:id/history`   | Member | A Contact person's History (`limit`, `offset`)                                                   |
+| POST   | `/api/companies/:id/restore`         | Member | Restore a company and the records archived along with it (`version`, optional `note`)            |
+| POST   | `/api/contact-persons/:id/restore`   | Member | Restore a Contact person (`version`, `companyId` if their company is archived, optional `note`)  |
+| GET    | `/api/archived/companies`            | Member | List archived companies (`search`, `limit`, `offset`)                                            |
+| GET    | `/api/archived/contact-persons`      | Member | List archived Contact persons (`search`, `limit`, `offset`)                                      |
 
 Errors are RFC 9457 problem responses; validation errors list the offending fields. Any route may answer `503 Service Unavailable` while Entra can't be reached for the recheck (see below); the session is kept, so trying again later works.
 

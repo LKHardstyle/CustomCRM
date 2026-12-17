@@ -222,7 +222,6 @@ describe("companies page", () => {
       postalCode: "",
       city: "",
       countryCode: "",
-      relationships: [],
       ownerIds: [],
     });
   });
@@ -587,58 +586,45 @@ describe("Relationships", () => {
     );
   });
 
-  it("picks at most one of Prospect, Customer and Former customer, and of Supplier and Former supplier", async () => {
-    companyAt({ ...COMPANY, relationships: ["prospect"] });
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
-    const picker = screen.getByRole("group", { name: "Relationships" });
-    const customerSide = within(picker).getByRole("radiogroup", { name: "As a customer" });
-    const supplierSide = within(picker).getByRole("radiogroup", { name: "As a supplier" });
-    const checked = (group: HTMLElement) =>
-      within(group)
-        .getAllByRole("radio")
-        .filter((radio) => (radio as HTMLInputElement).checked)
-        .map((radio) => radio.getAttribute("value"));
-
-    expect(checked(customerSide)).toEqual(["prospect"]);
-    expect(checked(supplierSide)).toEqual([""]);
-
-    // Choosing Customer leaves Prospect: a forbidden combination can't be picked.
-    await user.click(within(customerSide).getByRole("radio", { name: "Customer" }));
-    expect(checked(customerSide)).toEqual(["customer"]);
-    await user.click(within(supplierSide).getByRole("radio", { name: "Supplier" }));
-    await user.click(within(supplierSide).getByRole("radio", { name: "Former supplier" }));
-    expect(checked(supplierSide)).toEqual(["former-supplier"]);
-    await user.click(within(picker).getByRole("checkbox", { name: "Partner" }));
-    await user.click(screen.getByRole("button", { name: "Save company" }));
-
-    await vi.waitFor(() => {
-      expect(patchBody()).toMatchObject({
-        relationships: ["customer", "partner", "former-supplier"],
-        version: 1,
-      });
+  it("marks each Relationship still set by hand, with a hint that they come from Deals and Contracts", async () => {
+    companyAt({
+      ...COMPANY,
+      relationships: ["customer", "partner", "supplier"],
+      relationshipsSetByHand: ["customer", "supplier"],
     });
-  });
-
-  it("clears them all", async () => {
-    companyAt({ ...COMPANY, relationships: ["customer", "partner"] });
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Edit" }));
-    const picker = screen.getByRole("group", { name: "Relationships" });
-    await user.click(
-      within(within(picker).getByRole("radiogroup", { name: "As a customer" })).getByRole("radio", {
-        name: "None",
-      }),
+    const relationships = (await screen.findByText("Relationships")).nextElementSibling;
+    expect(relationships?.textContent).toBe(
+      "Customer (set by hand), Partner, Supplier (set by hand)",
     );
-    await user.click(within(picker).getByRole("checkbox", { name: "Partner" }));
+    expect(
+      screen.getByText(
+        "Relationships follow from this company's Deals and Contracts. Those set by hand stay until a Deal or Contract decides them.",
+      ),
+    ).toBeDefined();
+    cleanup();
+
+    companyAt({ ...COMPANY, relationships: ["customer"] });
+    expect(
+      await screen.findByText("Relationships follow from this company's Deals and Contracts."),
+    ).toBeDefined();
+    expect(screen.queryByText(/set by hand/)).toBeNull();
+  });
+
+  it("offers no Relationship picker when editing a Company, and sends none", async () => {
+    companyAt({ ...COMPANY, relationships: ["prospect"], relationshipsSetByHand: ["prospect"] });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    expect(screen.queryByRole("group", { name: "Relationships" })).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Save company" }));
 
     await vi.waitFor(() => {
-      expect(patchBody()).toMatchObject({ relationships: [] });
+      expect(patchBody()).toMatchObject({ version: 1 });
     });
+    expect(patchBody()).not.toHaveProperty("relationships");
   });
 
-  it("sets them when creating a Company", async () => {
+  it("offers no Relationship picker when creating a Company, and sends none", async () => {
     mockApi({
       "GET /api/companies": () => Response.json({ items: [], total: 0 }),
       "GET /api/users": () => Response.json({ items: [] }),
@@ -647,16 +633,14 @@ describe("Relationships", () => {
     renderAt("/");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "New company" }));
+    expect(screen.queryByRole("group", { name: "Relationships" })).toBeNull();
     await user.type(screen.getByLabelText("Name *"), "Globex");
-    await user.click(screen.getByRole("radio", { name: "Prospect" }));
     await user.click(screen.getByRole("button", { name: "Create company" }));
 
     await vi.waitFor(() => {
-      expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({
-        name: "Globex",
-        relationships: ["prospect"],
-      });
+      expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({ name: "Globex" });
     });
+    expect(calls.find((c) => c.method === "POST")?.body).not.toHaveProperty("relationships");
   });
 
   describe("filtering the Companies list", () => {
@@ -732,6 +716,54 @@ describe("Relationships", () => {
       await user.click(within(filter).getByRole("checkbox", { name: "Prospect" }));
       await vi.waitFor(() => {
         expect(lastFilter()).toEqual(["prospect", "none"]);
+      });
+    });
+
+    it("lists only Companies with a Relationship set by hand, with the Relationship filter and search, from the first page", async () => {
+      mockApi({
+        "GET /api/companies": (url) =>
+          Response.json(
+            url.searchParams.get("setByHand") === "true"
+              ? {
+                  items: [
+                    {
+                      ...COMPANY,
+                      relationships: ["customer"],
+                      relationshipsSetByHand: ["customer"],
+                    },
+                  ],
+                  total: 1,
+                }
+              : { items: [COMPANY], total: 60 },
+          ),
+      });
+      renderAt("/");
+      const user = userEvent.setup();
+      await screen.findByText("1–25 of 60");
+      await user.click(screen.getByRole("button", { name: "Next" }));
+      await screen.findByText("26–50 of 60");
+
+      await user.click(screen.getByRole("checkbox", { name: "Set by hand" }));
+      expect(await screen.findByText("1–1 of 1")).toBeDefined();
+      let params = new URLSearchParams(calls.at(-1)?.search);
+      expect(params.get("setByHand")).toBe("true");
+      expect(params.get("offset")).toBe("0");
+
+      const filter = screen.getByRole("group", { name: "Relationship" });
+      await user.click(within(filter).getByRole("checkbox", { name: "Customer" }));
+      await user.type(screen.getByRole("searchbox"), "acme");
+      await vi.waitFor(() => {
+        params = new URLSearchParams(calls.at(-1)?.search);
+        expect(params.get("search")).toBe("acme");
+        expect(params.getAll("relationship")).toEqual(["customer"]);
+        expect(params.get("setByHand")).toBe("true");
+      });
+
+      // Unticking it lists every Company again; it isn't sent at all then.
+      await user.click(within(filter).getByRole("checkbox", { name: "Customer" }));
+      await user.click(screen.getByRole("checkbox", { name: "Set by hand" }));
+      await vi.waitFor(() => {
+        expect(calls.at(-1)?.search).toBe("?search=acme&limit=25&offset=0");
       });
     });
 

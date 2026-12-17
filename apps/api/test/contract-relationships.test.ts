@@ -55,6 +55,44 @@ describe.runIf(url)("Relationships from sales Contracts", () => {
     });
   });
 
+  it("replaces a hand-set sales group with its first sales Contract, keeping the supplier group set by hand", async () => {
+    const globex = await ownedCompany("Globex", ["customer", "supplier"]);
+
+    // 12 months from 2025-12-01 ran until 2026-11-30: the rules make it a Former customer.
+    const ended = await sale(globex.id, { term: "one-time", startDate: "2025-12-01" });
+
+    expect(await company(globex.id)).toMatchObject({
+      relationships: ["former-customer", "supplier"],
+      relationshipsSetByHand: ["supplier"],
+    });
+    const [latest] = await companyHistory(globex.id);
+    expect(latest).toMatchObject({
+      kind: "edited",
+      author: { id: t.ada.id },
+      changes: [
+        { field: "relationships", old: "customer", new: null },
+        { field: "relationships", old: null, new: "former-customer" },
+      ],
+      cause: { kind: "contract", id: ended.id },
+    });
+  });
+
+  it("keeps a hand-set Customer given a running sales Contract, now following from it", async () => {
+    const globex = await ownedCompany("Globex", ["customer", "supplier"]);
+
+    await sale(globex.id);
+
+    expect(await company(globex.id)).toMatchObject({
+      relationships: ["customer", "supplier"],
+      relationshipsSetByHand: ["supplier"],
+    });
+    // The value didn't change, so the Company's History lists no Relationship change.
+    const after = await companyHistory(globex.id);
+    expect(after.flatMap((entry) => entry.changes).map((change) => change.field)).not.toContain(
+      "relationships",
+    );
+  });
+
   it("makes a Prospect given a sales Contract a Customer", async () => {
     const globex = await ownedCompany();
     await openDeal(globex.id);
