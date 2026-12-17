@@ -1,0 +1,54 @@
+# Catalogue
+
+The **Catalogue** is what Deals and Contracts draw on: the **Products** the Team sells, the **Stages** of the pipeline, and the **one-time period**. **Admins** keep it from the **Admin settings** page; every User reads it. See `GLOSSARY.md` for the terms, and #81 for how Deals and Contracts use it.
+
+## Money
+
+The whole CRM uses one currency, set in the API's configuration (`CURRENCY`, an ISO 4217 code, `EUR` unless set). Prices are integers in its minor unit (cents for EUR), never floats. The Products list carries the currency so that clients show prices in it. Changing `CURRENCY` later converts no price.
+
+## Products
+
+- A Product has a **name** (trimmed, 1–200 characters), a **price** (an integer from 0 to 2,147,483,647 in the minor unit) and is **active** or **retired**.
+- Admins add Products (`POST /api/products`), and rename, reprice and retire them (`PATCH /api/products/:id`) with the `version` they loaded (`409` if stale). An edit that changes nothing writes nothing.
+- A name is unique among active Products, compared case-insensitively: a clash is `409` (`duplicate`, at `/name`), as for Company names. A retired Product frees its name, so a Product sold again can be added anew under the same name.
+- Retiring can't be undone (`retired: false` is `400`). A retired Product can't be added to a Deal or Contract, and those that have it keep it.
+- Changing a price changes no Deal or Contract: each line keeps the price the Product had when it was added.
+- Products are never deleted, because past Deals and Contracts refer to them.
+- The list (`GET /api/products`) shows the active Products by name, and with `includeRetired=true` the retired ones too. It is the whole list, not in pages.
+
+## Stages
+
+- The Stages are the open steps of the pipeline, in an order Admins keep. **Won** and **Lost** are how a Deal ends, not Stages, and never appear in the list.
+- The list (`GET /api/stages`) is in order, each Stage with its `position`, counted from 1 with no gaps. The migration starts it as Qualified, Proposal and Negotiation.
+- Admins add a Stage at the end of the list (`POST /api/stages`), and rename it or move it to a position (`PATCH /api/stages/:id`, with `version`, `409` if stale). Moving one shifts those in between by one; a position past the end of the list is `400`.
+- A Stage's name (trimmed, 1–100 characters) is unique among Stages, compared case-insensitively (`409`, `duplicate`, at `/name`).
+- Admins remove a Stage (`DELETE /api/stages/:id`); the Stages after it move up by one. There is always at least one Stage: removing the last is `409` (`cannot-remove-stage`). So is removing one that an open Deal stands in: whatever stands in a Stage refers to it with `on delete restrict`.
+- Changes to the Stages run one after another, so two Admins at once can't leave gaps or remove the last Stage between them.
+
+## The one-time period
+
+- How long a one-time Contract counts as running after it starts, in whole months: 12 unless an Admin sets it.
+- Any User reads it (`GET /api/settings/one-time-period`); Admins set it (`PUT`, 1–120 months, `400` otherwise).
+- A one-time Contract takes the period at the moment it is created; changing the period later moves no existing Contract.
+
+## Web app
+
+The navigation shows **Admin settings** to Admins only. The page has a section each for Products (with **Show retired**), Stages (with **Move up**, **Move down** and **Remove**) and the one-time period. A Member who opens it is told that only Admins can change these settings, and the page asks the API nothing.
+
+## API
+
+Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/catalogue/routes.ts`. A Member gets `403` (`role-required`) from every Admin route.
+
+| Method | Path                            | Role   | Purpose                                                       |
+| ------ | ------------------------------- | ------ | ------------------------------------------------------------- |
+| GET    | `/api/products`                 | Member | The currency and the Products by name (`includeRetired`)      |
+| POST   | `/api/products`                 | Admin  | Add a Product (`name`, `price`)                               |
+| PATCH  | `/api/products/:id`             | Admin  | Rename, reprice or retire a Product (`version`)               |
+| GET    | `/api/stages`                   | Member | The Stages in order                                           |
+| POST   | `/api/stages`                   | Admin  | Add a Stage at the end                                        |
+| PATCH  | `/api/stages/:id`               | Admin  | Rename a Stage or move it to a `position` (`version`)         |
+| DELETE | `/api/stages/:id`               | Admin  | Remove a Stage that is not the last and that no open Deal has |
+| GET    | `/api/settings/one-time-period` | Member | The one-time period in months                                 |
+| PUT    | `/api/settings/one-time-period` | Admin  | Set the one-time period (1–120 months)                        |
+
+Errors are RFC 9457 problem responses; validation errors list the offending fields. A duplicate name answers `409` with the `duplicate` problem, and removing the last Stage or one in use answers `409` with the `cannot-remove-stage` problem.

@@ -12,6 +12,7 @@ import type { EntraSignIn } from "../auth/entra.ts";
 import { registerGuard } from "../auth/guard.ts";
 import { authRoutes } from "../auth/routes.ts";
 import { createSessions } from "../auth/sessions.ts";
+import { catalogueRoutes } from "../catalogue/routes.ts";
 import { companiesOwnedBy } from "../contacts/owners.ts";
 import { contactsRoutes } from "../contacts/routes.ts";
 import type { Env } from "../config/env.ts";
@@ -27,6 +28,11 @@ export interface AppDeps {
   db: Db;
   /** Sign-in through Entra ID. Without it, only the development sign-in (if on) exists. */
   entra?: EntraSignIn | undefined;
+  /**
+   * The one currency the whole CRM uses (ISO 4217, `CURRENCY`): prices are integers in its minor
+   * unit. EUR unless configured.
+   */
+  currency?: string;
   /** The current time; tests move it. */
   clock?: () => Date;
   /** Where logs go (standard output by default); tests read them. */
@@ -52,6 +58,7 @@ export async function buildApp({
   env,
   db,
   entra,
+  currency = "EUR",
   clock = () => new Date(),
   logStream,
 }: AppDeps): Promise<FastifyInstance> {
@@ -121,6 +128,7 @@ export async function buildApp({
   await app.register(contactsRoutes(db), { prefix: "/api" });
   await app.register(interactionsRoutes(db, clock), { prefix: "/api" });
   await app.register(followUpsRoutes(db, clock), { prefix: "/api" });
+  await app.register(catalogueRoutes(db, currency), { prefix: "/api" });
 
   return app;
 }

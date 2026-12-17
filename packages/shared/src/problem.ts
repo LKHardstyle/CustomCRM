@@ -46,6 +46,8 @@ export const problemNameSchema = z.enum([
   "restore-clash",
   /** A restore of an Interaction whose Company is archived: the Company has to be restored first. */
   "company-archived",
+  /** A Stage that an open Deal stands in, or the last Stage, can't be removed. */
+  "cannot-remove-stage",
   "rate-limited",
   "internal-error",
   /** Sign-in can't start right now. */
@@ -72,6 +74,7 @@ export const PROBLEM_STATUS = {
   duplicate: 409,
   "restore-clash": 409,
   "company-archived": 409,
+  "cannot-remove-stage": 409,
   "rate-limited": 429,
   "internal-error": 500,
   "sign-in-unavailable": 503,
@@ -135,6 +138,7 @@ const problemSchemas = {
     }),
   }),
   "company-archived": fixed("company-archived"),
+  "cannot-remove-stage": fixed("cannot-remove-stage"),
   "rate-limited": fixed("rate-limited"),
   "internal-error": fixed("internal-error"),
   "sign-in-unavailable": fixed("sign-in-unavailable"),
@@ -154,6 +158,7 @@ export const problemSchema = z.discriminatedUnion("type", [
   problemSchemas.duplicate,
   problemSchemas["restore-clash"],
   problemSchemas["company-archived"],
+  problemSchemas["cannot-remove-stage"],
   problemSchemas["rate-limited"],
   problemSchemas["internal-error"],
   problemSchemas["sign-in-unavailable"],

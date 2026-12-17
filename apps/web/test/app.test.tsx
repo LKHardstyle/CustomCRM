@@ -14,6 +14,8 @@ import {
   type Interaction,
   type InteractionPage,
   type ProblemName,
+  type Product,
+  type Stage,
   type User,
 } from "@customcrm/shared";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -2402,6 +2404,252 @@ describe("Archived view", () => {
     expect((await screen.findByRole("alert")).textContent).toMatch(/Only an Admin or an Owner/);
     expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
     expect(calls.some((c) => c.path.startsWith("/api/archived"))).toBe(false);
+  });
+});
+
+describe("Admin settings", () => {
+  const LICENCE: Product = {
+    id: "77777777-7777-4777-8777-777777777771",
+    name: "Licence",
+    price: 49_900,
+    retired: false,
+    version: 1,
+  };
+  const OLD_PLAN: Product = {
+    id: "77777777-7777-4777-8777-777777777772",
+    name: "Old plan",
+    price: 1_000,
+    retired: true,
+    version: 3,
+  };
+  const STAGES: Stage[] = [
+    { id: "88888888-8888-4888-8888-888888888881", name: "Qualified", position: 1, version: 1 },
+    { id: "88888888-8888-4888-8888-888888888882", name: "Proposal", position: 2, version: 1 },
+    { id: "88888888-8888-4888-8888-888888888883", name: "Negotiation", position: 3, version: 1 },
+  ];
+
+  function mockCatalogue(handlers: Record<string, Handler> = {}): void {
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/products": (url) =>
+        Response.json({
+          currency: "EUR",
+          items:
+            url.searchParams.get("includeRetired") === "true" ? [LICENCE, OLD_PLAN] : [LICENCE],
+        }),
+      "GET /api/stages": () => Response.json({ items: STAGES }),
+      "GET /api/settings/one-time-period": () => Response.json({ months: 12 }),
+      ...handlers,
+    });
+  }
+
+  const sent = (method: string, path: string) =>
+    calls.find((c) => c.method === method && c.path === path)?.body;
+
+  it("is linked for Admins, with the Products, the Stages in order and the period", async () => {
+    mockCatalogue();
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Admin settings" }));
+
+    expect(await screen.findByRole("heading", { name: "Admin settings" })).toBeDefined();
+    const products = screen.getByRole("region", { name: "Products" });
+    const licence = (await within(products).findByText("Licence")).closest("tr");
+    expect(within(licence as HTMLElement).getByText("€499.00")).toBeDefined();
+    expect(within(products).queryByText("Old plan")).toBeNull();
+
+    await user.click(within(products).getByRole("checkbox", { name: "Show retired" }));
+    const old = (await within(products).findByText("Old plan")).closest("tr");
+    expect(within(old as HTMLElement).getByText("Retired")).toBeDefined();
+    expect(within(old as HTMLElement).queryByRole("button", { name: "Retire" })).toBeNull();
+
+    const stages = screen.getByRole("region", { name: "Stages" });
+    expect(
+      within(stages)
+        .getAllByRole("listitem")
+        .map((item) => within(item).getByText(/^(Qualified|Proposal|Negotiation)$/).textContent),
+    ).toEqual(["Qualified", "Proposal", "Negotiation"]);
+    expect(screen.getByLabelText<HTMLInputElement>("One-time period (months)").value).toBe("12");
+  });
+
+  it("adds a Product, sending its price in the currency's minor unit", async () => {
+    mockCatalogue({
+      "POST /api/products": () =>
+        Response.json({ ...LICENCE, id: OLD_PLAN.id, name: "Support plan" }, { status: 201 }),
+    });
+    renderAt("/admin");
+    const user = userEvent.setup();
+    const products = await screen.findByRole("region", { name: "Products" });
+    await user.type(await within(products).findByLabelText("Name *"), "Support plan");
+    await user.type(within(products).getByLabelText("Price (EUR) *"), "120.5");
+    await user.click(within(products).getByRole("button", { name: "Add product" }));
+
+    await vi.waitFor(() => {
+      expect(sent("POST", "/api/products")).toEqual({ name: "Support plan", price: 12_050 });
+    });
+  });
+
+  it("refuses a price with more decimals than the currency has, before sending it", async () => {
+    mockCatalogue();
+    renderAt("/admin");
+    const user = userEvent.setup();
+    const products = await screen.findByRole("region", { name: "Products" });
+    await user.type(await within(products).findByLabelText("Name *"), "Support plan");
+    await user.type(within(products).getByLabelText("Price (EUR) *"), "1.234");
+    await user.click(within(products).getByRole("button", { name: "Add product" }));
+
+    expect(within(products).getByLabelText("Price (EUR) *").getAttribute("aria-invalid")).toBe(
+      "true",
+    );
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("marks a Product's name as taken when the API says it is", async () => {
+    const taken = "An active Product with this name already exists.";
+    mockCatalogue({
+      "POST /api/products": () =>
+        problem("duplicate", { detail: taken, errors: [{ path: "/name", message: taken }] }),
+    });
+    renderAt("/admin");
+    const user = userEvent.setup();
+    const products = await screen.findByRole("region", { name: "Products" });
+    await user.type(await within(products).findByLabelText("Name *"), "licence");
+    await user.type(within(products).getByLabelText("Price (EUR) *"), "10");
+    await user.click(within(products).getByRole("button", { name: "Add product" }));
+
+    expect(await within(products).findByText(taken)).toBeDefined();
+  });
+
+  it("renames, reprices and retires a Product with the version it was loaded at", async () => {
+    mockCatalogue({
+      [`PATCH /api/products/${LICENCE.id}`]: () => Response.json({ ...LICENCE, version: 2 }),
+    });
+    renderAt("/admin");
+    const user = userEvent.setup();
+    const products = await screen.findByRole("region", { name: "Products" });
+    const row = (await within(products).findByText("Licence")).closest("tr") as HTMLElement;
+    await user.click(within(row).getByRole("button", { name: "Edit" }));
+    const name = within(row).getByLabelText("Name of Licence");
+    await user.clear(name);
+    await user.type(name, "Licence (yearly)");
+    const price = within(row).getByLabelText("Price of Licence (EUR)");
+    await user.clear(price);
+    await user.type(price, "599");
+    await user.click(within(row).getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => {
+      expect(sent("PATCH", `/api/products/${LICENCE.id}`)).toEqual({
+        version: 1,
+        name: "Licence (yearly)",
+        price: 59_900,
+      });
+    });
+
+    calls = [];
+    const again = (await within(products).findByText("Licence")).closest("tr") as HTMLElement;
+    await user.click(within(again).getByRole("button", { name: "Retire" }));
+    await vi.waitFor(() => {
+      expect(sent("PATCH", `/api/products/${LICENCE.id}`)).toEqual({ version: 1, retired: true });
+    });
+  });
+
+  it("adds, renames, moves and removes Stages", async () => {
+    const [qualified, , negotiation] = STAGES;
+    if (qualified === undefined || negotiation === undefined) throw new Error("No Stages");
+    mockCatalogue({
+      "POST /api/stages": () =>
+        Response.json({ ...qualified, name: "Contract sent", position: 4 }, { status: 201 }),
+      [`PATCH /api/stages/${qualified.id}`]: () => Response.json({ ...qualified, version: 2 }),
+      [`DELETE /api/stages/${negotiation.id}`]: () =>
+        problem("cannot-remove-stage", {
+          detail: "Open Deals stand in Negotiation. Move them to another Stage first.",
+        }),
+    });
+    renderAt("/admin");
+    const user = userEvent.setup();
+    const stages = await screen.findByRole("region", { name: "Stages" });
+    await within(stages).findByText("Qualified");
+
+    await user.type(within(stages).getByLabelText("New Stage"), "Contract sent");
+    await user.click(within(stages).getByRole("button", { name: "Add stage" }));
+    await vi.waitFor(() => {
+      expect(sent("POST", "/api/stages")).toEqual({ name: "Contract sent" });
+    });
+
+    expect(within(stages).getByRole("button", { name: "Move Qualified up" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    await user.click(within(stages).getByRole("button", { name: "Move Qualified down" }));
+    await vi.waitFor(() => {
+      expect(sent("PATCH", `/api/stages/${qualified.id}`)).toEqual({ version: 1, position: 2 });
+    });
+
+    calls = [];
+    await user.click(within(stages).getByRole("button", { name: "Rename Qualified" }));
+    const name = within(stages).getByLabelText("Name of Qualified");
+    await user.clear(name);
+    await user.type(name, "Lead");
+    await user.click(within(stages).getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => {
+      expect(sent("PATCH", `/api/stages/${qualified.id}`)).toEqual({ version: 1, name: "Lead" });
+    });
+
+    await user.click(within(stages).getByRole("button", { name: "Remove Negotiation" }));
+    expect((await within(stages).findByRole("alert")).textContent).toBe(
+      "Open Deals stand in Negotiation. Move them to another Stage first.",
+    );
+  });
+
+  it("offers no Remove for the only Stage", async () => {
+    mockCatalogue({ "GET /api/stages": () => Response.json({ items: STAGES.slice(0, 1) }) });
+    renderAt("/admin");
+    const stages = await screen.findByRole("region", { name: "Stages" });
+    await within(stages).findByText("Qualified");
+    expect(within(stages).queryByRole("button", { name: "Remove Qualified" })).toBeNull();
+  });
+
+  it("sets the one-time period, checked in the browser first", async () => {
+    mockCatalogue({ "PUT /api/settings/one-time-period": () => Response.json({ months: 24 }) });
+    renderAt("/admin");
+    const user = userEvent.setup();
+    const months = await screen.findByLabelText("One-time period (months)");
+    await vi.waitFor(() => {
+      expect((months as HTMLInputElement).value).toBe("12");
+    });
+    await user.clear(months);
+    await user.type(months, "121");
+    await user.click(screen.getByRole("button", { name: "Save period" }));
+    expect(months.getAttribute("aria-invalid")).toBe("true");
+    expect(calls.some((c) => c.method === "PUT")).toBe(false);
+
+    await user.clear(months);
+    await user.type(months, "24");
+    await user.click(screen.getByRole("button", { name: "Save period" }));
+    await vi.waitFor(() => {
+      expect(sent("PUT", "/api/settings/one-time-period")).toEqual({ months: 24 });
+    });
+  });
+
+  it("is hidden from Members, and refuses them without asking the API", async () => {
+    mockCatalogue({
+      "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
+      "GET /api/companies": () => Response.json({ items: [COMPANY], total: 1 }),
+    });
+    renderAt("/");
+    await screen.findByRole("link", { name: "Acme GmbH" });
+    expect(screen.queryByRole("link", { name: "Admin settings" })).toBeNull();
+
+    cleanup();
+    renderAt("/admin");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Only an Admin can change these settings.",
+    );
+    expect(screen.queryByRole("region", { name: "Products" })).toBeNull();
+    expect(
+      calls.some((c) =>
+        ["/api/products", "/api/stages", "/api/settings/one-time-period"].includes(c.path),
+      ),
+    ).toBe(false);
   });
 });
 

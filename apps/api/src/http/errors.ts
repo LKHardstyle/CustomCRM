@@ -160,6 +160,15 @@ export const companyArchived = (
     detail: `${companyName} is archived. Restore ${companyName} first, then this ${record}.`,
   });
 
+/** A Stage can't be removed while an open Deal stands in it, nor if it is the last one. */
+export const cannotRemoveStage = (detail: string): HttpProblem =>
+  new HttpProblem({
+    type: problemType("cannot-remove-stage"),
+    title: "Conflict",
+    status: 409,
+    detail,
+  });
+
 export const rateLimited = (): HttpProblem =>
   new HttpProblem({
     type: problemType("rate-limited"),

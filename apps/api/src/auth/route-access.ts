@@ -13,6 +13,12 @@ interface RouteAccess {
 export const member = (...problems: ProblemName[]): RouteAccess => ({ access: "member", problems });
 
 /**
+ * Route config for what only Admins may do whatever the record, such as keeping the Catalogue.
+ * The guard refuses every Member with 403 (`role-required`) before the request is read.
+ */
+export const admin = (...problems: ProblemName[]): RouteAccess => ({ access: "admin", problems });
+
+/**
  * Route config for what needs an Admin's powers at the record's Company: archiving and restoring
  * (ADR 0006). Any User may call it; whether they are an Admin or one of the Company's current
  * Owners depends on the record, so the repository checks it in the transaction of the change and

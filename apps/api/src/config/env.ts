@@ -37,6 +37,16 @@ const envSchema = z
       .enum(["fatal", "error", "warn", "info", "debug", "trace", "silent"])
       .default("info"),
     DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+    /**
+     * The one currency the whole CRM uses, as an ISO 4217 code. Prices are stored as integers in
+     * its minor unit, so changing it later doesn't convert any price.
+     */
+    CURRENCY: z
+      .string()
+      .default("EUR")
+      .refine((code) => Intl.supportedValuesOf("currency").includes(code), {
+        error: "Must be an ISO 4217 currency code, such as EUR",
+      }),
     /** Lets anyone sign in as any fake User and Role. Development and tests only. */
     DEV_SIGN_IN: flag,
     ...entraFields,
