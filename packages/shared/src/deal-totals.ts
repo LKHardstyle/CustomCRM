@@ -11,7 +11,8 @@ function scaled(text: string, decimals: number): bigint {
   const match = /^(\d+)(?:\.(\d*))?$/.exec(text);
   if (match === null) throw new Error(`Not a non-negative decimal: ${text}`);
   const [, whole = "", fraction = ""] = match;
-  if (fraction.replace(/0+$/, "").length > decimals) {
+  // Digits past `decimals` may only be zeros. Anchored at both ends, so linear on long input.
+  if (!/^0*$/.test(fraction.slice(decimals))) {
     throw new Error(`More than ${String(decimals)} decimals: ${text}`);
   }
   return BigInt(whole + fraction.padEnd(decimals, "0").slice(0, decimals));
