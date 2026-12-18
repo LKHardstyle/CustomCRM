@@ -6,7 +6,7 @@ interface FieldProps {
   value: string;
   onChange: (value: string) => void;
   error?: string | undefined;
-  type?: "text" | "email" | "tel" | "url" | "datetime-local" | "date";
+  type?: "text" | "search" | "email" | "tel" | "url" | "datetime-local" | "date";
   /** The latest value a datetime-local or date field offers. */
   max?: string | undefined;
   /** The earliest value a date field offers. */

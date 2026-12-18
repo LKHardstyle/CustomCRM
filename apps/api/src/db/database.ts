@@ -1,4 +1,6 @@
 import type {
+  ContractTerm,
+  DealState,
   HistoryChange,
   HistoryKind,
   InteractionDirection,
@@ -52,8 +54,9 @@ export interface ContactPersonsTable {
 }
 
 /**
- * Mirrors migrations/0004_history.sql, 0006_history_notes.sql, 0008_interaction_history.sql and
- * 0013_follow_ups.sql.
+ * Mirrors migrations/0004_history.sql, 0006_history_notes.sql, 0008_interaction_history.sql,
+ * 0013_follow_ups.sql, 0015_deals.sql, 0016_contracts.sql, 0021_crm_authored_history.sql and
+ * 0023_supply_tidying.sql.
  * Rows are never updated or deleted (ADR 0005). Exactly one of the record ids is set.
  */
 export interface HistoryEntriesTable {
@@ -62,8 +65,12 @@ export interface HistoryEntriesTable {
   contact_person_id: string | null;
   interaction_id: string | null;
   follow_up_id: string | null;
+  deal_id: string | null;
+  contract_id: string | null;
+  supply_id: string | null;
   kind: HistoryKind;
-  user_id: string;
+  /** The User who made the change; null when the CRM made it (0021_crm_authored_history.sql). */
+  user_id: string | null;
   seq: Generated<string>;
   at: Generated<Date>;
   /** Written as JSON text, read back parsed. */
@@ -71,6 +78,10 @@ export interface HistoryEntriesTable {
   cascaded_from: string | null;
   /** An Admin's note on an archive or restore; never on a cascaded entry. */
   note: string | null;
+  /** On a Company's entry: the Deal whose change changed its Relationships. */
+  cause_deal_id: string | null;
+  /** On a Company's entry: the Contract whose change changed its Relationships. */
+  cause_contract_id: string | null;
 }
 
 /** Mirrors migrations/0007_interactions.sql, 0009_unanswered.sql and 0010_archived_interactions.sql. */
@@ -139,11 +150,13 @@ export interface CompanyOwnersTable {
   user_id: string;
 }
 
-/** Mirrors migrations/0012_company_relationships.sql. */
+/** Mirrors migrations/0012_company_relationships.sql and 0015_deals.sql. */
 export interface CompanyRelationshipsTable {
   company_id: string;
   relationship: Relationship;
   exclusive_group: GeneratedAlways<string>;
+  /** Set by hand (true), or following from the Company's Deals and Contracts (false). */
+  set_by_hand: Generated<boolean>;
 }
 
 /** Mirrors migrations/0002_users_sessions.sql. */
@@ -170,8 +183,147 @@ export interface SessionsTable {
 /**
  * Table types for Kysely. Each feature adds its tables here alongside its SQL migration.
  */
+/** Mirrors migrations/0014_catalogue.sql. */
+export interface ProductsTable {
+  id: Generated<string>;
+  name: string;
+  price: number;
+  retired_at: Date | null;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+  version: Generated<number>;
+}
+
+/** Mirrors migrations/0014_catalogue.sql. Positions are 1, 2, 3, … at the end of a transaction. */
+export interface StagesTable {
+  id: Generated<string>;
+  name: string;
+  position: number;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+  version: Generated<number>;
+}
+
+/** Mirrors migrations/0014_catalogue.sql: exactly one row. */
+export interface SettingsTable {
+  id: Generated<boolean>;
+  one_time_period_months: number;
+  updated_at: Timestamp;
+}
+
+/** Mirrors migrations/0015_deals.sql, 0018_deal_decisions.sql and 0022_archived_deals_and_contracts.sql. */
+export interface DealsTable {
+  id: Generated<string>;
+  company_id: string;
+  title: string;
+  /** A calendar day; read back as `YYYY-MM-DD` text, never as a Date. */
+  expected_close_on: ColumnType<string, string, string>;
+  state: Generated<DealState>;
+  /** Set while open, and only then. */
+  stage_id: string | null;
+  /** numeric(5, 2): read back as text. */
+  discount_percent: ColumnType<string | null, string | null, string | null>;
+  discount_amount: number | null;
+  /** Who won or lost it, and when: set exactly when it is no longer open. */
+  decided_by: ColumnType<string | null, string | null | undefined, string | null>;
+  decided_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  archived_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** Set when archived: on its own (false) or along with its Company (true). */
+  archived_along_with_company: ColumnType<
+    boolean | null,
+    boolean | null | undefined,
+    boolean | null
+  >;
+  created_by: string;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+  version: Generated<number>;
+}
+
+export interface DealUsersTable {
+  deal_id: string;
+  user_id: string;
+}
+
+export interface DealLinesTable {
+  deal_id: string;
+  product_id: string;
+  position: number;
+  /** numeric(12, 3): read back as text. */
+  quantity: ColumnType<string, string, string>;
+  price: number;
+}
+
+/** Mirrors migrations/0016_contracts.sql and 0022_archived_deals_and_contracts.sql. */
+export interface ContractsTable {
+  id: Generated<string>;
+  company_id: string;
+  kind: "sales" | "supplier" | "partnership";
+  /** Sales and supplier Contracts only. */
+  term: ContractTerm | null;
+  /** Calendar days; read back as `YYYY-MM-DD` text, never as a Date. */
+  starts_on: ColumnType<string, string, string>;
+  ends_on: ColumnType<string | null, string | null | undefined, string | null>;
+  runs_until: ColumnType<string | null, string | null | undefined, string | null>;
+  /** numeric(5, 2): read back as text. */
+  discount_percent: ColumnType<string | null, string | null, string | null>;
+  discount_amount: number | null;
+  about: ColumnType<string | null, string | null | undefined, string | null>;
+  accomplishes: ColumnType<string | null, string | null | undefined, string | null>;
+  deal_id: ColumnType<string | null, string | null | undefined, string | null>;
+  archived_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** Set when archived: on its own (false) or along with its Company (true). */
+  archived_along_with_company: ColumnType<
+    boolean | null,
+    boolean | null | undefined,
+    boolean | null
+  >;
+  created_by: string;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+  version: Generated<number>;
+}
+
+/** Mirrors migrations/0016_contracts.sql and 0017_supplies.sql (the reference to Supplies). */
+export interface ContractLinesTable {
+  contract_id: string;
+  /** Sales Contracts only. */
+  product_id: ColumnType<string | null, string | null | undefined, string | null>;
+  /** Supplier Contracts only. */
+  supply_id: ColumnType<string | null, string | null | undefined, string | null>;
+  position: number;
+  /** numeric(12, 3): read back as text. */
+  quantity: ColumnType<string, string, string>;
+  price: number;
+}
+
+/** Mirrors migrations/0017_supplies.sql and 0023_supply_tidying.sql. */
+export interface SuppliesTable {
+  id: Generated<string>;
+  unit: string;
+  /** The Supply it was merged into; it then has no names and no Contract lines. */
+  merged_into: ColumnType<string | null, never, string>;
+  created_by: string;
+  created_at: Generated<Date>;
+  updated_at: Timestamp;
+  version: Generated<number>;
+}
+
+/** Mirrors migrations/0017_supplies.sql: one primary name per Supply, any number of others. */
+export interface SupplyNamesTable {
+  supply_id: string;
+  name: string;
+  is_primary: boolean;
+  created_at: Generated<Date>;
+}
+
 export interface Database {
   companies: CompaniesTable;
+  contracts: ContractsTable;
+  contract_lines: ContractLinesTable;
+  deals: DealsTable;
+  deal_lines: DealLinesTable;
+  deal_users: DealUsersTable;
   company_owners: CompanyOwnersTable;
   company_relationships: CompanyRelationshipsTable;
   contact_persons: ContactPersonsTable;
@@ -182,6 +334,11 @@ export interface Database {
   interactions: InteractionsTable;
   interaction_contact_persons: InteractionContactPersonsTable;
   interaction_users: InteractionUsersTable;
+  products: ProductsTable;
+  settings: SettingsTable;
+  stages: StagesTable;
+  supplies: SuppliesTable;
+  supply_names: SupplyNamesTable;
   users: UsersTable;
   sessions: SessionsTable;
 }

@@ -7,6 +7,7 @@ import {
   Outlet,
 } from "@tanstack/react-router";
 import { SignedInLayout } from "./components/SignedInLayout.tsx";
+import { AdminSettingsPage } from "./pages/AdminSettingsPage.tsx";
 import { ArchivedPage } from "./pages/ArchivedPage.tsx";
 import { CompaniesPage } from "./pages/CompaniesPage.tsx";
 import { CompanyPage } from "./pages/CompanyPage.tsx";
@@ -15,8 +16,10 @@ import { DevSignInPage } from "./pages/DevSignInPage.tsx";
 import { FollowUpsPage } from "./pages/FollowUpsPage.tsx";
 import { InteractionsPage } from "./pages/InteractionsPage.tsx";
 import { NoAccessPage } from "./pages/NoAccessPage.tsx";
+import { PipelinePage } from "./pages/PipelinePage.tsx";
 import { SignedOutPage } from "./pages/SignedOutPage.tsx";
 import { SignInFailedPage } from "./pages/SignInFailedPage.tsx";
+import { SupplyPage } from "./pages/SupplyPage.tsx";
 
 export interface RouterContext {
   /** Leaves the app for a URL outside it (a full page load), such as the start of sign-in. */
@@ -61,16 +64,29 @@ const companiesRoute = createRoute({
   component: CompaniesPage,
 });
 
+/**
+ * The Deal or Contract a Company's page shows, opening its tab: as a link from the Company's
+ * History names the cause of a Relationship change.
+ */
+function shownSearch(search: Record<string, unknown>): { deal?: string; contract?: string } {
+  const deal = idSchema.safeParse(search["deal"]);
+  if (deal.success) return { deal: deal.data };
+  const contract = idSchema.safeParse(search["contract"]);
+  return contract.success ? { contract: contract.data } : {};
+}
+
 const companyRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/companies/$companyId",
+  validateSearch: shownSearch,
   params: {
     parse: (raw) => ({ companyId: idSchema.parse(raw.companyId) }),
     stringify: (params) => ({ companyId: params.companyId }),
   },
   component: function CompanyRouteComponent() {
     const { companyId } = companyRoute.useParams();
-    return <CompanyPage key={companyId} companyId={companyId} />;
+    const shown = companyRoute.useSearch();
+    return <CompanyPage key={companyId} companyId={companyId} shown={shown} />;
   },
 });
 
@@ -138,6 +154,34 @@ const archivedRoute = createRoute({
   component: ArchivedPage,
 });
 
+/** The pipeline: open Deals by Stage, and won and lost ones. */
+const pipelineRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/pipeline",
+  component: PipelinePage,
+});
+
+/** Admin settings, for Admins only: the Catalogue that Deals and Contracts draw on. */
+const adminRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/admin",
+  component: AdminSettingsPage,
+});
+
+/** A Supply: what the Team buys of it from each Supplier, and its History. */
+const supplyRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/supplies/$supplyId",
+  params: {
+    parse: (raw) => ({ supplyId: idSchema.parse(raw.supplyId) }),
+    stringify: (params) => ({ supplyId: params.supplyId }),
+  },
+  component: function SupplyRouteComponent() {
+    const { supplyId } = supplyRoute.useParams();
+    return <SupplyPage key={supplyId} supplyId={supplyId} />;
+  },
+});
+
 const devSignInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/dev-sign-in",
@@ -178,7 +222,10 @@ const routeTree = rootRoute.addChildren([
     interactionsRoute,
     unansweredRoute,
     followUpsRoute,
+    pipelineRoute,
     archivedRoute,
+    adminRoute,
+    supplyRoute,
   ]),
   devSignInRoute,
   signedOutRoute,

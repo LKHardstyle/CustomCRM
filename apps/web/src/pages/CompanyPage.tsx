@@ -6,6 +6,8 @@ import { api, isApiProblem } from "../api.ts";
 import { ArchiveDialog } from "../components/ArchiveDialog.tsx";
 import { CompanyForm } from "../components/CompanyForm.tsx";
 import { CompanyPicker } from "../components/CompanyPicker.tsx";
+import { ContractList } from "../components/ContractList.tsx";
+import { DealList } from "../components/DealList.tsx";
 import { ContactPersonForm } from "../components/ContactPersonForm.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
 import { FollowUpList } from "../components/FollowUpList.tsx";
@@ -15,10 +17,22 @@ import { noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
 import { toFailure } from "../forms.ts";
 import { ownerNames } from "../owners.ts";
-import { relationshipNames } from "../relationships.ts";
+import { RelationshipsSetByHand } from "../components/RelationshipsSetByHand.tsx";
 import { useMayArchiveAt } from "../signedInUser.ts";
 
-export function CompanyPage({ companyId }: { companyId: string }): ReactElement {
+/** The Deal or Contract the page shows, opening its tab (a link from the History names it). */
+export interface Shown {
+  deal?: string | undefined;
+  contract?: string | undefined;
+}
+
+export function CompanyPage({
+  companyId,
+  shown = {},
+}: {
+  companyId: string;
+  shown?: Shown;
+}): ReactElement {
   const company = useQuery({
     queryKey: ["company", companyId],
     queryFn: ({ signal }) => api.getCompany(companyId, signal),
@@ -37,10 +51,10 @@ export function CompanyPage({ companyId }: { companyId: string }): ReactElement 
       </section>
     );
   }
-  return <CompanyDetails company={company.data} />;
+  return <CompanyDetails company={company.data} shown={shown} />;
 }
 
-function CompanyDetails({ company }: { company: Company }): ReactElement {
+function CompanyDetails({ company, shown }: { company: Company; shown: Shown }): ReactElement {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
@@ -131,6 +145,15 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
         update={update.mutateAsync}
       />
       <Tabs
+        // Following a link to a Deal or Contract opens its tab, even from this page's History.
+        key={shown.deal ?? shown.contract ?? ""}
+        initial={
+          shown.deal !== undefined
+            ? "Deals"
+            : shown.contract !== undefined
+              ? "Contracts"
+              : undefined
+        }
         tabs={[
           { label: "Contact persons", content: () => <ContactPersons company={company} /> },
           {
@@ -143,6 +166,21 @@ function CompanyDetails({ company }: { company: Company }): ReactElement {
             label: "Follow-ups",
             content: () => (
               <FollowUpList of="company" company={{ id: company.id, name: company.name }} />
+            ),
+          },
+          {
+            label: "Deals",
+            content: () => (
+              <DealList company={{ id: company.id, name: company.name }} shown={shown.deal} />
+            ),
+          },
+          {
+            label: "Contracts",
+            content: () => (
+              <ContractList
+                company={{ id: company.id, name: company.name }}
+                shown={shown.contract}
+              />
             ),
           },
           { label: "History", content: () => <HistoryList companyId={company.id} /> },
@@ -185,7 +223,18 @@ function CompanyFacts({
   ) : (
     <dl className="card details">
       <dt>Relationships</dt>
-      <dd>{relationshipNames(company.relationships)}</dd>
+      <dd>
+        <RelationshipsSetByHand
+          relationships={company.relationships}
+          setByHand={company.relationshipsSetByHand}
+        />
+      </dd>
+      <dd className="hint">
+        Relationships follow from this company&apos;s Deals and Contracts.
+        {company.relationshipsSetByHand.length > 0
+          ? " Those set by hand stay until a Deal or Contract decides them."
+          : null}
+      </dd>
       <dt>Owners</dt>
       <dd>{company.owners.length === 0 ? "None" : ownerNames(company.owners)}</dd>
       <dt>Legal name</dt>

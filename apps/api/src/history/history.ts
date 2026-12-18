@@ -1,4 +1,5 @@
 import type {
+  HistoryCause,
   HistoryChange,
   HistoryEntry,
   HistoryKind,
@@ -19,7 +20,10 @@ export type HistoryRecord =
   | { companyId: string }
   | { contactPersonId: string }
   | { interactionId: string }
-  | { followUpId: string };
+  | { followUpId: string }
+  | { dealId: string }
+  | { contractId: string }
+  | { supplyId: string };
 
 /** The record's id in each of the History table's record columns: one set, the others null. */
 function recordColumns(record: HistoryRecord): {
@@ -27,12 +31,18 @@ function recordColumns(record: HistoryRecord): {
   contact_person_id: string | null;
   interaction_id: string | null;
   follow_up_id: string | null;
+  deal_id: string | null;
+  contract_id: string | null;
+  supply_id: string | null;
 } {
   return {
     company_id: "companyId" in record ? record.companyId : null,
     contact_person_id: "contactPersonId" in record ? record.contactPersonId : null,
     interaction_id: "interactionId" in record ? record.interactionId : null,
     follow_up_id: "followUpId" in record ? record.followUpId : null,
+    deal_id: "dealId" in record ? record.dealId : null,
+    contract_id: "contractId" in record ? record.contractId : null,
+    supply_id: "supplyId" in record ? record.supplyId : null,
   };
 }
 
@@ -40,6 +50,9 @@ function recordColumns(record: HistoryRecord): {
 function historyMigration(record: HistoryRecord): string {
   if ("interactionId" in record) return "0008_interaction_history.sql";
   if ("followUpId" in record) return "0013_follow_ups.sql";
+  if ("dealId" in record) return "0015_deals.sql";
+  if ("contractId" in record) return "0016_contracts.sql";
+  if ("supplyId" in record) return "0023_supply_tidying.sql";
   return "0004_history.sql";
 }
 
@@ -67,11 +80,14 @@ export async function recordChange(
   entry: {
     record: HistoryRecord;
     kind: HistoryKind;
-    userId: string;
+    /** The User who made the change, or null for the CRM itself (the expiry sweep, and a Relationship set by hand that the rules confirm). */
+    userId: string | null;
     changes: HistoryChange[];
     cascadedFrom?: string;
     /** An Admin's note on an archive or restore. A cascaded entry shows its parent's instead. */
     note?: string | null | undefined;
+    /** On a Company's entry: the Deal or Contract whose change changed its Relationships. */
+    cause?: HistoryCause | undefined;
   },
 ): Promise<string> {
   const row = await trx
@@ -83,6 +99,8 @@ export async function recordChange(
       changes: JSON.stringify(entry.changes),
       cascaded_from: entry.cascadedFrom ?? null,
       note: entry.note ?? null,
+      cause_deal_id: entry.cause?.kind === "deal" ? entry.cause.id : null,
+      cause_contract_id: entry.cause?.kind === "contract" ? entry.cause.id : null,
     })
     .returning("id")
     .executeTakeFirstOrThrow();
@@ -127,12 +145,16 @@ export async function readHistory(
       return eb("h.contact_person_id", "=", record.contactPersonId);
     }
     if ("interactionId" in record) return eb("h.interaction_id", "=", record.interactionId);
-    return eb("h.follow_up_id", "=", record.followUpId);
+    if ("followUpId" in record) return eb("h.follow_up_id", "=", record.followUpId);
+    if ("dealId" in record) return eb("h.deal_id", "=", record.dealId);
+    if ("supplyId" in record) return eb("h.supply_id", "=", record.supplyId);
+    return eb("h.contract_id", "=", record.contractId);
   });
 
   const [rows, count, started] = await Promise.all([
     base
-      .innerJoin("users as u", "u.id", "h.user_id")
+      // The CRM itself writes entries with no User.
+      .leftJoin("users as u", "u.id", "h.user_id")
       .leftJoin("history_entries as parent", "parent.id", "h.cascaded_from")
       .select([
         "h.id",
@@ -140,6 +162,8 @@ export async function readHistory(
         "h.at",
         "h.changes",
         "h.cascaded_from",
+        "h.cause_deal_id",
+        "h.cause_contract_id",
         "parent.company_id as parent_company_id",
         // A cascaded entry shows the note of the Company's entry it was made along with.
         sql<string | null>`coalesce(h.note, parent.note)`.as("note"),
@@ -182,11 +206,14 @@ export async function readHistory(
     id: row.id,
     kind: row.kind,
     at: row.at.toISOString(),
-    author: {
-      id: row.author_id,
-      displayName: row.author_name,
-      deactivated: row.author_deactivated_at !== null,
-    },
+    author:
+      row.author_id === null || row.author_name === null
+        ? null
+        : {
+            id: row.author_id,
+            displayName: row.author_name,
+            deactivated: row.author_deactivated_at !== null,
+          },
     changes: row.changes,
     note: row.note,
     alongWithCompany:
@@ -196,6 +223,12 @@ export async function readHistory(
     contactPersons: alongWith
       .filter((cp) => cp.cascaded_from === row.id)
       .map((cp) => ({ id: cp.id, firstName: cp.first_name, lastName: cp.last_name })),
+    cause:
+      row.cause_deal_id !== null
+        ? { kind: "deal", id: row.cause_deal_id }
+        : row.cause_contract_id !== null
+          ? { kind: "contract", id: row.cause_contract_id }
+          : null,
   }));
 
   return {
@@ -203,6 +236,55 @@ export async function readHistory(
     items,
     total: count.total,
     companyNames: await companyNames(db, mentionedCompanies(items)),
+    causes: await causes(db, items),
+  };
+}
+
+/**
+ * What names each Deal and Contract these entries give as their cause, archived or not, and
+ * whether it is archived.
+ */
+async function causes(db: Db, items: HistoryEntry[]): Promise<HistoryPage["causes"]> {
+  const ids = (kind: "deal" | "contract"): string[] => [
+    ...new Set(items.flatMap((item) => (item.cause?.kind === kind ? [item.cause.id] : []))),
+  ];
+  const dealIds = ids("deal");
+  const contractIds = ids("contract");
+  const [deals, contracts] = await Promise.all([
+    dealIds.length === 0
+      ? []
+      : db
+          .selectFrom("deals")
+          .select(["id", "title", "archived_at"])
+          .where("id", "in", dealIds)
+          .execute(),
+    contractIds.length === 0
+      ? []
+      : db
+          .selectFrom("contracts")
+          .select([
+            "id",
+            "kind",
+            "archived_at",
+            sql<string>`to_char(starts_on, 'YYYY-MM-DD')`.as("start_date"),
+          ])
+          .where("id", "in", contractIds)
+          .execute(),
+  ]);
+  return {
+    deals: Object.fromEntries(
+      deals.map((deal) => [deal.id, { title: deal.title, archived: deal.archived_at !== null }]),
+    ),
+    contracts: Object.fromEntries(
+      contracts.map((contract) => [
+        contract.id,
+        {
+          kind: contract.kind,
+          startDate: contract.start_date,
+          archived: contract.archived_at !== null,
+        },
+      ]),
+    ),
   };
 }
 

@@ -4,6 +4,8 @@ import {
   IDLE_EXPIRES_IN_HEADER,
   archivedCompanyPageSchema,
   archivedContactPersonPageSchema,
+  archivedContractPageSchema,
+  archivedDealPageSchema,
   archivedFollowUpPageSchema,
   archivedInteractionPageSchema,
   companyPageSchema,
@@ -21,11 +23,23 @@ import {
   problemSchema,
   readIdleExpiresIn,
   meSchema,
+  oneTimePeriodSchema,
+  productListSchema,
+  productSchema,
+  supplyLinePageSchema,
+  supplyPageSchema,
+  supplySchema,
   sessionStatusSchema,
+  stageListSchema,
+  stageSchema,
   userChoiceListSchema,
   type Archive,
   type ArchivedCompanyPage,
   type ArchivedContactPersonPage,
+  type ArchivedContractPage,
+  type ArchivedContractQuery,
+  type ArchivedDealPage,
+  type ArchivedDealQuery,
   type ArchivedFollowUpPage,
   type ArchivedFollowUpQuery,
   type ArchivedInteractionPage,
@@ -47,6 +61,26 @@ import {
   type FollowUpCreate,
   type FollowUpPage,
   type FollowUpQuery,
+  contractPageSchema,
+  contractSchema,
+  dealPageSchema,
+  dealPipelineSchema,
+  dealSchema,
+  type Contract,
+  type ContractArchive,
+  type ContractCreate,
+  type ContractEnd,
+  type ContractPage,
+  type ContractUpdate,
+  type Deal,
+  type DealCreate,
+  type DealArchive,
+  type DealLose,
+  type DealPage,
+  type DealPipeline,
+  type DealPipelineQuery,
+  type DealUpdate,
+  type DealWin,
   type FollowUpUpdate,
   type Health,
   type HistoryPage,
@@ -62,7 +96,25 @@ import {
   type Problem,
   type ProblemName,
   type Me,
+  type OneTimePeriod,
+  type Product,
+  type ProductCreate,
+  type ProductList,
+  type ProductListQuery,
+  type ProductUpdate,
+  type Supply,
+  type SupplyCreate,
+  type SupplyLinePage,
+  type SupplyLineQuery,
+  type SupplyListQuery,
+  type SupplyMerge,
+  type SupplyPage,
+  type SupplyUpdate,
   type SessionStatus,
+  type Stage,
+  type StageCreate,
+  type StageList,
+  type StageUpdate,
   type UnansweredQuery,
   type UserChoiceList,
   type UserChoiceQuery,
@@ -186,7 +238,10 @@ function query(
     | UserChoiceQuery
     | UnansweredQuery
     | FollowUpQuery
-    | FollowUpCountQuery,
+    | FollowUpCountQuery
+    | ProductListQuery
+    | DealPipelineQuery
+    | SupplyLineQuery,
 ): string {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(params)) {
@@ -426,6 +481,135 @@ export const api = {
       method: "POST",
       body,
     }),
+  /** The currency and the Products by name: the active ones, or with `includeRetired` all. */
+  listProducts: (params: ProductListQuery, signal?: AbortSignal): Promise<ProductList> =>
+    request(productListSchema, `/products${query(params)}`, { signal }),
+  addProduct: (body: ProductCreate): Promise<Product> =>
+    request(productSchema, "/products", { method: "POST", body }),
+  /** Renames, reprices or retires it. */
+  updateProduct: (id: string, body: ProductUpdate): Promise<Product> =>
+    request(productSchema, `/products/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+  /** Supplies by primary name; `search` finds them by any of their names. */
+  listSupplies: (params: SupplyListQuery, signal?: AbortSignal): Promise<SupplyPage> =>
+    request(supplyPageSchema, `/supplies${query(params)}`, { signal }),
+  /** Owners of any Company and Admins. */
+  addSupply: (body: SupplyCreate): Promise<Supply> =>
+    request(supplySchema, "/supplies", { method: "POST", body }),
+  /** Adds other names to it (Owners of any Company and Admins). */
+  /** Adds other names (Owners and Admins); renames, removes names, changes the unit (Admins). */
+  updateSupply: (id: string, body: SupplyUpdate): Promise<Supply> =>
+    request(supplySchema, `/supplies/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+
+  /** Merges another Supply (`supplyId`) into this one (Admins). */
+  mergeSupply: (id: string, body: SupplyMerge): Promise<Supply> =>
+    request(supplySchema, `/supplies/${encodeURIComponent(id)}/merge`, { method: "POST", body }),
+
+  /** What the Team buys of a Supply, from each Supplier. */
+  supplyLines: (
+    id: string,
+    params: SupplyLineQuery,
+    signal?: AbortSignal,
+  ): Promise<SupplyLinePage> =>
+    request(supplyLinePageSchema, `/supplies/${encodeURIComponent(id)}/lines${query(params)}`, {
+      signal,
+    }),
+
+  supplyHistory: (id: string, params: HistoryQuery, signal?: AbortSignal): Promise<HistoryPage> =>
+    request(historyPageSchema, `/supplies/${encodeURIComponent(id)}/history${query(params)}`, {
+      signal,
+    }),
+  listStages: (signal?: AbortSignal): Promise<StageList> =>
+    request(stageListSchema, "/stages", { signal }),
+  /** Adds it at the end of the list. */
+  addStage: (body: StageCreate): Promise<Stage> =>
+    request(stageSchema, "/stages", { method: "POST", body }),
+  /** Renames it, or moves it to a position. */
+  updateStage: (id: string, body: StageUpdate): Promise<Stage> =>
+    request(stageSchema, `/stages/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+  /** Refused (`cannot-remove-stage`) for the last Stage and for one an open Deal stands in. */
+  removeStage: (id: string): Promise<null> =>
+    request(noContent, `/stages/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  oneTimePeriod: (signal?: AbortSignal): Promise<OneTimePeriod> =>
+    request(oneTimePeriodSchema, "/settings/one-time-period", { signal }),
+  setOneTimePeriod: (body: OneTimePeriod): Promise<OneTimePeriod> =>
+    request(oneTimePeriodSchema, "/settings/one-time-period", { method: "PUT", body }),
+
+  openDeal: (companyId: string, body: DealCreate): Promise<Deal> =>
+    request(dealSchema, `/companies/${encodeURIComponent(companyId)}/deals`, {
+      method: "POST",
+      body,
+    }),
+  /** Edits it, or moves it to another Stage. */
+  updateDeal: (id: string, body: DealUpdate): Promise<Deal> =>
+    request(dealSchema, `/deals/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+  companyDeals: (id: string, params: HistoryQuery, signal?: AbortSignal): Promise<DealPage> =>
+    request(dealPageSchema, `/companies/${encodeURIComponent(id)}/deals${query(params)}`, {
+      signal,
+    }),
+  /** The pipeline, or won and lost Deals (`state`), across Companies. */
+  dealPipeline: (params: DealPipelineQuery, signal?: AbortSignal): Promise<DealPipeline> =>
+    request(dealPipelineSchema, `/deals${query(params)}`, { signal }),
+  /** Owners and Admins archive a Deal on its own; it stops counting for the Relationships. */
+  archiveDeal: (id: string, body: DealArchive): Promise<null> =>
+    request(noContent, `/deals/${encodeURIComponent(id)}/archive`, { method: "POST", body }),
+  /** Refused (`company-archived`) while its Company is archived. */
+  restoreDeal: (id: string, body: DealArchive): Promise<Deal> =>
+    request(dealSchema, `/deals/${encodeURIComponent(id)}/restore`, { method: "POST", body }),
+  listArchivedDeals: (params: ArchivedDealQuery, signal?: AbortSignal): Promise<ArchivedDealPage> =>
+    request(archivedDealPageSchema, `/archived/deals${query(params)}`, { signal }),
+  /**
+   * Wins a Deal into a sales Contract. Refused (`cannot-decide-deal`) for anyone but the Company's
+   * Owners and Admins.
+   */
+  winDeal: (id: string, body: DealWin): Promise<Deal> =>
+    request(dealSchema, `/deals/${encodeURIComponent(id)}/win`, { method: "POST", body }),
+  /** Refused (`cannot-decide-deal`) for anyone but the Company's Owners and Admins. */
+  loseDeal: (id: string, body: DealLose): Promise<Deal> =>
+    request(dealSchema, `/deals/${encodeURIComponent(id)}/lose`, { method: "POST", body }),
+  dealHistory: (id: string, params: HistoryQuery, signal?: AbortSignal): Promise<HistoryPage> =>
+    request(historyPageSchema, `/deals/${encodeURIComponent(id)}/history${query(params)}`, {
+      signal,
+    }),
+
+  /** Enters a Contract by hand (Owners and Admins). */
+  enterContract: (companyId: string, body: ContractCreate): Promise<Contract> =>
+    request(contractSchema, `/companies/${encodeURIComponent(companyId)}/contracts`, {
+      method: "POST",
+      body,
+    }),
+  /** Edits its start date, and its lines and Discount or its texts (Owners and Admins). */
+  updateContract: (id: string, body: ContractUpdate): Promise<Contract> =>
+    request(contractSchema, `/contracts/${encodeURIComponent(id)}`, { method: "PATCH", body }),
+  /** Ends a partnership Contract by hand (Owners and Admins). */
+  endContract: (id: string, body: ContractEnd): Promise<Contract> =>
+    request(contractSchema, `/contracts/${encodeURIComponent(id)}/end`, { method: "POST", body }),
+  companyContracts: (
+    id: string,
+    params: HistoryQuery,
+    signal?: AbortSignal,
+  ): Promise<ContractPage> =>
+    request(contractPageSchema, `/companies/${encodeURIComponent(id)}/contracts${query(params)}`, {
+      signal,
+    }),
+  /** Owners and Admins archive a Contract on its own; it stops counting for the Relationships. */
+  archiveContract: (id: string, body: ContractArchive): Promise<null> =>
+    request(noContent, `/contracts/${encodeURIComponent(id)}/archive`, { method: "POST", body }),
+  /** Refused (`company-archived`) while its Company is archived. */
+  restoreContract: (id: string, body: ContractArchive): Promise<Contract> =>
+    request(contractSchema, `/contracts/${encodeURIComponent(id)}/restore`, {
+      method: "POST",
+      body,
+    }),
+  listArchivedContracts: (
+    params: ArchivedContractQuery,
+    signal?: AbortSignal,
+  ): Promise<ArchivedContractPage> =>
+    request(archivedContractPageSchema, `/archived/contracts${query(params)}`, { signal }),
+  contractHistory: (id: string, params: HistoryQuery, signal?: AbortSignal): Promise<HistoryPage> =>
+    request(historyPageSchema, `/contracts/${encodeURIComponent(id)}/history${query(params)}`, {
+      signal,
+    }),
+
   restoreCompany: (id: string, body: CompanyRestore): Promise<Company> =>
     request(companySchema, `/companies/${encodeURIComponent(id)}/restore`, {
       method: "POST",

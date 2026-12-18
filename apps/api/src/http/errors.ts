@@ -62,6 +62,18 @@ export const ownerOrAdminRequired = (): HttpProblem =>
     detail: "Only an Admin or one of this Company's Owners can do this.",
   });
 
+/**
+ * Adding a Supply, or a name to one, asked by a Member who owns no Company: only Owners, who
+ * enter supplier Contracts, and Admins may.
+ */
+export const ownerOfACompanyRequired = (): HttpProblem =>
+  new HttpProblem({
+    type: problemType("role-required"),
+    title: "Forbidden",
+    status: 403,
+    detail: "Only an Admin or an Owner of a Company can add Supplies and their names.",
+  });
+
 export const csrfHeaderMissing = (): HttpProblem =>
   new HttpProblem({
     type: problemType("csrf-header-missing"),
@@ -89,6 +101,15 @@ export const cannotChangeFollowUp = (): HttpProblem =>
     status: 403,
     detail:
       "Only the Users this Follow-up is for, an Owner of its Company or an Admin can change it.",
+  });
+
+/** Only the Company's current Owners and Admins may win or lose its Deals (ADR 0006). */
+export const cannotDecideDeal = (): HttpProblem =>
+  new HttpProblem({
+    type: problemType("cannot-decide-deal"),
+    title: "Forbidden",
+    status: 403,
+    detail: "Only an Owner of this Company or an Admin can win or lose its Deals. Ask an Owner.",
   });
 
 /** Only an Admin or a current Owner may change a Company's Owners; `detail` says which rule. */
@@ -151,13 +172,49 @@ export const restoreClash = (
 /** Restoring an Interaction or a Follow-up on its own while its Company is archived. */
 export const companyArchived = (
   companyName: string,
-  record: "Interaction" | "Follow-up",
+  record: "Interaction" | "Follow-up" | "Deal" | "Contract",
 ): HttpProblem =>
   new HttpProblem({
     type: problemType("company-archived"),
     title: "Conflict",
     status: 409,
     detail: `${companyName} is archived. Restore ${companyName} first, then this ${record}.`,
+  });
+
+/** A won or lost Deal stays as it was: it can't be edited, moved, won or lost again. */
+export const dealDecided = (state: "won" | "lost"): HttpProblem =>
+  new HttpProblem({
+    type: problemType("deal-decided"),
+    title: "Conflict",
+    status: 409,
+    detail: `This Deal was ${state} and can't be changed. To try again, open a new Deal.`,
+  });
+
+/** A Stage can't be removed while an open Deal stands in it, nor if it is the last one. */
+export const cannotRemoveStage = (detail: string): HttpProblem =>
+  new HttpProblem({
+    type: problemType("cannot-remove-stage"),
+    title: "Conflict",
+    status: 409,
+    detail,
+  });
+
+/** An ongoing Contract that has ended can't be changed: no line can be added to it. */
+export const contractEnded = (endDate: string): HttpProblem =>
+  new HttpProblem({
+    type: problemType("contract-ended"),
+    title: "Conflict",
+    status: 409,
+    detail: `This Contract ended on ${endDate} and can't be changed. Enter a new Contract instead.`,
+  });
+
+/** A merge of two Supplies that a Contract both lists, at this Company. */
+export const suppliesOnOneContract = (companyName: string): HttpProblem =>
+  new HttpProblem({
+    type: problemType("supplies-on-one-contract"),
+    title: "Conflict",
+    status: 409,
+    detail: `A Contract with ${companyName} lists both Supplies. Remove one of its lines first.`,
   });
 
 export const rateLimited = (): HttpProblem =>

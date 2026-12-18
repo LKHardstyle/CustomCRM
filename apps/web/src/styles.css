@@ -49,6 +49,11 @@ main {
   padding: 1rem;
   margin: 0.75rem 0;
 }
+/* The Deal or Contract a link pointed to. */
+.card[aria-current="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -135,6 +140,15 @@ td {
 }
 .details dd {
   margin: 0;
+}
+/* A second line under a fact, in the value column. */
+.details dd.hint {
+  grid-column: 2;
+}
+.hint,
+.marker {
+  color: var(--muted);
+  font-size: 0.875em;
 }
 .contact-persons {
   list-style: none;
@@ -235,6 +249,10 @@ td {
   margin: 0;
   font-size: 1rem;
 }
+.contracts .text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .interactions .summary {
   margin: 0.5rem 0 0;
   white-space: pre-wrap;
@@ -261,6 +279,9 @@ td {
 .filter .checkbox {
   display: inline-block;
 }
+.filter-toggle {
+  margin: 0 0 0.75rem;
+}
 
 .follow-ups {
   list-style: none;
@@ -278,4 +299,15 @@ td {
 
 .follow-ups .badge {
   margin-left: 0.5rem;
+}
+
+.pipeline {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+
+.pipeline .stage h2 {
+  margin-bottom: 0;
 }

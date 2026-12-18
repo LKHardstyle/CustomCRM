@@ -2,7 +2,7 @@ import { z } from "zod";
 import { idSchema } from "./contacts.ts";
 
 /**
- * History: every change made to a Company, Contact person, Interaction or Follow-up, who made it,
+ * History: every change made to a Company, Contact person, Interaction, Follow-up or Deal, who made it,
  * when, and what changed (see GLOSSARY.md). Nobody can change or remove an entry once it is
  * written (ADR 0005).
  */
@@ -35,11 +35,23 @@ export const historyAuthorSchema = z.object({
 });
 export type HistoryAuthor = z.infer<typeof historyAuthorSchema>;
 
+/** The Deal or Contract whose change changed a Company's Relationships. */
+export const historyCauseSchema = z.object({
+  kind: z.enum(["deal", "contract"]),
+  id: idSchema,
+});
+export type HistoryCause = z.infer<typeof historyCauseSchema>;
+
 export const historyEntrySchema = z.object({
   id: idSchema,
   kind: historyKindSchema,
   at: z.iso.datetime({ offset: true }),
-  author: historyAuthorSchema,
+  /**
+   * The User who made the change, or null when the CRM itself made it, on a Company's entry with a
+   * cause: its Relationships changed because time passed (the expiry sweep), or a Relationship set
+   * by hand now follows from the Deal or Contract that confirmed it.
+   */
+  author: historyAuthorSchema.nullable(),
   changes: z.array(historyChangeSchema),
   /**
    * On a Contact person's entry: the Company whose archive or restore this was part of, with
@@ -53,6 +65,11 @@ export const historyEntrySchema = z.object({
   note: z.string().nullable(),
   /** On a Company's archive or restore entry: the Contact persons archived or restored along with it. */
   contactPersons: z.array(z.object({ id: idSchema, firstName: z.string(), lastName: z.string() })),
+  /**
+   * On a Company's entry that changes its Relationships because of a Deal or Contract: that Deal
+   * or Contract. Null on every other entry, and on Relationships set by hand.
+   */
+  cause: historyCauseSchema.nullable(),
 });
 export type HistoryEntry = z.infer<typeof historyEntrySchema>;
 
@@ -64,6 +81,22 @@ export const historyPageSchema = z.object({
   total: z.number().int().min(0),
   /** The name of every Company an entry mentions by id (moves, archives along with). */
   companyNames: z.record(idSchema, z.string()),
+  /**
+   * What names each Deal and Contract the entries give as their `cause`, by id, and whether it has
+   * been archived since (on its own or along with its Company), so that it can't be shown on the
+   * Company page.
+   */
+  causes: z.object({
+    deals: z.record(idSchema, z.object({ title: z.string(), archived: z.boolean() })),
+    contracts: z.record(
+      idSchema,
+      z.object({
+        kind: z.enum(["sales", "supplier", "partnership"]),
+        startDate: z.iso.date(),
+        archived: z.boolean(),
+      }),
+    ),
+  }),
 });
 export type HistoryPage = z.infer<typeof historyPageSchema>;
 

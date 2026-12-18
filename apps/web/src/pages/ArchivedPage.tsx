@@ -1,6 +1,8 @@
 import type {
   ArchivedCompany,
   ArchivedContactPerson,
+  ArchivedContract,
+  ArchivedDeal,
   ArchivedFollowUp,
   ArchivedInteraction,
 } from "@customcrm/shared";
@@ -9,6 +11,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import { Link } from "@tanstack/react-router";
 import { useId, useState, type ReactElement, type ReactNode } from "react";
 import { api, ApiError, isApiProblem } from "../api.ts";
+import { invalidate } from "../invalidate.ts";
 import { CompanyPicker } from "../components/CompanyPicker.tsx";
 import { Dialog } from "../components/Dialog.tsx";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
@@ -16,9 +19,12 @@ import { followUpPeople } from "../components/FollowUpList.tsx";
 import { HistoryList } from "../components/HistoryList.tsx";
 import { NoteField, noteBody } from "../components/NoteField.tsx";
 import { Tabs } from "../components/Tabs.tsx";
+import { contractHeading } from "../contracts.ts";
+import { dealStanding } from "../deals.ts";
 import { formatDueDate } from "../follow-ups.ts";
 import { failureMessage } from "../forms.ts";
 import { interactionHeading } from "../interactions.ts";
+import { formatPrice } from "../money.ts";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
 import { relationshipNames } from "../relationships.ts";
 import { useMayUseArchivedView } from "../signedInUser.ts";
@@ -26,11 +32,14 @@ import { useDebounced } from "../useDebounced.ts";
 
 const moment = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" });
 
-/** What was just restored, with a link to it (for an Interaction or a Follow-up, to its Company). */
+/**
+ * What was just restored, with a link to it (for an Interaction, a Follow-up, a Deal or a
+ * Contract, to its Company).
+ */
 type Restored = { name: string } & (
   | { companyId: string }
   | { contactPersonId: string }
-  /** For an Interaction or a Follow-up, its Company, where it is listed again. */
+  /** For an Interaction, a Follow-up, a Deal or a Contract, its Company, where it is listed again. */
   | { listedAt: { id: string; name: string } }
 );
 
@@ -95,6 +104,14 @@ export function ArchivedPage(): ReactElement {
           {
             label: "Follow-ups",
             content: () => <ArchivedFollowUps onRestored={setRestored} />,
+          },
+          {
+            label: "Deals",
+            content: () => <ArchivedDeals onRestored={setRestored} />,
+          },
+          {
+            label: "Contracts",
+            content: () => <ArchivedContracts onRestored={setRestored} />,
           },
         ]}
       />
@@ -394,6 +411,161 @@ function FollowUpSummary({ followUp }: { followUp: ArchivedFollowUp }): ReactEle
   );
 }
 
+function ArchivedDeals({ onRestored }: { onRestored: (restored: Restored) => void }): ReactElement {
+  // Not searchable, so every one is reachable page by page, most recently archived first.
+  const deals = useInfiniteQuery({
+    queryKey: ["archived", "deals"],
+    queryFn: ({ pageParam, signal }) =>
+      api.listArchivedDeals({ limit: PAGE_SIZE, offset: pageParam }, signal),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
+  });
+
+  return (
+    <>
+      <ErrorMessage message={deals.isError ? "Could not load archived Deals." : undefined} />
+      <ul className="archived">
+        {deals.data?.pages
+          .flatMap((page) => page.items)
+          .map((deal) => (
+            <ArchivedItem
+              key={deal.id}
+              name={deal.title}
+              summary={
+                <>
+                  <div className="muted">
+                    {dealStanding(deal)} · {deal.company.name} ·{" "}
+                    {formatPrice(deal.total, deal.currency)}
+                  </div>
+                  <ArchivedWhen record={deal} />
+                </>
+              }
+              history={() => <HistoryList dealId={deal.id} currency={deal.currency} />}
+              dialog={(close) => (
+                <RestoreDialog
+                  record="Deal"
+                  records="Deals"
+                  name={deal.title}
+                  company={deal.company}
+                  restore={(note) =>
+                    api.restoreDeal(deal.id, { version: deal.version, ...noteBody(note) })
+                  }
+                  onClose={close}
+                  onRestored={onRestored}
+                />
+              )}
+            />
+          ))}
+      </ul>
+      {deals.data?.pages[0]?.total === 0 ? <p>No archived Deals found.</p> : null}
+      {deals.hasNextPage ? (
+        <button
+          type="button"
+          className="secondary"
+          disabled={deals.isFetchingNextPage}
+          onClick={() => {
+            void deals.fetchNextPage();
+          }}
+        >
+          Show more
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+function ArchivedContracts({
+  onRestored,
+}: {
+  onRestored: (restored: Restored) => void;
+}): ReactElement {
+  // Not searchable, so every one is reachable page by page, most recently archived first.
+  const contracts = useInfiniteQuery({
+    queryKey: ["archived", "contracts"],
+    queryFn: ({ pageParam, signal }) =>
+      api.listArchivedContracts({ limit: PAGE_SIZE, offset: pageParam }, signal),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
+  });
+
+  return (
+    <>
+      <ErrorMessage
+        message={contracts.isError ? "Could not load archived Contracts." : undefined}
+      />
+      <ul className="archived">
+        {contracts.data?.pages
+          .flatMap((page) => page.items)
+          .map((contract) => (
+            <ArchivedItem
+              key={contract.id}
+              name={contractHeading(contract)}
+              summary={
+                <>
+                  <div className="muted">
+                    {contract.company.name}
+                    {contract.kind === "partnership"
+                      ? null
+                      : ` · ${formatPrice(contract.total, contract.currency)}`}
+                  </div>
+                  <ArchivedWhen record={contract} />
+                </>
+              }
+              history={() => (
+                <HistoryList
+                  contractId={contract.id}
+                  currency={contract.kind === "partnership" ? "" : contract.currency}
+                />
+              )}
+              dialog={(close) => (
+                <RestoreDialog
+                  record="Contract"
+                  records="Contracts"
+                  name={contractHeading(contract)}
+                  company={contract.company}
+                  restore={(note) =>
+                    api.restoreContract(contract.id, {
+                      version: contract.version,
+                      ...noteBody(note),
+                    })
+                  }
+                  onClose={close}
+                  onRestored={onRestored}
+                />
+              )}
+            />
+          ))}
+      </ul>
+      {contracts.data?.pages[0]?.total === 0 ? <p>No archived Contracts found.</p> : null}
+      {contracts.hasNextPage ? (
+        <button
+          type="button"
+          className="secondary"
+          disabled={contracts.isFetchingNextPage}
+          onClick={() => {
+            void contracts.fetchNextPage();
+          }}
+        >
+          Show more
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/** When an archived Deal or Contract was archived, and whether along with its Company. */
+function ArchivedWhen({ record }: { record: ArchivedDeal | ArchivedContract }): ReactElement {
+  const { company } = record;
+  const archived = moment.format(new Date(record.archivedAt));
+  return (
+    <div className="muted">
+      {record.archivedAlongWithCompany
+        ? `archived along with ${company.name} ${archived}`
+        : `archived ${archived}${company.archived ? ` · ${company.name} is archived too` : ""}`}
+    </div>
+  );
+}
+
 /** Says when a list is empty, or shows only the most recent records. */
 function ListNotice({
   page,
@@ -483,18 +655,18 @@ function useRestore<T>(
     mutationFn: restore,
     onSuccess: async () => {
       onRestored();
-      await Promise.all(
-        [
-          "archived",
-          "companies",
-          "company",
-          "contact-persons",
-          "contact-person",
-          "follow-ups",
-          "history",
-          "interactions",
-        ].map((key) => queryClient.invalidateQueries({ queryKey: [key] })),
-      );
+      await invalidate(queryClient, [
+        "archived",
+        "companies",
+        "company",
+        "contact-persons",
+        "contact-person",
+        "contracts",
+        "deals",
+        "follow-ups",
+        "history",
+        "interactions",
+      ]);
     },
     onError: async (err) => {
       // Someone else changed it, or restored it, meanwhile: show the list as it is now.
@@ -752,6 +924,72 @@ function RestoreFollowUpDialog({
     <Dialog title="Restore this Follow-up?">
       <p>{followUp.description}</p>
       <p>It comes back at {company.name}, in every list.</p>
+      <NoteField value={note} onChange={setNote} />
+      <RestoreFailure error={restore.error} />
+      <div className="actions">
+        <button type="button" disabled={restore.isPending} onClick={restore.mutate}>
+          Restore
+        </button>
+        <button type="button" className="secondary" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </Dialog>
+  );
+}
+
+/**
+ * Restores a Deal or a Contract with an optional Note, which brings it back at its Company and
+ * makes it count for the Relationships again. While its Company is archived, it sends the User to
+ * restore that first, as the API would refuse.
+ */
+function RestoreDialog({
+  record,
+  records,
+  name,
+  company,
+  restore: restoreIt,
+  onClose,
+  onRestored,
+}: {
+  record: "Deal" | "Contract";
+  records: string;
+  name: string;
+  company: { id: string; name: string; archived: boolean };
+  restore: (note: string) => Promise<unknown>;
+  onClose: () => void;
+  onRestored: (restored: Restored) => void;
+}): ReactElement {
+  const [note, setNote] = useState("");
+  const restore = useRestore(
+    () => restoreIt(note),
+    () => {
+      onClose();
+      onRestored({ name: `The ${record}`, listedAt: { id: company.id, name: company.name } });
+    },
+  );
+
+  if (company.archived) {
+    return (
+      <Dialog title={`Restore this ${record}`}>
+        <p>{name}</p>
+        <p>
+          {company.name} is archived. Restore {company.name} first: the {records} archived along
+          with it come back with it.
+        </p>
+        <div className="actions">
+          <button type="button" className="secondary" onClick={onClose}>
+            Cancel
+          </button>
+        </div>
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog title={`Restore this ${record}?`}>
+      <p>{name}</p>
+      <p>It comes back at {company.name}, in every list, and counts for its Relationships again.</p>
       <NoteField value={note} onChange={setNote} />
       <RestoreFailure error={restore.error} />
       <div className="actions">

@@ -81,42 +81,21 @@ export const relationshipLabels: Record<Relationship, string> = {
 /** The History field a Company's Relationship changes are recorded under, one change per value. */
 export const RELATIONSHIPS_HISTORY_FIELD = "relationships";
 
-/** The Relationships a Company has at most one of, from each group. Partner is in none. */
-export const EXCLUSIVE_RELATIONSHIPS = [
-  ["prospect", "customer", "former-customer"],
-  ["supplier", "former-supplier"],
-] as const satisfies readonly (readonly Relationship[])[];
-
-/** "A, B and C". */
-function listed(words: readonly string[]): string {
-  return words.length <= 1
-    ? words.join("")
-    : `${words.slice(0, -1).join(", ")} and ${words.at(-1) ?? ""}`;
-}
-
 /**
- * A Company's Relationships: any number, none included, but at most one of each group in
- * `EXCLUSIVE_RELATIONSHIPS` (refused otherwise). A repeated value counts once. Kept in the app's
- * fixed order (`RELATIONSHIPS`), whatever order they were sent in.
+ * The History field under which the CRM records a Relationship set by hand that the rules now give
+ * too: its value stays and it stops being set by hand (`old` is the value, `new` is null), one
+ * change per value.
  */
-export const relationshipsSchema = z
-  .array(relationshipSchema)
-  .superRefine((values, ctx) => {
-    for (const group of EXCLUSIVE_RELATIONSHIPS) {
-      if (group.filter((value) => values.includes(value)).length > 1) {
-        ctx.addIssue({
-          code: "custom",
-          message: `A company can be only one of ${listed(group.map((value) => relationshipLabels[value]))}.`,
-        });
-      }
-    }
-  })
-  .transform((values) => RELATIONSHIPS.filter((value) => values.includes(value)));
+export const RELATIONSHIPS_SET_BY_HAND_HISTORY_FIELD = "relationshipsSetByHand";
+
+/** What the refusal of `relationships` on a Company says (ADR 0007). */
+export const RELATIONSHIPS_FOLLOW = "Relationships follow from Deals and Contracts.";
 
 export const companyCreateSchema = z.strictObject({
   name: companyFields.name,
   ownerIds: ownerIdsSchema.optional(),
-  relationships: relationshipsSchema.optional(),
+  /** Refused, whatever its value: no User sets Relationships (ADR 0007). */
+  relationships: z.never({ error: RELATIONSHIPS_FOLLOW }).optional(),
   legalName: companyFields.legalName.optional(),
   vatId: companyFields.vatId.optional(),
   website: companyFields.website.optional(),
@@ -159,6 +138,11 @@ export const companySchema = z.object({
   owners: z.array(companyOwnerSchema),
   /** Its Relationships, in the app's fixed order. None is shown as "Not set". */
   relationships: z.array(relationshipSchema),
+  /**
+   * Those of its Relationships that were set by hand rather than following from its Deals and
+   * Contracts (ADR 0007), in the same order.
+   */
+  relationshipsSetByHand: z.array(relationshipSchema),
   createdAt: z.iso.datetime({ offset: true }),
   updatedAt: z.iso.datetime({ offset: true }),
   version: versionSchema,
@@ -263,16 +247,23 @@ export type RelationshipFilterValue = z.infer<typeof relationshipFilterSchema>;
  * The Companies list: a list query, plus `relationship`, repeatable. A Company matches if it has
  * any of the chosen Relationships, or has none at all when `none` is chosen. Left out, every
  * Company matches. A parameter sent once arrives as a string, sent again as an array.
+ * `setByHand=true` keeps only the Companies with any Relationship still set by hand (ADR 0007),
+ * whose Contracts the Team has yet to enter.
  */
 export const companyListQuerySchema = listQuerySchema.extend({
   relationship: z
     .union([relationshipFilterSchema, z.array(relationshipFilterSchema)])
     .transform((value) => (Array.isArray(value) ? value : [value]))
     .optional(),
+  setByHand: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
 });
 /** What a client sends (as query-string parameters). */
 export interface CompanyListQuery extends ListQuery {
   relationship?: RelationshipFilterValue[];
+  setByHand?: boolean;
 }
 /** What the server works with after validation and normalisation. */
 export type CompanyListQueryData = z.output<typeof companyListQuerySchema>;

@@ -8,6 +8,7 @@ import {
   type DevSignIn,
   type Interaction,
   type InteractionPage,
+  type Relationship,
   type User,
 } from "@customcrm/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
@@ -37,17 +38,30 @@ export interface InteractionsBed {
   readonly ada: User;
   /** The session cookie every call sends. */
   cookies: Record<string, string>;
+  /** The server's clock now: NOW, unless a test moved it with `travelTo`. */
+  readonly now: Date;
+  /** Moves the server's clock to this moment, for the rest of the test. */
+  travelTo: (moment: Date) => void;
   call: (
-    method: "GET" | "POST" | "PATCH",
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     path: string,
     payload?: object,
   ) => Promise<LightMyRequestResponse>;
   /** Signs another User in, so they exist, and returns them. */
   colleague: (user?: DevSignIn) => Promise<User>;
-  /** Calls a route with POST as a signed-in Admin. */
-  asAdmin: (path: string, payload: object) => Promise<LightMyRequestResponse>;
+  /** Calls a route as a signed-in Admin, with POST unless another method is given. */
+  asAdmin: (
+    path: string,
+    payload?: object,
+    method?: "POST" | "PATCH" | "PUT" | "DELETE",
+  ) => Promise<LightMyRequestResponse>;
   deactivate: (user: User) => Promise<void>;
   createCompany: (name?: string) => Promise<Company>;
+  /**
+   * Gives the Company these Relationships as set by hand. No route sets them any more (ADR 0007);
+   * this stands for the values Companies had from before Deals and Contracts.
+   */
+  setByHand: (companyId: string, relationships: readonly Relationship[]) => Promise<void>;
   createContactPerson: (
     companyId: string,
     firstName?: string,
@@ -62,7 +76,7 @@ export interface InteractionsBed {
 }
 
 /**
- * Builds the app once for the file, with the server's clock at NOW, and empties the database and
+ * Builds the app once for the file, with the server's clock at NOW (each test may move it), and empties the database and
  * signs Ada in before each test. Each file gets its own app, and so its own rate limit.
  */
 export function interactionsBed(url: string): InteractionsBed {
@@ -70,6 +84,7 @@ export function interactionsBed(url: string): InteractionsBed {
   let db: Db | undefined;
   let cleanup: (() => Promise<void>) | undefined;
   let ada: User | undefined;
+  let now = NOW;
 
   const theApp = (): FastifyInstance => {
     if (app === undefined) throw new Error("The app is not built yet");
@@ -95,6 +110,12 @@ export function interactionsBed(url: string): InteractionsBed {
       return ada;
     },
     cookies: {},
+    get now() {
+      return now;
+    },
+    travelTo: (moment) => {
+      now = moment;
+    },
 
     call: (method, path, payload) =>
       theApp().inject({
@@ -105,13 +126,13 @@ export function interactionsBed(url: string): InteractionsBed {
         ...(payload === undefined ? {} : { payload }),
       }),
     colleague: async (user = BEN) => me(await signIn(theApp(), user)),
-    asAdmin: async (path, payload) =>
+    asAdmin: async (path, payload, method = "POST") =>
       theApp().inject({
-        method: "POST",
+        method,
         url: `/api${path}`,
         headers: CSRF,
         cookies: await signIn(theApp(), { ...ADA, entraObjectId: "admin", role: "admin" }),
-        payload,
+        ...(payload === undefined ? {} : { payload }),
       }),
     deactivate: async (user) => {
       await bed.db
@@ -124,6 +145,19 @@ export function interactionsBed(url: string): InteractionsBed {
       const res = await bed.call("POST", "/companies", { name });
       expect(res.statusCode).toBe(201);
       return res.json<Company>();
+    },
+    setByHand: async (companyId, relationships) => {
+      if (relationships.length === 0) return;
+      await bed.db
+        .insertInto("company_relationships")
+        .values(
+          relationships.map((relationship) => ({
+            company_id: companyId,
+            relationship,
+            set_by_hand: true,
+          })),
+        )
+        .execute();
     },
     createContactPerson: async (companyId, firstName = "Maria", lastName = "Schmidt") => {
       const res = await bed.call("POST", `/companies/${companyId}/contact-persons`, {
@@ -165,7 +199,7 @@ export function interactionsBed(url: string): InteractionsBed {
     app = await buildApp({
       env: { LOG_LEVEL: "silent", NODE_ENV: "test", DEV_SIGN_IN: true },
       db,
-      clock: () => NOW,
+      clock: () => now,
     });
   });
   afterAll(async () => {
@@ -173,6 +207,7 @@ export function interactionsBed(url: string): InteractionsBed {
     await cleanup?.();
   });
   beforeEach(async () => {
+    now = NOW;
     await resetDatabase(bed.db);
     bed.cookies = await signIn(theApp(), ADA);
     ada = await me(bed.cookies);
