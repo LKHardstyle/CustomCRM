@@ -119,7 +119,7 @@ describe.runIf(url)("Search", () => {
 
     it("shows no group when nothing matches", async () => {
       await createCompany("Initech");
-      expect(await search("globex")).toEqual({ groups: [] });
+      expect(await search("globex")).toEqual({ shortcuts: [], groups: [] });
     });
   });
 
@@ -290,7 +290,7 @@ describe.runIf(url)("Search", () => {
 
     it("finds nothing when it has no letters or digits", async () => {
       await createCompany("Initech");
-      expect(await search("--")).toEqual({ groups: [] });
+      expect(await search("--")).toEqual({ shortcuts: [], groups: [] });
     });
 
     it("may be used by every Member", async () => {
