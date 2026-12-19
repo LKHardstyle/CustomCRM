@@ -222,5 +222,50 @@ describe.runIf(url)("Search for Deals and Contracts", () => {
         [ended.id, "ended"],
       ]);
     });
+
+    it("are found by the names their Supplies have after a merge", async () => {
+      const globex = await ownedCompany("Globex");
+      const acme = await ownedCompany("Acme");
+      const paper = await supply("Printer paper");
+      const copy = await supply("Copy paper", ["Kopierpapier"]);
+      const fromGlobex = await entered(globex.id, {
+        kind: "supplier",
+        term: "ongoing",
+        startDate: "2026-01-01",
+        lines: [{ supplyId: paper.id, quantity: 1, price: 450 }],
+      });
+      const fromAcme = await entered(acme.id, {
+        kind: "supplier",
+        term: "ongoing",
+        startDate: "2026-01-01",
+        lines: [{ supplyId: copy.id, quantity: 1, price: 450 }],
+      });
+      expect((await found("contract", "kopier")).map((r) => r.id)).toEqual([fromAcme.id]);
+
+      const res = await t.asAdmin(`/supplies/${paper.id}/merge`, {
+        version: paper.version,
+        supplyId: copy.id,
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      for (const q of ["kopier", "copy", "printer"]) {
+        expect((await found("contract", q)).map((r) => r.id).sort(), q).toEqual(
+          [fromGlobex.id, fromAcme.id].sort(),
+        );
+      }
+    });
+
+    it("are no longer found once archived, alone or with their Company, and again once restored", async () => {
+      const globex = await ownedCompany("Globex");
+      const partnership = await entered(globex.id, PARTNERSHIP);
+      await ok(`/contracts/${partnership.id}/archive`, { version: 1 }, 204);
+      expect(await found("contract", "trade")).toEqual([]);
+      await ok(`/contracts/${partnership.id}/restore`, { version: 2 });
+      expect((await found("contract", "trade")).map((r) => r.id)).toEqual([partnership.id]);
+
+      await ok(`/companies/${globex.id}/archive`, { version: 1 }, 204);
+      expect(await found("contract", "trade")).toEqual([]);
+      await ok(`/companies/${globex.id}/restore`, { version: 2 });
+      expect((await found("contract", "trade")).map((r) => r.id)).toEqual([partnership.id]);
+    });
   });
 });
