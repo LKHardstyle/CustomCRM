@@ -281,6 +281,10 @@ describe.runIf(url)("Search", () => {
 
     it.each([
       ["an unknown type", { type: "spaceship" }, "/type"],
+      // Names every object has: never dispatched to as a kind's loader.
+      ["the type constructor", { type: "constructor" }, "/type"],
+      ["the type __proto__", { type: "__proto__" }, "/type"],
+      ["the type toString", { type: "toString" }, "/type"],
       ["a limit over 100", { type: "company", limit: "101" }, "/limit"],
       ["a negative offset", { type: "company", offset: "-1" }, "/offset"],
       [

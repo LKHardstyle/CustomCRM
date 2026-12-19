@@ -376,7 +376,7 @@ async function resultsOf(
   query: string,
 ): Promise<SearchResult[]> {
   if (matches.length === 0) return [];
-  const loaded = await loaders[kind](
+  const loaded = await loaderOf(kind)(
     db,
     matches.map((match) => match.id),
     query,
@@ -403,10 +403,38 @@ function contractTitle(
  * table holds only folded text, never what is shown. The state a loader gives is the record's own
  * (Done, Won, Lost, Ended, Retired, Deactivated); whether it is archived is `resultsOf`'s to say.
  */
-const loaders: Record<
-  SearchKind,
-  (db: Db, ids: string[], query: string) => Promise<SearchResult[]>
-> = {
+type Loader = (db: Db, ids: string[], query: string) => Promise<SearchResult[]>;
+
+/**
+ * The loader of this kind. A switch, not `loaders[kind]`: the kind comes from the request, and
+ * indexing an object with it could reach a name every object has, such as `constructor`, were it
+ * ever passed on unvalidated (CodeQL js/unvalidated-dynamic-method-call). TypeScript checks the
+ * switch covers every kind.
+ */
+function loaderOf(kind: SearchKind): Loader {
+  switch (kind) {
+    case "company":
+      return loaders.company;
+    case "contact-person":
+      return loaders["contact-person"];
+    case "deal":
+      return loaders.deal;
+    case "contract":
+      return loaders.contract;
+    case "follow-up":
+      return loaders["follow-up"];
+    case "interaction":
+      return loaders.interaction;
+    case "product":
+      return loaders.product;
+    case "supply":
+      return loaders.supply;
+    case "user":
+      return loaders.user;
+  }
+}
+
+const loaders: Record<SearchKind, Loader> = {
   company: async (db, ids) => {
     const rows = await db
       .selectFrom("companies")
