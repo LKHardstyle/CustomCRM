@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { api } from "../api.ts";
+import { formatDueDate } from "../follow-ups.ts";
 import { useDebounced } from "../useDebounced.ts";
 
 /** Whether a key press lands in a field where the User is typing text. */
@@ -61,10 +62,19 @@ export function HeaderSearch(): ReactElement {
     setOpen(false);
     setSelected(undefined);
     input.current?.blur();
-    // Companies are the only kind yet: this stops compiling once there are others, which then
-    // need a `switch (result.kind)` with a place to open each.
-    result.kind satisfies "company";
-    void navigate({ to: "/companies/$companyId", params: { companyId: result.id } });
+    switch (result.kind) {
+      case "company":
+        void navigate({ to: "/companies/$companyId", params: { companyId: result.id } });
+        return;
+      case "follow-up":
+        // Its Company's page, scrolled to it and marked.
+        void navigate({
+          to: "/companies/$companyId",
+          params: { companyId: result.company.id },
+          search: { followUp: result.id },
+        });
+        return;
+    }
   }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
@@ -154,7 +164,7 @@ export function HeaderSearch(): ReactElement {
                           openResult(result);
                         }}
                       >
-                        {result.title}
+                        <ResultRow result={result} />
                       </div>
                     );
                   })}
@@ -168,4 +178,22 @@ export function HeaderSearch(): ReactElement {
       ) : null}
     </div>
   );
+}
+
+/** What a result shows: its title, then what tells it apart from others of the same title. */
+function ResultRow({ result }: { result: SearchResult }): ReactElement {
+  switch (result.kind) {
+    case "company":
+      return <>{result.title}</>;
+    case "follow-up":
+      return (
+        <>
+          <div>{result.title}</div>
+          <div className="muted search-option-details">
+            {result.company.name} · Due {formatDueDate(result.dueDate)}
+            {result.state === "done" ? <span className="badge">Done</span> : null}
+          </div>
+        </>
+      );
+  }
 }

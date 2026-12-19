@@ -52,6 +52,12 @@ main {
   padding: 0.25rem 0.5rem;
   cursor: pointer;
 }
+.search-option-details {
+  font-size: 0.9em;
+}
+.search-option-details .badge {
+  margin-left: 0.5rem;
+}
 .search-option[aria-selected="true"],
 .search-option:hover {
   background: var(--border);
