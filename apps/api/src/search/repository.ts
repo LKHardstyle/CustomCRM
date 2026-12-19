@@ -77,16 +77,13 @@ function wordMatches(word: RawBuilder<unknown>, words: RawBuilder<unknown>): Raw
 }
 
 /**
- * Every query word matches, or the query is a phone number that does. The first word is also
- * checked on its own: the same condition, but one Postgres answers from the search table's two GIN
- * indexes before checking every word row by row. Parenthesised whole, as callers add conditions
- * with `and`. For anything with words and a name text, such as a shortcut; a row of the search
- * table matches with `recordMatches`.
+ * Every query word matches, or the query is a phone number that does. Parenthesised whole, as
+ * callers add conditions with `and`. For anything with words and a name text, such as a shortcut;
+ * rows of the search table are found with `matchingRows`.
  */
 export const matches = sql<boolean>`(
   (
     cardinality(q.words) > 0
-    and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
     and not exists (
       select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`, sql`s.words`)}
     )
@@ -164,6 +161,8 @@ function matchingRows(
   kind: SearchKind | undefined,
 ): RawBuilder<unknown> {
   const branches = [
+    // The first word is also checked on its own, a condition EXPLAIN showed Postgres answering
+    // from the two GIN indexes (a BitmapOr of them) before every word is checked row by row.
     sql`
       select ${columns}
       from search_entries s cross join q
@@ -277,8 +276,9 @@ interface Scope {
 function rankedMatches(db: Db, q: string, { kind, archivedFor }: Scope = {}): RawBuilder<unknown> {
   const shown = shownRows(db, archivedFor);
   return sql`
-    -- Read in several places, so inlined in each rather than materialized: its words then stay
-    -- values the indexes can be searched with.
+    -- Inlined rather than materialized, though read in several places: EXPLAIN showed a
+    -- materialized one leaves the indexes unused for one kind's page, and the phone branch
+    -- reading every row.
     with q as not materialized (${foldedQuery(q)}),
     matched as (
       ${matchingRows(
