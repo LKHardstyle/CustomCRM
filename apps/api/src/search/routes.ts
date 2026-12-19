@@ -1,4 +1,4 @@
-import { searchDropdownSchema, searchQuerySchema } from "@customcrm/shared";
+import { searchQuerySchema, searchResponseSchema } from "@customcrm/shared";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
 import { member } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
@@ -10,9 +10,12 @@ export function searchRoutes(db: Db): FastifyPluginCallbackZod {
       "/search",
       {
         config: member(),
-        schema: { querystring: searchQuerySchema, response: { 200: searchDropdownSchema } },
+        schema: {
+          querystring: searchQuerySchema,
+          response: { 200: searchResponseSchema },
+        },
       },
-      (request) => repo.searchDropdown(db, request.query),
+      (request) => repo.search(db, request.query),
     );
 
     done();
