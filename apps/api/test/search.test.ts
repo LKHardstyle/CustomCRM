@@ -2,8 +2,10 @@ import {
   isProblem,
   problemSchema,
   searchDropdownSchema,
+  searchPageSchema,
   type Company,
   type SearchDropdown,
+  type SearchPage,
 } from "@customcrm/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -118,6 +120,127 @@ describe.runIf(url)("Search", () => {
     it("shows no group when nothing matches", async () => {
       await createCompany("Initech");
       expect(await search("globex")).toEqual({ groups: [] });
+    });
+  });
+
+  describe("the results page", () => {
+    async function searchPage(params: Record<string, string>): Promise<SearchPage> {
+      const res = await call("GET", `/search?${new URLSearchParams(params).toString()}`);
+      expect(res.statusCode).toBe(200);
+      return searchPageSchema.parse(res.json());
+    }
+
+    it("pages through every match of a kind in rank order, with an exact total", async () => {
+      await createCompany("Zeta Initech");
+      await createCompany("Initech Systems");
+      await createCompany("Acme", { legalName: "Initech AG" });
+      await createCompany("Initech");
+      await createCompany("Big Initech");
+      await createCompany("Globex");
+
+      const first = await searchPage({ q: "initech", type: "company", limit: "2" });
+      expect(first.total).toBe(5);
+      expect(first.items.map((r) => r.title)).toEqual(["Initech", "Initech Systems"]);
+
+      const second = await searchPage({ q: "initech", type: "company", limit: "2", offset: "2" });
+      expect(second.total).toBe(5);
+      expect(second.items.map((r) => r.title)).toEqual(["Big Initech", "Zeta Initech"]);
+
+      const last = await searchPage({ q: "initech", type: "company", limit: "2", offset: "4" });
+      expect(last.items.map((r) => r.title)).toEqual(["Acme"]);
+      expect(last.items[0]).toEqual(
+        expect.objectContaining({ kind: "company", company: null, state: null }),
+      );
+    });
+
+    it("shows 50 at a time unless told otherwise", async () => {
+      for (let i = 0; i < 51; i++) await createCompany(`Initech ${String(i).padStart(2, "0")}`);
+      const page = await searchPage({ q: "initech", type: "company" });
+      expect(page.total).toBe(51);
+      expect(page.items).toHaveLength(50);
+    });
+
+    it("gives each kind's total for the tabs, in the fixed kind order, none left out", async () => {
+      const initech = await createCompany("Initech");
+      await createCompany("Initech Systems");
+      const person = await call("POST", `/companies/${initech.id}/contact-persons`, {
+        firstName: "Ina",
+        lastName: "Initech",
+      });
+      expect(person.statusCode).toBe(201);
+      await signIn(app, {
+        entraObjectId: "6f1c2c1e-0000-4000-8000-000000000001",
+        displayName: "Bill Initech",
+        email: "bill@example.com",
+        role: "member",
+      });
+      const page = await searchPage({ q: "initech", type: "company" });
+      expect(page.kinds).toEqual([
+        { kind: "company", total: 2 },
+        { kind: "contact_person", total: 1 },
+        { kind: "user", total: 1 },
+      ]);
+      const people = await searchPage({ q: "initech", type: "contact_person" });
+      expect(people.items.map((r) => r.title)).toEqual(["Ina Initech"]);
+      const users = await searchPage({ q: "initech", type: "user" });
+      expect(users.items.map((r) => r.title)).toEqual(["Bill Initech"]);
+      expect(users.kinds).toEqual(page.kinds);
+
+      const none = await searchPage({ q: "globex", type: "company" });
+      expect(none).toEqual({
+        items: [],
+        total: 0,
+        kinds: [
+          { kind: "company", total: 0 },
+          { kind: "contact_person", total: 0 },
+          { kind: "user", total: 0 },
+        ],
+      });
+    });
+
+    it("never finds an archived Company", async () => {
+      const company = await createCompany("Initech");
+      await createCompany("Initech Systems");
+      const archived = await call("POST", `/companies/${company.id}/archive`, {
+        version: company.version,
+      });
+      expect(archived.statusCode).toBe(204);
+      const page = await searchPage({ q: "initech", type: "company" });
+      expect(page.items.map((r) => r.title)).toEqual(["Initech Systems"]);
+      expect(page.kinds).toEqual([
+        { kind: "company", total: 1 },
+        { kind: "contact_person", total: 0 },
+        { kind: "user", total: 0 },
+      ]);
+    });
+
+    it.each([
+      ["limit", { limit: "10" }],
+      ["offset", { offset: "10" }],
+    ])("is a validation problem when %s comes without type", async (key, extra) => {
+      const res = await call(
+        "GET",
+        `/search?${new URLSearchParams({ q: "ini", ...extra }).toString()}`,
+      );
+      expect(res.statusCode).toBe(400);
+      const problem = problemSchema.parse(res.json());
+      if (!isProblem(problem, "invalid-request")) throw new Error(`Got ${problem.type}`);
+      expect(problem.errors.map((e) => e.path)).toEqual([`/${key}`]);
+    });
+
+    it.each([
+      ["an unknown type", { type: "spaceship" }, "/type"],
+      ["a limit over 100", { type: "company", limit: "101" }, "/limit"],
+      ["a negative offset", { type: "company", offset: "-1" }, "/offset"],
+    ])("is a validation problem for %s", async (_, extra, path) => {
+      const res = await call(
+        "GET",
+        `/search?${new URLSearchParams({ q: "ini", ...extra }).toString()}`,
+      );
+      expect(res.statusCode).toBe(400);
+      const problem = problemSchema.parse(res.json());
+      if (!isProblem(problem, "invalid-request")) throw new Error(`Got ${problem.type}`);
+      expect(problem.errors.map((e) => e.path)).toEqual([path]);
     });
   });
 

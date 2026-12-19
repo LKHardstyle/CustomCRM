@@ -57,8 +57,20 @@ main {
   background: var(--border);
 }
 .search-see-all {
+  display: block;
   padding: 0.25rem 0.5rem;
   font-size: 0.9em;
+}
+/* The search results page. */
+.search-results {
+  list-style: none;
+  padding: 0;
+}
+.search-result {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.25rem 0;
 }
 .brand {
   font-weight: 700;

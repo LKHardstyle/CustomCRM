@@ -23,11 +23,35 @@ export const SEARCH_DROPDOWN_LIMIT = 3;
 export const SEARCH_QUERY_MIN = 2;
 export const SEARCH_QUERY_MAX = 200;
 
-export const searchQuerySchema = z.strictObject({
-  q: z.string().trim().min(SEARCH_QUERY_MIN).max(SEARCH_QUERY_MAX),
-});
+/** How many results of one kind the results page loads at a time, unless told otherwise. */
+export const SEARCH_PAGE_LIMIT = 50;
+
+/**
+ * Without `type`, the dropdown. With `type`, the results page: that kind's matches, `limit` at a
+ * time from `offset`. Paging only makes sense for one kind, so `limit` and `offset` need `type`.
+ */
+export const searchQuerySchema = z
+  .strictObject({
+    q: z.string().trim().min(SEARCH_QUERY_MIN).max(SEARCH_QUERY_MAX),
+    type: searchKindSchema.optional(),
+    limit: z.coerce.number().int().min(1).max(100).optional(),
+    offset: z.coerce.number().int().min(0).max(100_000).optional(),
+  })
+  .superRefine((query, ctx) => {
+    if (query.type !== undefined) return;
+    for (const key of ["limit", "offset"] as const) {
+      if (query[key] !== undefined) {
+        ctx.addIssue({ code: "custom", path: [key], message: "Only allowed together with type." });
+      }
+    }
+  });
 /** What a client sends (as query-string parameters). */
-export type SearchQuery = z.input<typeof searchQuerySchema>;
+export interface SearchQuery {
+  q: string;
+  type?: SearchKind;
+  limit?: number;
+  offset?: number;
+}
 /** What the server works with after validation and normalisation. */
 export type SearchQueryData = z.output<typeof searchQuerySchema>;
 
@@ -108,3 +132,25 @@ export type SearchGroup = z.infer<typeof searchGroupSchema>;
 /** The dropdown: only the kinds with matches, in the fixed kind order. */
 export const searchDropdownSchema = z.object({ groups: z.array(searchGroupSchema) });
 export type SearchDropdown = z.infer<typeof searchDropdownSchema>;
+
+/** How many matches one kind has: a tab of the results page. */
+export const searchKindTotalSchema = z.object({
+  kind: searchKindSchema,
+  total: z.number().int().min(0),
+});
+export type SearchKindTotal = z.infer<typeof searchKindTotalSchema>;
+
+/**
+ * The results page: one page of one kind's matches in rank order, how many it has in all, and
+ * every kind's total, in the fixed kind order, for the tabs.
+ */
+export const searchPageSchema = z.object({
+  items: z.array(searchResultSchema),
+  total: z.number().int().min(0),
+  kinds: z.array(searchKindTotalSchema),
+});
+export type SearchPage = z.infer<typeof searchPageSchema>;
+
+/** What `GET /api/search` answers: the dropdown without `type`, the results page with it. */
+export const searchResponseSchema = z.union([searchDropdownSchema, searchPageSchema]);
+export type SearchResponse = z.infer<typeof searchResponseSchema>;
