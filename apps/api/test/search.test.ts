@@ -172,6 +172,8 @@ describe.runIf(url)("Search", () => {
       const page = await searchPage({ q: "initech", type: "company" });
       expect(page.kinds).toEqual([
         { kind: "company", total: 2 },
+        { kind: "product", total: 0 },
+        { kind: "supply", total: 0 },
         { kind: "user", total: 1 },
       ]);
       const users = await searchPage({ q: "initech", type: "user" });
@@ -184,6 +186,8 @@ describe.runIf(url)("Search", () => {
         total: 0,
         kinds: [
           { kind: "company", total: 0 },
+          { kind: "product", total: 0 },
+          { kind: "supply", total: 0 },
           { kind: "user", total: 0 },
         ],
       });
@@ -200,6 +204,8 @@ describe.runIf(url)("Search", () => {
       expect(page.items.map((r) => r.title)).toEqual(["Initech Systems"]);
       expect(page.kinds).toEqual([
         { kind: "company", total: 1 },
+        { kind: "product", total: 0 },
+        { kind: "supply", total: 0 },
         { kind: "user", total: 0 },
       ]);
     });
