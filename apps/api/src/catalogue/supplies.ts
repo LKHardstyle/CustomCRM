@@ -15,10 +15,10 @@ import {
 } from "@customcrm/shared";
 import { sql, type ExpressionBuilder, type Transaction } from "kysely";
 import type { Actor } from "../auth/actor.ts";
-import { likePattern } from "../contacts/repository.ts";
 import { supplyLineText } from "../contracts/supply-lines.ts";
 import type { Database, Db } from "../db/database.ts";
 import { readHistory, recordChange } from "../history/history.ts";
+import { searchFinds } from "../search/repository.ts";
 import {
   duplicate,
   invalidRequest,
@@ -407,20 +407,9 @@ export async function supplyHistory(
   return readHistory(db, { supplyId: id }, query);
 }
 
-/** Supplies by primary name, in pages; `search` keeps those with any name containing it. */
+/** Supplies by primary name, in pages; `search` keeps those any of whose names it matches, as Search does. */
 export async function listSupplies(db: Db, query: SupplyListQueryData): Promise<SupplyPage> {
-  const search = query.search ?? "";
-  const rows = supplyRows(db).$if(search !== "", (q) =>
-    q.where((eb) =>
-      eb.exists(
-        eb
-          .selectFrom("supply_names as any_name")
-          .select("any_name.supply_id")
-          .whereRef("any_name.supply_id", "=", "s.id")
-          .where("any_name.name", "ilike", likePattern(search)),
-      ),
-    ),
-  );
+  const rows = supplyRows(db).where((eb) => searchFinds("supply", query.search, eb.ref("s.id")));
   const [items, count] = await Promise.all([
     rows
       .orderBy(sql`lower(primary_name.name)`)

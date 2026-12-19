@@ -8,6 +8,7 @@ import type {
   InteractionOutcome,
   Relationship,
   Role,
+  SearchKind,
 } from "@customcrm/shared";
 import {
   Kysely,
@@ -317,6 +318,25 @@ export interface SupplyNamesTable {
   created_at: Generated<Date>;
 }
 
+/**
+ * Mirrors migrations/0024_search.sql: one row per searchable record, written only by the triggers
+ * on the source tables (ADR 0008). The API only reads it.
+ */
+export interface SearchEntriesTable {
+  kind: ColumnType<SearchKind, never, never>;
+  record_id: ColumnType<string, never, never>;
+  company_id: ColumnType<string | null, never, never>;
+  name_text: ColumnType<string, never, never>;
+  other_text: ColumnType<string, never, never>;
+  archived: ColumnType<boolean, never, never>;
+  finished: ColumnType<boolean, never, never>;
+  words: ColumnType<string, never, never>;
+  /** A Follow-up's due day (0027_search_follow_ups.sql); null for every other kind. */
+  due_on: ColumnType<string | null, never, never>;
+  /** 0028_search_interactions.sql: an Interaction's sort key; null for every other kind. */
+  happened_at: ColumnType<Date | null, never, never>;
+}
+
 export interface Database {
   companies: CompaniesTable;
   contracts: ContractsTable;
@@ -339,6 +359,7 @@ export interface Database {
   stages: StagesTable;
   supplies: SuppliesTable;
   supply_names: SupplyNamesTable;
+  search_entries: SearchEntriesTable;
   users: UsersTable;
   sessions: SessionsTable;
 }

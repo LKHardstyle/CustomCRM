@@ -92,7 +92,7 @@ Each Deal has its own **History**, newest first (`GET /api/deals/:id/history`, `
 
 ## Web app
 
-- The **Pipeline** page, in the navigation, shows the open Deals in a column per Stage, each with its count and total, and each Deal with its Company, expected close date, Users and total. **My Deals** narrows it to the signed-in User's Deals. Below, **Won and lost** lists the decided Deals, most recent first.
+- The **Pipeline** page, in the navigation, shows the open Deals in a column per Stage, each with its count and total, and each Deal with its Company, expected close date, Users and total. **My Deals** narrows it to the signed-in User's Deals. Below, **Won and lost** lists the decided Deals, most recent first. With `?stage=` in its URL, as a Stage shortcut in Search opens it, it shows only that Stage's column and no won or lost Deals, with a link to every Stage.
 - The Company page has a **Deals** tab listing the Company's Deals, each with its title, Stage, expected close date, Users and total, and **Open deal**.
 - The Deal form asks for the title, the expected close date, the Stage, the Users, the lines (a Product and a quantity each, showing each line's price and amount) and the Discount (none, a percentage or an amount). It shows the subtotal, the Discount and the total as the User types, worked out as the API does.
 - A Company's Owners and Admins see **Win** and **Lose** on each open Deal. **Win** asks whether the Contract is ongoing or one-time and for its start date (today unless changed), and reminds them to remove the lines the Company didn't take first; **Lose** asks for confirmation. Nobody else sees either; if the API refuses anyway, the web app says to ask an Owner. A won or lost Deal shows neither Edit, Win nor Lose.

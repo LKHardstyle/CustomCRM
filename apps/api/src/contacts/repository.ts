@@ -52,6 +52,7 @@ import {
   requireAdminPowers,
   readerHasAdminPowersAt,
 } from "./owners.ts";
+import { searchFinds } from "../search/repository.ts";
 import { withRelationships } from "./relationships.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
@@ -62,11 +63,6 @@ export interface Page<T> {
 }
 
 type ListOptions = ListQueryData;
-
-/** Escapes LIKE wildcards so user input is matched literally. */
-export function likePattern(search: string): string {
-  return `%${search.replaceAll(/[\\%_]/g, (c) => `\\${c}`)}%`;
-}
 
 // ---------- Mapping ----------
 
@@ -280,16 +276,7 @@ export async function listCompanies(db: Db, options: CompanyListQueryData): Prom
       ),
     );
   }
-  if (options.search !== undefined && options.search !== "") {
-    const pattern = likePattern(options.search);
-    query = query.where((eb) =>
-      eb.or([
-        eb("c.name", "ilike", pattern),
-        eb("c.legal_name", "ilike", pattern),
-        eb("c.city", "ilike", pattern),
-      ]),
-    );
-  }
+  query = query.where((eb) => searchFinds("company", options.search, eb.ref("c.id")));
 
   const [rows, count] = await Promise.all([
     query
@@ -691,17 +678,7 @@ export async function listContactPersons(
     .selectFrom("contact_persons")
     .where("company_id", "=", companyId)
     .where("archived_at", "is", null);
-  if (options.search !== undefined && options.search !== "") {
-    const pattern = likePattern(options.search);
-    query = query.where((eb) =>
-      eb.or([
-        eb("first_name", "ilike", pattern),
-        eb("last_name", "ilike", pattern),
-        eb("email", "ilike", pattern),
-        eb("job_title", "ilike", pattern),
-      ]),
-    );
-  }
+  query = query.where((eb) => searchFinds("contact-person", options.search, eb.ref("id")));
 
   const [rows, count] = await Promise.all([
     query
@@ -877,16 +854,7 @@ export async function listArchivedCompanies(
     .selectFrom("companies as c")
     .where("c.archived_at", "is not", null)
     .where((eb) => readerHasAdminPowersAt(db, reader, eb.ref("c.id")));
-  if (options.search !== undefined && options.search !== "") {
-    const pattern = likePattern(options.search);
-    query = query.where((eb) =>
-      eb.or([
-        eb("c.name", "ilike", pattern),
-        eb("c.legal_name", "ilike", pattern),
-        eb("c.city", "ilike", pattern),
-      ]),
-    );
-  }
+  query = query.where((eb) => searchFinds("company", options.search, eb.ref("c.id")));
 
   const [rows, count] = await Promise.all([
     query
@@ -937,19 +905,7 @@ export async function listArchivedContactPersons(
     .innerJoin("companies as c", "c.id", "cp.company_id")
     .where("cp.archived_at", "is not", null)
     .where((eb) => readerHasAdminPowersAt(db, reader, eb.ref("cp.company_id")));
-  if (options.search !== undefined && options.search !== "") {
-    const pattern = likePattern(options.search);
-    query = query.where((eb) =>
-      eb.or([
-        eb("cp.first_name", "ilike", pattern),
-        eb("cp.last_name", "ilike", pattern),
-        eb(sql<string>`cp.first_name || ' ' || cp.last_name`, "ilike", pattern),
-        eb("cp.email", "ilike", pattern),
-        eb("cp.job_title", "ilike", pattern),
-        eb("c.name", "ilike", pattern),
-      ]),
-    );
-  }
+  query = query.where((eb) => searchFinds("contact-person", options.search, eb.ref("cp.id")));
 
   const [rows, count] = await Promise.all([
     query

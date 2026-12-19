@@ -21,6 +21,7 @@ import { contractsRoutes } from "../contracts/routes.ts";
 import { dealsRoutes } from "../deals/routes.ts";
 import { followUpsRoutes } from "../follow-ups/routes.ts";
 import { interactionsRoutes } from "../interactions/routes.ts";
+import { searchRoutes } from "../search/routes.ts";
 import { rateLimited } from "./errors.ts";
 import { healthRoutes } from "./health.ts";
 import { registerProblemHandlers } from "./problem.ts";
@@ -133,6 +134,7 @@ export async function buildApp({
   await app.register(catalogueRoutes(db, currency, clock), { prefix: "/api" });
   await app.register(dealsRoutes(db, currency, clock), { prefix: "/api" });
   await app.register(contractsRoutes(db, currency, clock), { prefix: "/api" });
+  await app.register(searchRoutes(db), { prefix: "/api" });
 
   return app;
 }

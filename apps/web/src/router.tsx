@@ -1,10 +1,17 @@
-import { idSchema } from "@customcrm/shared";
+import {
+  idSchema,
+  relationshipFilterSchema,
+  searchKindSchema,
+  type RelationshipFilterValue,
+  type SearchKind,
+} from "@customcrm/shared";
 import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
   Link,
   Outlet,
+  useNavigate,
 } from "@tanstack/react-router";
 import { SignedInLayout } from "./components/SignedInLayout.tsx";
 import { AdminSettingsPage } from "./pages/AdminSettingsPage.tsx";
@@ -17,6 +24,8 @@ import { FollowUpsPage } from "./pages/FollowUpsPage.tsx";
 import { InteractionsPage } from "./pages/InteractionsPage.tsx";
 import { NoAccessPage } from "./pages/NoAccessPage.tsx";
 import { PipelinePage } from "./pages/PipelinePage.tsx";
+import { ProductPage } from "./pages/ProductPage.tsx";
+import { SearchPage } from "./pages/SearchPage.tsx";
 import { SignedOutPage } from "./pages/SignedOutPage.tsx";
 import { SignInFailedPage } from "./pages/SignInFailedPage.tsx";
 import { SupplyPage } from "./pages/SupplyPage.tsx";
@@ -58,21 +67,62 @@ const signedInRoute = createRoute({
   },
 });
 
+/**
+ * The Relationships the Companies list is filtered to, as a Relationship shortcut opens it (#103).
+ * One value or several; any that isn't one is left out.
+ */
+function relationshipSearch(search: Record<string, unknown>): {
+  relationship?: RelationshipFilterValue[];
+} {
+  const raw = search["relationship"];
+  const relationship = (Array.isArray(raw) ? raw : [raw]).flatMap((value) => {
+    const parsed = relationshipFilterSchema.safeParse(value);
+    return parsed.success ? [parsed.data] : [];
+  });
+  return relationship.length === 0 ? {} : { relationship };
+}
+
 const companiesRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/",
-  component: CompaniesPage,
+  validateSearch: relationshipSearch,
+  component: function CompaniesRouteComponent() {
+    const { relationship = [] } = companiesRoute.useSearch();
+    const navigate = useNavigate();
+    return (
+      <CompaniesPage
+        relationship={relationship}
+        onRelationshipChange={(value) => {
+          void navigate({
+            to: "/",
+            search: value.length === 0 ? {} : { relationship: value },
+            replace: true,
+          });
+        }}
+      />
+    );
+  },
 });
 
 /**
- * The Deal or Contract a Company's page shows, opening its tab: as a link from the Company's
- * History names the cause of a Relationship change.
+ * The Deal, Contract, Follow-up or Interaction a Company's page shows, opening its tab: as a link
+ * from the Company's History names the cause of a Relationship change, or a search result its
+ * record.
  */
-function shownSearch(search: Record<string, unknown>): { deal?: string; contract?: string } {
+function shownSearch(search: Record<string, unknown>): {
+  deal?: string;
+  contract?: string;
+  followUp?: string;
+  interaction?: string;
+} {
   const deal = idSchema.safeParse(search["deal"]);
   if (deal.success) return { deal: deal.data };
+  const followUp = idSchema.safeParse(search["followUp"]);
+  if (followUp.success) return { followUp: followUp.data };
   const contract = idSchema.safeParse(search["contract"]);
-  return contract.success ? { contract: contract.data } : {};
+  if (contract.success) return { contract: contract.data };
+  const interaction = idSchema.safeParse(search["interaction"]);
+  return interaction.success ? { interaction: interaction.data } : {};
 }
 
 const companyRoute = createRoute({
@@ -147,25 +197,105 @@ function returnToSearch(search: Record<string, unknown>): { returnTo?: string } 
   return typeof search["returnTo"] === "string" ? { returnTo: search["returnTo"] } : {};
 }
 
+/**
+ * Where the Archived view opens: on the tab of a `kind` of record, its search box (where the tab
+ * has one) holding `search`. An archived search result opens it so.
+ */
+function archivedSearch(search: Record<string, unknown>): { kind?: SearchKind; search?: string } {
+  const kind = searchKindSchema.safeParse(search["kind"]);
+  return {
+    ...(kind.success ? { kind: kind.data } : {}),
+    ...(typeof search["search"] === "string" ? { search: search["search"] } : {}),
+  };
+}
+
 /** The Archived view, for Admins and Owners: archived records, their History, and restoring them. */
 const archivedRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/archived",
-  component: ArchivedPage,
+  validateSearch: archivedSearch,
+  component: function ArchivedRouteComponent() {
+    const { kind, search } = archivedRoute.useSearch();
+    return <ArchivedPage key={`${kind ?? ""}:${search ?? ""}`} kind={kind} search={search} />;
+  },
 });
 
-/** The pipeline: open Deals by Stage, and won and lost ones. */
+/** The Stage the pipeline is filtered to, as a Stage shortcut opens it (#103). */
+function stageSearch(search: Record<string, unknown>): { stage?: string } {
+  const stage = idSchema.safeParse(search["stage"]);
+  return stage.success ? { stage: stage.data } : {};
+}
+
+/** The pipeline: open Deals by Stage, and won and lost ones; with `stage`, one Stage's. */
 const pipelineRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/pipeline",
-  component: PipelinePage,
+  validateSearch: stageSearch,
+  component: function PipelineRouteComponent() {
+    const { stage } = pipelineRoute.useSearch();
+    return <PipelinePage stageId={stage} />;
+  },
 });
+
+/**
+ * The search results page's query, kind and whether archived records are included; a kind it
+ * doesn't know is left out, and so is `includeArchived` unless it is true.
+ */
+function searchPageSearch(search: Record<string, unknown>): {
+  q: string;
+  type?: SearchKind;
+  includeArchived?: true;
+} {
+  const q = typeof search["q"] === "string" ? search["q"] : "";
+  const type = searchKindSchema.safeParse(search["type"]);
+  const includeArchived = search["includeArchived"];
+  return {
+    q,
+    ...(type.success ? { type: type.data } : {}),
+    ...(includeArchived === true || includeArchived === "true" ? { includeArchived: true } : {}),
+  };
+}
+
+/** The search results page: every match of one kind, with a tab per kind. */
+const searchRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/search",
+  validateSearch: searchPageSearch,
+  component: function SearchRouteComponent() {
+    const { q, type, includeArchived } = searchRoute.useSearch();
+    return <SearchPage q={q} type={type} includeArchived={includeArchived === true} />;
+  },
+});
+
+/** The Product the Catalogue shows, retired or not: as an Admin opens it from Search. */
+function productSearch(search: Record<string, unknown>): { product?: string } {
+  const product = idSchema.safeParse(search["product"]);
+  return product.success ? { product: product.data } : {};
+}
 
 /** Admin settings, for Admins only: the Catalogue that Deals and Contracts draw on. */
 const adminRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/admin",
-  component: AdminSettingsPage,
+  validateSearch: productSearch,
+  component: function AdminRouteComponent() {
+    const { product } = adminRoute.useSearch();
+    return <AdminSettingsPage key={product} shownProduct={product} />;
+  },
+});
+
+/** A Product, read-only: as a Member opens it from Search. Admins keep it in Admin settings. */
+const productRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/products/$productId",
+  params: {
+    parse: (raw) => ({ productId: idSchema.parse(raw.productId) }),
+    stringify: (params) => ({ productId: params.productId }),
+  },
+  component: function ProductRouteComponent() {
+    const { productId } = productRoute.useParams();
+    return <ProductPage key={productId} productId={productId} />;
+  },
 });
 
 /** A Supply: what the Team buys of it from each Supplier, and its History. */
@@ -225,7 +355,9 @@ const routeTree = rootRoute.addChildren([
     pipelineRoute,
     archivedRoute,
     adminRoute,
+    productRoute,
     supplyRoute,
+    searchRoute,
   ]),
   devSignInRoute,
   signedOutRoute,

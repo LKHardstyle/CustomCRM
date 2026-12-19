@@ -14,6 +14,16 @@
 - The team's calls, meetings, emails and other contact with Contact persons are logged as **Interactions**: see [interactions.md](interactions.md). An Interaction stays with its company when a Contact person moves. A Contact person archived on their own leaves their Interactions in place, named on them as archived.
 - The next contact the team plans with a company is a **Follow-up**: see [follow-ups.md](follow-ups.md). A Contact person who moves or is archived stays named on their Follow-ups, marked as such, and so does a Deactivated User.
 
+## Searching
+
+Every `search` here matches the way the header's Search does (see [search.md](search.md#matching); ADR 0008), so the same query finds the same records in every box: the Companies list, a Company's Contact persons, the Archived view's companies and Contact persons, and the Company and Contact person pickers.
+
+- A query matches when **every word** of it starts a word of the record, ignoring case and accents, with ü, ö, ä and ß also matching ue, oe, ae and ss. "glo sup" finds "Globex Supplies", "Muller" finds "Müller", and "ini" finds "Initech" but not "Definitive". From 4 letters, a query word also matches a word of the **name** with a typo: "Initek" finds "Initech".
+- A **company** is matched on its name (prefix and typo), and on its legal name, city, VAT ID and website (word prefix only).
+- A **Contact person** is matched on their first and last name in either order (prefix and typo), and on their email and job title (word prefix only). A query without letters also matches their phone number by its digits: "+49 30 1234" finds "+49 (30) 12-34". Their company's name does not make them match, in the Archived view either.
+- A query with no letters or digits finds nothing, and `%` and `_` are no wildcards.
+- Only what `search` matches follows Search: each list keeps its own filters, order (by name, or most recently archived first), `total` and paging, and archived records are found only in the Archived view.
+
 ## Owners
 
 A company's **Owners** are the Users who look after it (see `GLOSSARY.md`, Owner; ADR 0006). A company may have none, one or several, all equal: none of them is "main". Contact persons have no Owners of their own.
@@ -41,7 +51,7 @@ A company's **Relationships** say what it is to the Team (see `GLOSSARY.md`, Rel
 - The Companies list (`GET /api/companies`) filters by Relationship with `relationship`, repeatable: `?relationship=customer&relationship=supplier`. A company matches if it has **any** of the chosen values. The value `none` matches companies without any Relationship, and combines with the others the same way (`?relationship=none&relationship=prospect`). Left out, every company matches. Any other value is `400` at `/relationship`.
 - `setByHand=true` keeps only the companies with any Relationship still set by hand: those whose Contracts the Team has yet to enter. It empties itself as Deals and Contracts are entered, group by group. `false` or left out filters nothing; any other value is `400` at `/setByHand`.
 - The filters work together and with `search`, and `total` and paging count only the companies that match. The Archived view's list has neither filter, and nothing sorts by Relationship.
-- The web app's Companies list has the Relationship filter as a row of checkboxes, each Relationship and "Not set" (sent as `none`), and a **Set by hand** checkbox. Ticking one starts again from the first page.
+- The web app's Companies list has the Relationship filter as a row of checkboxes, each Relationship and "Not set" (sent as `none`), and a **Set by hand** checkbox. Ticking one starts again from the first page. The ticked values live in the page's URL, so that a Relationship shortcut in Search opens the list filtered.
 - The company page shows the Relationships read-only, with a hint that they come from its Deals and Contracts, and marks each one still set by hand. The company form has no Relationship picker.
 - Each Relationship added or removed is listed in the company's History, one change each (`field: "relationships"`, the value as above): a removed one as `old`, an added one as `new`, those removed first, with the Deal or Contract that caused it (see [contracts.md](contracts.md#relationships)).
 - Archiving and restoring a company keep them unchanged.

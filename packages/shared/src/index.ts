@@ -9,4 +9,5 @@ export * from "./health.ts";
 export * from "./history.ts";
 export * from "./interactions.ts";
 export * from "./problem.ts";
+export * from "./search.ts";
 export * from "./supplies.ts";

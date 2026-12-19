@@ -155,8 +155,9 @@ describe.runIf(url)("Archived records and restoring them", () => {
       const ada = await createContactPerson(acme.id, { firstName: "Ada", lastName: "Lovelace" });
       await archive(`/contact-persons/${ada.id}`, 1);
 
+      // Matched like Search (#106): by her own name, not her Company's.
       const listed = archivedContactPersonPageSchema.parse(
-        (await call("GET", "/archived/contact-persons?search=acme")).json(),
+        (await call("GET", "/archived/contact-persons?search=lovelace")).json(),
       );
       expect(listed.items).toEqual([
         expect.objectContaining({
