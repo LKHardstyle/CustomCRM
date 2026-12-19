@@ -1,12 +1,14 @@
-import { searchStateLabels, type SearchResult } from "@customcrm/shared";
+import { hasAdminPowersEverywhere, searchStateLabels, type SearchResult } from "@customcrm/shared";
 import { Link, linkOptions, useNavigate } from "@tanstack/react-router";
 import type { ReactElement } from "react";
+import { useSignedInUser } from "../signedInUser.ts";
 
 /**
- * Where each kind of search result opens (docs/domain/search.md): a Company or a Contact person
- * their page, a User their Interactions list.
+ * Where each kind of search result opens (docs/domain/search.md): a Company, a Contact person
+ * and a Supply their pages, a User their Interactions list. A Product opens the Catalogue in
+ * Admin settings for an Admin, who keeps Products there, and its read-only page for anyone else.
  */
-function resultLocation(result: SearchResult) {
+function resultLocation(result: SearchResult, isAdmin: boolean) {
   switch (result.kind) {
     case "company":
       return linkOptions({ to: "/companies/$companyId", params: { companyId: result.id } });
@@ -15,23 +17,36 @@ function resultLocation(result: SearchResult) {
         to: "/contact-persons/$contactPersonId",
         params: { contactPersonId: result.id },
       });
+    case "product":
+      return isAdmin
+        ? linkOptions({ to: "/admin" })
+        : linkOptions({ to: "/products/$productId", params: { productId: result.id } });
+    case "supply":
+      return linkOptions({ to: "/supplies/$supplyId", params: { supplyId: result.id } });
     case "user":
       return linkOptions({ to: "/interactions", search: { user: result.id } });
   }
 }
 
+/** Whether the signed-in User opens a Product in Admin settings. */
+function useIsAdmin(): boolean {
+  return hasAdminPowersEverywhere(useSignedInUser().role);
+}
+
 /** Opens a search result, as the dropdown does when one is chosen. */
 export function useOpenSearchResult(): (result: SearchResult) => void {
   const navigate = useNavigate();
+  const isAdmin = useIsAdmin();
   return (result) => {
-    void navigate(resultLocation(result));
+    void navigate(resultLocation(result, isAdmin));
   };
 }
 
 /** A search result as a link to where it opens: its title, its Company and its state marker. */
 export function SearchResultLink({ result }: { result: SearchResult }): ReactElement {
+  const isAdmin = useIsAdmin();
   return (
-    <Link {...resultLocation(result)} className="search-result">
+    <Link {...resultLocation(result, isAdmin)} className="search-result">
       <span>{result.title}</span>
       {result.company === null ? null : <span className="muted">{result.company.name}</span>}
       {result.state === null ? null : (

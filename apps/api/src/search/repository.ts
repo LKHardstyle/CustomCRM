@@ -70,8 +70,9 @@ function wordMatches(word: RawBuilder<unknown>): RawBuilder<boolean> {
 }
 
 /**
- * Every query word matches, or the query is a phone number that does. The first word is also checked on its own: the same condition, but one
- * Postgres answers from the search table's two GIN indexes before checking every word row by row.
+ * Every query word matches, or the query is a phone number that does. The first word is also
+ * checked on its own: the same condition, but one Postgres answers from the search table's two GIN
+ * indexes before checking every word row by row.
  */
 const matches = sql<boolean>`(cardinality(q.words) > 0
   and ${wordMatches(sql`q.words[1]`)}
@@ -80,13 +81,19 @@ const matches = sql<boolean>`(cardinality(q.words) > 0
   )) or ${phoneMatches}`;
 
 /**
- * How well a match matches, best first: 1 its name is the query, 2 its name starts with the query,
- * 3 every query word starts a word of its name, 4 the other text matches too (a phone number
- * included), 5 only by typo.
+ * A record's names: a record with several (a Supply) keeps them in its name text apart, joined by
+ * the unit separator U+001F (`search_names` in the migrations). Most records have one.
+ */
+const names = sql`string_to_array(s.name_text, chr(31))`;
+
+/**
+ * How well a match matches, best first: 1 a name of it is the query, 2 a name of it starts with
+ * the query, 3 every query word starts a word of its names, 4 the other text matches too (a
+ * phone number included), 5 only by typo.
  */
 const tier = sql<number>`case
-  when s.name_text = q.folded then 1
-  when starts_with(s.name_text, q.folded) then 2
+  when q.folded = any(${names}) then 1
+  when exists (select 1 from unnest(${names}) as name where starts_with(name, q.folded)) then 2
   when ${everyWordStarts(sql`search_words(s.name_text)`)} then 3
   when ${everyWordStarts(sql`s.words`)} or ${phoneMatches} then 4
   else 5
@@ -210,6 +217,35 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
       title: `${row.first_name} ${row.last_name}`,
       company: { id: row.company_id, name: row.company_name },
       state: row.archived_at === null ? null : "archived",
+    }));
+  },
+  product: async (db, ids) => {
+    const rows = await db
+      .selectFrom("products")
+      .select(["id", "name", "retired_at"])
+      .where("id", "in", ids)
+      .execute();
+    return rows.map((row) => ({
+      kind: "product",
+      id: row.id,
+      title: row.name,
+      company: null,
+      state: row.retired_at === null ? null : "retired",
+    }));
+  },
+  supply: async (db, ids) => {
+    const rows = await db
+      .selectFrom("supply_names")
+      .select(["supply_id", "name"])
+      .where("supply_id", "in", ids)
+      .where("is_primary", "=", true)
+      .execute();
+    return rows.map((row) => ({
+      kind: "supply",
+      id: row.supply_id,
+      title: row.name,
+      company: null,
+      state: null,
     }));
   },
   user: async (db, ids) => {

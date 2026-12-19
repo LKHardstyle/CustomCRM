@@ -5,7 +5,7 @@ import { idSchema } from "./contacts.ts";
  * The kinds of record Search finds (#64, ADR 0008), in the fixed order the dropdown groups them.
  * A new kind is added here, in its place in that order.
  */
-export const SEARCH_KINDS = ["company", "contact_person", "user"] as const;
+export const SEARCH_KINDS = ["company", "contact_person", "product", "supply", "user"] as const;
 export const searchKindSchema = z.enum(SEARCH_KINDS);
 export type SearchKind = z.infer<typeof searchKindSchema>;
 
@@ -13,6 +13,8 @@ export type SearchKind = z.infer<typeof searchKindSchema>;
 export const searchKindLabels: Record<SearchKind, string> = {
   company: "Companies",
   contact_person: "Contact persons",
+  product: "Products",
+  supply: "Supplies",
   user: "Users",
 };
 
@@ -107,6 +109,18 @@ export const contactPersonSearchResultSchema = z.object({
   company: searchCompanySchema,
 });
 
+/** A Product: marked Retired once retired. It belongs to no Company. */
+export const productSearchResultSchema = z.object({
+  kind: z.literal("product"),
+  ...searchResultFields,
+});
+
+/** A Supply, titled by its primary name, whichever of its names matched. It belongs to no Company. */
+export const supplySearchResultSchema = z.object({
+  kind: z.literal("supply"),
+  ...searchResultFields,
+});
+
 /** A User: their display name, Deactivated or not. A User belongs to no Company. */
 export const userSearchResultSchema = z.object({
   kind: z.literal("user"),
@@ -117,6 +131,8 @@ export const userSearchResultSchema = z.object({
 export const searchResultSchema = z.discriminatedUnion("kind", [
   companySearchResultSchema,
   contactPersonSearchResultSchema,
+  productSearchResultSchema,
+  supplySearchResultSchema,
   userSearchResultSchema,
 ]);
 export type SearchResult = z.infer<typeof searchResultSchema>;

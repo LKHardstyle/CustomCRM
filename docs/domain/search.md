@@ -2,7 +2,7 @@
 
 **Search** finds records from one box in the app header, wherever the User is. The design is ADR 0008: one search table with a row per searchable record, holding its text already folded, kept current by triggers on the source tables. See `GLOSSARY.md` for the terms.
 
-Search finds **Companies**, **Contact persons** and **Users**. Further kinds of record follow (#64).
+Search finds **Companies**, **Contact persons**, **Products**, **Supplies** and **Users**. Further kinds of record follow (#64).
 
 ## Matching
 
@@ -27,9 +27,11 @@ Search finds **Companies**, **Contact persons** and **Users**. Further kinds of 
 
   A phone number is one word of its digits: "+49 30 1234", "4930" and "(49) 301" all find "+49 (30) 12-34", whatever separates the digits on either side. Digits typed among letters are words like any other: "Peter 4930" finds Peter on the phone's first digits, "Peter 30" does not.
 
+- A **Product** matches on its name, by prefix and typo. A retired one is found too, marked **Retired**.
+- A **Supply** matches on every one of its names, primary or other, each by prefix and typo; the result shows its primary name. A merged Supply has no names of its own any more: its names find the Supply it was merged into, and it is never found itself.
 - What a **User** matches on: their display name, by prefix and typo. Never their email.
 - A **Deactivated** User is found too, marked Deactivated. Being Deactivated, and becoming active again on signing in, are reflected in the next search; so is a new User's first sign-in and a changed display name.
-- An **archived** record is never found. Results are always current: creating, editing, archiving and restoring a record (a Contact person on their own or with their Company), and moving a Contact person to another Company, is reflected in the next search, because the database updates the search table in the same transaction.
+- An **archived** record is never found. Results are always current: creating, editing, archiving and restoring a record (a Contact person on their own or with their Company), moving a Contact person to another Company, renaming or retiring a Product, adding, removing and renaming a Supply's names and merging Supplies are reflected in the next search, because the database updates the search table in the same transaction.
 
 ## Ranking
 
@@ -41,13 +43,16 @@ Results come in tiers, best first:
 4. the query matches another field;
 5. the query matches only with a typo.
 
-Within a tier, records in use come before Deactivated Users, then by name, ignoring case and accents.
+For a record with several names (a Supply), tiers 1 and 2 hold when any one of its names is, or starts with, the query, and tier 3 when every query word starts a word of its names, in any of them.
+
+Within a tier, records in use come before finished ones (a retired Product, a Deactivated User), then by name, ignoring case and accents.
 
 ## The dropdown
 
 - The header box opens with `/` (when the User isn't typing elsewhere) or Ctrl+K. It searches 250 ms after the User stops typing, from 2 characters.
-- The dropdown shows each kind with matches as a group, Companies first, then Contact persons, then Users: its best 3 results and "See all N". A Contact person shows their Company next to their name. It says when nothing matches.
-- The arrow keys move through the results, Enter opens the selected one (a Company or a Contact person opens their page; a User opens their Interactions list), and Esc closes the dropdown.
+- The dropdown shows each kind with matches as a group, in the fixed kind order (Companies, Contact persons, Products, Supplies, Users): its best 3 results and "See all N". A Contact person shows their Company next to their name. It says when nothing matches.
+- A result shows its state when it has one, such as **Retired** or **Deactivated**.
+- The arrow keys move through the results, Enter opens the selected one, and Esc closes the dropdown. A Company, a Contact person and a Supply open their pages; a User opens their Interactions list. A Product opens the Catalogue in **Admin settings** for an Admin, and for a Member a read-only **Product** page (`/products/<id>`) with its name, price and whether it is retired, read from the Products list.
 - "See all N" opens the results page on that kind. Enter with nothing selected opens it on the first kind with results; pressed before the dropdown has answered, the page finds that kind itself.
 
 ## The results page
