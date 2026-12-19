@@ -143,7 +143,8 @@ export const dealSearchResultSchema = z.object({
 /**
  * A Contract, which has no name: titled by its term and kind ("Ongoing sales Contract",
  * "Partnership Contract"), with its kind, term and start date for the UI to tell it apart. Marked
- * Ended once it has an end date.
+ * Ended once it has an end date, even one still to come (#101), so it carries that date for the UI
+ * to say whether it ends or has ended.
  */
 export const contractSearchResultSchema = z.object({
   kind: z.literal("contract"),
@@ -153,6 +154,8 @@ export const contractSearchResultSchema = z.object({
   /** Null for a partnership Contract. */
   term: contractTermSchema.nullable(),
   startDate: calendarDateSchema,
+  /** The day it ends or ended; null while it has none. */
+  endDate: calendarDateSchema.nullable(),
 });
 
 /** A Follow-up: its description is its title, it always has a Company, and it shows when it is due. */

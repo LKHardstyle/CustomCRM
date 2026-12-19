@@ -466,7 +466,8 @@ const loaders: Record<
         "contract.kind",
         "contract.term",
         sql<string>`to_char(contract.starts_on, 'YYYY-MM-DD')`.as("start_date"),
-        "contract.ends_on",
+        // Calendar days as text, so that no time zone can shift them to another day.
+        sql<string | null>`to_char(contract.ends_on, 'YYYY-MM-DD')`.as("end_date"),
         "c.id as company_id",
         "c.name",
       ])
@@ -477,10 +478,11 @@ const loaders: Record<
       id: row.id,
       title: contractTitle(row.kind, row.term),
       company: { id: row.company_id, name: row.name },
-      state: row.ends_on === null ? null : "ended",
+      state: row.end_date === null ? null : "ended",
       contractKind: row.kind,
       term: row.term,
       startDate: row.start_date,
+      endDate: row.end_date,
     }));
   },
   "follow-up": async (db, ids) => {

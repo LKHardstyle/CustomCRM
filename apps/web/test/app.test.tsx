@@ -6090,6 +6090,7 @@ describe("header search", () => {
               contractKind: "partnership",
               term: null,
               startDate: "2026-02-01",
+              endDate: "2026-06-30",
             },
           ],
         },

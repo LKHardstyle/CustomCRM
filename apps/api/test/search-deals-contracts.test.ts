@@ -177,6 +177,7 @@ describe.runIf(url)("Search for Deals and Contracts", () => {
         contractKind: "partnership",
         term: null,
         startDate: "2026-02-01",
+        endDate: null,
       };
       for (const q of ["trade fair", "joint", "visit both"]) {
         expect(await found("contract", q), q).toEqual([asFound]);
@@ -212,6 +213,7 @@ describe.runIf(url)("Search for Deals and Contracts", () => {
           contractKind: "sales",
           term: "ongoing",
           startDate: "2026-03-01",
+          endDate: null,
         },
       ]);
       for (const q of ["printer", "a4"]) {
@@ -255,6 +257,26 @@ describe.runIf(url)("Search for Deals and Contracts", () => {
         [running.id, null],
         [ended.id, "ended"],
       ]);
+    });
+
+    it("carry their end date, also one still to come, which is marked Ended all the same", async () => {
+      const globex = await ownedCompany("Globex");
+      const past = await entered(globex.id, PARTNERSHIP);
+      const future = await entered(globex.id, { ...PARTNERSHIP, startDate: "2026-03-01" });
+      const running = await entered(globex.id, { ...PARTNERSHIP, startDate: "2026-04-01" });
+      await end(past.id, { version: 1, endDate: "2026-12-01" });
+      await end(future.id, { version: 1, endDate: "2027-01-31" });
+      const shown = (await found("contract", "trade")).map((r) =>
+        r.kind === "contract" ? [r.id, r.state, r.endDate] : [],
+      );
+      expect(shown).toEqual(
+        expect.arrayContaining([
+          [running.id, null, null],
+          [past.id, "ended", "2026-12-01"],
+          [future.id, "ended", "2027-01-31"],
+        ]),
+      );
+      expect(shown).toHaveLength(3);
     });
 
     it("are found by the names their Supplies have after a merge", async () => {
