@@ -4,9 +4,12 @@ import {
   searchDropdownSchema,
   searchPageSchema,
   type Company,
+  type ContactPerson,
+  type Interaction,
   type SearchDropdown,
   type SearchPage,
 } from "@customcrm/shared";
+import { sql } from "kysely";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/db/database.ts";
@@ -54,6 +57,35 @@ describe.runIf(url)("Search", () => {
     const res = await call("POST", "/companies", { name, ...body });
     expect(res.statusCode).toBe(201);
     return res.json<Company>();
+  }
+
+  async function createPerson(
+    company: Company,
+    firstName: string,
+    lastName: string,
+  ): Promise<ContactPerson> {
+    const res = await call("POST", `/companies/${company.id}/contact-persons`, {
+      firstName,
+      lastName,
+    });
+    expect(res.statusCode).toBe(201);
+    return res.json<ContactPerson>();
+  }
+
+  /** Archives a Contact person on their own, their Company staying active. */
+  async function archivePerson(person: ContactPerson): Promise<void> {
+    const res = await call("POST", `/contact-persons/${person.id}/archive`, {
+      version: person.version,
+    });
+    expect(res.statusCode).toBe(204);
+  }
+
+  /** A record's search row as stored, with its physical place and the transaction that wrote it. */
+  async function searchRow(recordId: string): Promise<unknown> {
+    const { rows } = await sql`
+      select ctid::text, xmin::text, s.* from search_entries s where record_id = ${recordId}
+    `.execute(db);
+    return rows;
   }
 
   async function search(q: string): Promise<SearchDropdown> {
@@ -346,11 +378,11 @@ describe.runIf(url)("Search", () => {
         benId = me.json<{ user: { id: string } }>().user.id;
       });
 
-      /** What Ben finds with archived records included. */
-      async function benFinds(q: string): Promise<(string | null)[][]> {
+      /** What Ben finds of a kind with archived records included. */
+      async function benFinds(q: string, type = "company"): Promise<(string | null)[][]> {
         cookies = ben;
         try {
-          return shown(await withArchived(q));
+          return shown(await withArchived(q, type));
         } finally {
           cookies = admin;
         }
@@ -401,6 +433,52 @@ describe.runIf(url)("Search", () => {
         await archive(notOwned);
         expect(await benFinds("initech")).toEqual([]);
       });
+
+      it("follows the Ownership of an active Company for a Contact person archived on their own, leaving the search row alone", async () => {
+        const company = await createCompany("Initech", { ownerIds: [benId] });
+        const peter = await createPerson(company, "Peter", "Gibbons");
+        await archivePerson(peter);
+        const before = await searchRow(peter.id);
+        expect(before).toHaveLength(1);
+        expect(await benFinds("gibbons", "contact-person")).toEqual([
+          ["Peter Gibbons", "archived"],
+        ]);
+
+        await setOwners(company, []);
+        expect(await benFinds("gibbons", "contact-person")).toEqual([]);
+        // Who Owns the Company is read when searching, never written to the search table.
+        expect(await searchRow(peter.id)).toEqual(before);
+      });
+    });
+
+    it("gives an Admin an archived Contact person and an archived Interaction, marked Archived", async () => {
+      const company = await createCompany("Initech");
+      const peter = await createPerson(company, "Peter", "Gibbons");
+      const me = await app.inject({ method: "GET", url: "/api/auth/me", cookies });
+      const adminId = me.json<{ user: { id: string } }>().user.id;
+      const logged = await call("POST", `/companies/${company.id}/interactions`, {
+        contactPersonIds: [peter.id],
+        userIds: [adminId],
+        kind: "call",
+        direction: "outgoing",
+        outcome: "reached",
+        happenedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+        summary: "Gibbons asked for a quote.",
+      });
+      expect(logged.statusCode).toBe(201);
+      const interaction = logged.json<Interaction>();
+      const archivedInteraction = await call("POST", `/interactions/${interaction.id}/archive`, {
+        version: interaction.version,
+      });
+      expect(archivedInteraction.statusCode).toBe(204);
+      await archivePerson(peter);
+
+      expect(shown(await withArchived("gibbons", "contact-person"))).toEqual([
+        ["Peter Gibbons", "archived"],
+      ]);
+      expect(shown(await withArchived("gibbons", "interaction"))).toEqual([
+        ["Gibbons asked for a quote.", "archived"],
+      ]);
     });
   });
 
