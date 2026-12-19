@@ -32,6 +32,34 @@ main {
   color: var(--muted);
   font-size: 0.9em;
 }
+/* The header search box and its dropdown (docs/domain/search.md). */
+.header-search {
+  position: relative;
+}
+.search-dropdown {
+  position: absolute;
+  z-index: 10;
+  min-width: 20rem;
+  margin: 0.25rem 0 0;
+  background: Canvas;
+}
+.search-group-heading {
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.search-option {
+  padding: 0.25rem 0.5rem;
+  cursor: pointer;
+}
+.search-option[aria-selected="true"],
+.search-option:hover {
+  background: var(--border);
+}
+.search-see-all {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.9em;
+}
 .brand {
   font-weight: 700;
   text-decoration: none;

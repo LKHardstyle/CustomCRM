@@ -22,6 +22,8 @@ import {
   type Interaction,
   type InteractionPage,
   type ProblemName,
+  type SearchDropdown,
+  type SearchResult,
   type Product,
   type SalesContract,
   type Stage,
@@ -5415,6 +5417,130 @@ describe("Contracts", () => {
       const item = await listed("Ongoing sales Contract from 1 Mar 2025");
       expect(within(item).queryByRole("button", { name: "Archive" })).toBeNull();
     });
+  });
+});
+
+describe("header search", () => {
+  const companyResult = (id: string, title: string): SearchResult => ({
+    kind: "company",
+    id,
+    title,
+    company: null,
+    state: null,
+  });
+  const INITECH = companyResult(COMPANY.id, "Initech");
+  const DROPDOWN: SearchDropdown = {
+    groups: [
+      {
+        kind: "company",
+        total: 7,
+        results: [
+          INITECH,
+          companyResult("44444444-4444-4444-8444-444444444444", "Initech Systems"),
+          companyResult("55555555-5555-4555-8555-555555555555", "Big Initech"),
+        ],
+      },
+    ],
+  };
+  const searches = () => calls.filter((c) => c.path === "/api/search").map((c) => c.search);
+
+  beforeEach(() => {
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/search": () => Response.json(DROPDOWN),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json({ ...COMPANY, name: "Initech" }),
+      "GET /api/users": () => Response.json({ items: [] }),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [], total: 0 }),
+    });
+  });
+
+  async function searchBox(): Promise<HTMLElement> {
+    return screen.findByRole("combobox", { name: "Search" });
+  }
+
+  it("searches once the User stops typing, from 2 characters", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "i");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(searches()).toEqual([]);
+
+    await user.type(screen.getByRole("combobox", { name: "Search" }), "ni");
+    const group = await screen.findByRole("group", { name: "Companies" });
+    expect(searches()).toEqual(["?q=ini"]);
+    expect(
+      within(group)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Initech", "Initech Systems", "Big Initech"]);
+    expect(within(group).getByText("See all 7")).toBeDefined();
+  });
+
+  it("opens with / and with Ctrl+K", async () => {
+    renderAt("/");
+    const box = await searchBox();
+    const user = userEvent.setup();
+    await user.keyboard("/");
+    expect(document.activeElement).toBe(box);
+    expect((box as HTMLInputElement).value).toBe("");
+
+    box.blur();
+    await user.keyboard("{Control>}k{/Control}");
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("leaves / alone while the User types in another field", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "New company" }));
+    const name = screen.getByLabelText("Name *");
+    await user.type(name, "A/B");
+    expect((name as HTMLInputElement).value).toBe("A/B");
+    expect(document.activeElement).toBe(name);
+  });
+
+  it("opens a Company with the arrow keys and Enter", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ini");
+    await screen.findByRole("group", { name: "Companies" });
+
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}");
+    expect(screen.getByRole("option", { name: "Initech" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("heading", { name: "Initech" })).toBeDefined();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("opens a Company when it is clicked", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ini");
+    await user.click(await screen.findByRole("option", { name: "Initech" }));
+    expect(await screen.findByRole("heading", { name: "Initech" })).toBeDefined();
+  });
+
+  it("closes with Esc", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ini");
+    await screen.findByRole("listbox");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("says when nothing matches", async () => {
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/search": () => Response.json({ groups: [] }),
+    });
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "xyz");
+    expect(await screen.findByText("Nothing matches “xyz”.")).toBeDefined();
   });
 });
 

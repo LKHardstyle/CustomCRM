@@ -13,6 +13,7 @@ import { createDb, type Db } from "../src/db/database.ts";
 import { dealsRoutes } from "../src/deals/routes.ts";
 import { followUpsRoutes } from "../src/follow-ups/routes.ts";
 import { interactionsRoutes } from "../src/interactions/routes.ts";
+import { searchRoutes } from "../src/search/routes.ts";
 
 const DOMAIN_DOCS = join(import.meta.dirname, "../../../docs/domain");
 
@@ -63,6 +64,7 @@ it.each([
   { file: "catalogue.md", routes: (db: Db) => catalogueRoutes(db, "EUR", () => new Date()) },
   { file: "deals.md", routes: (db: Db) => dealsRoutes(db, "EUR", () => new Date()) },
   { file: "contracts.md", routes: (db: Db) => contractsRoutes(db, "EUR", () => new Date()) },
+  { file: "search.md", routes: searchRoutes },
 ])(
   "lists every route, with its Role, in the API table of docs/domain/$file",
   async ({ file, routes }) => {
