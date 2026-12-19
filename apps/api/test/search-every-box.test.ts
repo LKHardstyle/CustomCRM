@@ -94,4 +94,53 @@ describe.runIf(url)("Every search box matches like Search", () => {
       expect(await found("/companies", "muller xyz", companyName)).toEqual({ names: [], total: 0 });
     });
   });
+
+  describe("a Company's Contact persons", () => {
+    async function createPerson(
+      company: Company,
+      firstName: string,
+      lastName: string,
+      body: Record<string, unknown> = {},
+    ): Promise<ContactPerson> {
+      const res = await call("POST", `/companies/${company.id}/contact-persons`, {
+        firstName,
+        lastName,
+        ...body,
+      });
+      expect(res.statusCode).toBe(201);
+      return res.json<ContactPerson>();
+    }
+    const personName = (item: Record<string, unknown>): unknown =>
+      `${String(item["firstName"])} ${String(item["lastName"])}`;
+
+    it("match like Search: either order, folded, by typo and by phone digits", async () => {
+      const initech = await createCompany("Initech");
+      const globex = await createCompany("Globex");
+      await createPerson(initech, "Jürgen", "Müller", { phone: "+49 (30) 12-34" });
+      await createPerson(initech, "Peter", "Gibbons", { email: "peter@initech.de" });
+      await createPerson(initech, "Michael", "Bolton");
+      // Of another Company: never listed here.
+      await createPerson(globex, "Jurgen", "Muller");
+      const path = `/companies/${initech.id}/contact-persons`;
+
+      expect(await found(path, "Mueller Jurgen", personName)).toEqual({
+        names: ["Jürgen Müller"],
+        total: 1,
+      });
+      expect(await found(path, "Gibons", personName)).toEqual({
+        names: ["Peter Gibbons"],
+        total: 1,
+      });
+      expect(await found(path, "+49 30 1234", personName)).toEqual({
+        names: ["Jürgen Müller"],
+        total: 1,
+      });
+      expect(await found(path, "initech", personName)).toEqual({
+        names: ["Peter Gibbons"],
+        total: 1,
+      });
+      // Shorter than 4 letters, a query word must start a word: no typo, no substring.
+      expect(await found(path, "olt", personName)).toEqual({ names: [], total: 0 });
+    });
+  });
 });

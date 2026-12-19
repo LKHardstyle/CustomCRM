@@ -687,15 +687,8 @@ export async function listContactPersons(
     .where("company_id", "=", companyId)
     .where("archived_at", "is", null);
   if (options.search !== undefined && options.search !== "") {
-    const pattern = likePattern(options.search);
-    query = query.where((eb) =>
-      eb.or([
-        eb("first_name", "ilike", pattern),
-        eb("last_name", "ilike", pattern),
-        eb("email", "ilike", pattern),
-        eb("job_title", "ilike", pattern),
-      ]),
-    );
+    const search = options.search;
+    query = query.where((eb) => searchFinds("contact-person", search, eb.ref("id")));
   }
 
   const [rows, count] = await Promise.all([
