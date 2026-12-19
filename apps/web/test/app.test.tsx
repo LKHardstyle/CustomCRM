@@ -5539,6 +5539,7 @@ describe("header search", () => {
       "GET /api/companies": () => Response.json({ items: [], total: 0 }),
       "GET /api/search": () =>
         Response.json({
+          shortcuts: [],
           groups: [
             {
               kind: "user",
