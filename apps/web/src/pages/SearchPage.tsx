@@ -24,9 +24,6 @@ export function SearchPage({ q, type }: { q: string; type: SearchKind | undefine
   const query = q.trim();
   const valid = query.length >= SEARCH_QUERY_MIN && query.length <= SEARCH_QUERY_MAX;
   const kind = type ?? SEARCH_KINDS[0];
-  // Widened to a string: while Companies are the only kind, comparing two kinds is always true,
-  // which lint refuses.
-  const selected: string = kind;
 
   const results = useInfiniteQuery({
     queryKey: ["search", "page", query, kind],
@@ -74,9 +71,9 @@ export function SearchPage({ q, type }: { q: string; type: SearchKind | undefine
                 search={{ q, type: tab.kind }}
                 role="tab"
                 id={`${id}-tab-${tab.kind}`}
-                aria-selected={tab.kind === selected}
+                aria-selected={tab.kind === kind}
                 aria-controls={`${id}-panel`}
-                className={tab.kind === selected ? "tab selected" : "tab"}
+                className={tab.kind === kind ? "tab selected" : "tab"}
               >
                 {searchKindLabels[tab.kind]} <span className="muted">{tab.total}</span>
               </Link>

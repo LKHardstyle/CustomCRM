@@ -5637,16 +5637,29 @@ describe("search results page", () => {
     state: i === 2 ? "archived" : null,
   });
   const ALL = [1, 2, 3].map(result);
+  const USERS: SearchResult[] = [
+    {
+      kind: "user",
+      id: "77777777-7777-4777-8777-777777777777",
+      title: "Ben Bauer",
+      company: null,
+      state: "deactivated",
+    },
+  ];
 
   beforeEach(() => {
     mockApi({
       "GET /api/search": (url) => {
         const offset = Number(url.searchParams.get("offset") ?? "0");
+        const matches = url.searchParams.get("type") === "user" ? USERS : ALL;
         // Pages of two, as if the page size were two.
         const page: SearchPage = {
-          items: ALL.slice(offset, offset + 2),
-          total: ALL.length,
-          kinds: [{ kind: "company", total: ALL.length }],
+          items: matches.slice(offset, offset + 2),
+          total: matches.length,
+          kinds: [
+            { kind: "company", total: ALL.length },
+            { kind: "user", total: USERS.length },
+          ],
         };
         return Response.json(page);
       },
@@ -5692,9 +5705,35 @@ describe("search results page", () => {
   });
 
   it("switches kind through its tabs, keeping the query", async () => {
-    renderAt("/search?q=ini&type=company");
-    const tab = await screen.findByRole("tab", { name: "Companies 3" });
-    expect(tab.getAttribute("href")).toBe("/search?q=ini&type=company");
+    const router = renderAt("/search?q=ini&type=company");
+    const user = userEvent.setup();
+    const companies = await screen.findByRole("tab", { name: "Companies 3" });
+    await within(screen.getByRole("tabpanel", { name: "Companies 3" })).findAllByRole("link");
+
+    await user.click(screen.getByRole("tab", { name: "Users 1" }));
+    const users = await screen.findByRole("tabpanel", { name: "Users 1" });
+    const ben = await within(users).findByRole("link", { name: /^Ben Bauer/ });
+    expect(screen.getByRole("tab", { name: "Users 1" }).getAttribute("aria-selected")).toBe("true");
+    expect(companies.getAttribute("aria-selected")).toBe("false");
+    expect(within(users).getAllByRole("link")).toEqual([ben]);
+    expect(ben.textContent).toBe("Ben BauerDeactivated");
+    // A User opens their Interactions, from the page as from the dropdown.
+    expect(ben.getAttribute("href")).toBe(
+      "/interactions?user=77777777-7777-4777-8777-777777777777",
+    );
+    expect(router.state.location.search).toEqual({ q: "ini", type: "user" });
+    expect(pageCalls()).toContainEqual({ q: "ini", type: "user", limit: "50", offset: "0" });
+
+    await user.click(companies);
+    const panel = await screen.findByRole("tabpanel", { name: "Companies 3" });
+    await vi.waitFor(() => {
+      expect(
+        within(panel)
+          .getAllByRole("link")
+          .map((link) => link.textContent),
+      ).toEqual(["Initech 1", "Initech 2Archived"]);
+    });
+    expect(router.state.location.search).toEqual({ q: "ini", type: "company" });
   });
 
   it("opens a result", async () => {
