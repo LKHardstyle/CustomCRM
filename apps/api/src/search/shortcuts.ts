@@ -26,7 +26,7 @@ type ShortcutRow =
  *
  * Best match first (`tier`); then Stages, in their order, before Relationships, in the app's order.
  */
-export async function searchShortcuts(db: Db, q: string): Promise<SearchShortcut[]> {
+export async function searchShortcuts(db: Db, query: string): Promise<SearchShortcut[]> {
   const relationships = sql.join(
     RELATIONSHIPS.map(
       (relationship, index) =>
@@ -34,7 +34,7 @@ export async function searchShortcuts(db: Db, q: string): Promise<SearchShortcut
     ),
   );
   const { rows } = await sql<ShortcutRow>`
-    with q as (${foldedQuery(q)}),
+    with q as (${foldedQuery(query)}),
     shortcuts as (
       select 'stage' as kind, st.id as stage_id, null::text as relationship, st.name, 0 as list,
         st.position

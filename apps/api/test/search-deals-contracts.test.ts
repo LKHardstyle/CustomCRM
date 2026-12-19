@@ -23,8 +23,8 @@ const url = testDatabaseUrl();
  */
 describe.runIf(url)("Search for Deals and Contracts", () => {
   const t = interactionsBed(url ?? "");
-  const { product, editProduct, opened, lost } = dealHelpers(t);
-  const { ownedCompany, entered, end } = contractHelpers(t);
+  const { product, editProduct, opened, edited: editedDeal, lost } = dealHelpers(t);
+  const { ownedCompany, entered, edited: editedContract, end } = contractHelpers(t);
 
   async function search(q: string): Promise<SearchDropdown> {
     const res = await t.call("GET", `/search?${new URLSearchParams({ q }).toString()}`);
@@ -137,6 +137,16 @@ describe.runIf(url)("Search for Deals and Contracts", () => {
       expect(await titles("deal", "licence")).toEqual(["Licence alone", "Licence along"]);
     });
 
+    it("are found by their new title only, once edited", async () => {
+      const globex = await ownedCompany("Globex");
+      const support = await product("Support", 100);
+      const renewal = await deal(globex.id, "Licence renewal", [support.id]);
+      await editedDeal(renewal.id, { version: renewal.version, title: "Hosting upgrade" });
+      expect(await titles("deal", "licence")).toEqual([]);
+      expect(await titles("deal", "hosting")).toEqual(["Hosting upgrade"]);
+      expect(await titles("deal", "Hostinq")).toEqual(["Hosting upgrade"]);
+    });
+
     it("are found by their Products' new names, once renamed", async () => {
       const globex = await ownedCompany("Globex");
       const licence = await product("Licence", 100);
@@ -211,6 +221,29 @@ describe.runIf(url)("Search for Deals and Contracts", () => {
         ).toEqual([[supplier.id, "One-time supplier Contract"]]);
       }
       expect(await found("contract", "Enterprize")).toEqual([]);
+    });
+
+    it("a partnership one is found by what it is about and accomplishes once edited, not as before", async () => {
+      const globex = await ownedCompany("Globex");
+      const partnership = await entered(globex.id, PARTNERSHIP);
+      const ids = async (q: string): Promise<string[]> =>
+        (await found("contract", q)).map((r) => r.id);
+
+      const aboutEdited = await editedContract(partnership.id, {
+        version: partnership.version,
+        about: "Shared webinar series",
+      });
+      expect(await ids("trade fair")).toEqual([]);
+      expect(await ids("webinar")).toEqual([partnership.id]);
+      expect(await ids("visitors")).toEqual([partnership.id]);
+
+      await editedContract(partnership.id, {
+        version: aboutEdited.version,
+        accomplishes: "Qualified leads",
+      });
+      expect(await ids("visitors")).toEqual([]);
+      expect(await ids("qualified leads")).toEqual([partnership.id]);
+      expect(await ids("webinar")).toEqual([partnership.id]);
     });
 
     it("are marked Ended once ended, after running ones of the same tier", async () => {

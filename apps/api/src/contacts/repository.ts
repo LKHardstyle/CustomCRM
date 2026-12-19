@@ -276,10 +276,7 @@ export async function listCompanies(db: Db, options: CompanyListQueryData): Prom
       ),
     );
   }
-  if (options.search !== undefined && options.search !== "") {
-    const search = options.search;
-    query = query.where((eb) => searchFinds("company", search, eb.ref("c.id")));
-  }
+  query = query.where((eb) => searchFinds("company", options.search, eb.ref("c.id")));
 
   const [rows, count] = await Promise.all([
     query
@@ -681,10 +678,7 @@ export async function listContactPersons(
     .selectFrom("contact_persons")
     .where("company_id", "=", companyId)
     .where("archived_at", "is", null);
-  if (options.search !== undefined && options.search !== "") {
-    const search = options.search;
-    query = query.where((eb) => searchFinds("contact-person", search, eb.ref("id")));
-  }
+  query = query.where((eb) => searchFinds("contact-person", options.search, eb.ref("id")));
 
   const [rows, count] = await Promise.all([
     query
@@ -860,10 +854,7 @@ export async function listArchivedCompanies(
     .selectFrom("companies as c")
     .where("c.archived_at", "is not", null)
     .where((eb) => readerHasAdminPowersAt(db, reader, eb.ref("c.id")));
-  if (options.search !== undefined && options.search !== "") {
-    const search = options.search;
-    query = query.where((eb) => searchFinds("company", search, eb.ref("c.id")));
-  }
+  query = query.where((eb) => searchFinds("company", options.search, eb.ref("c.id")));
 
   const [rows, count] = await Promise.all([
     query
@@ -914,10 +905,7 @@ export async function listArchivedContactPersons(
     .innerJoin("companies as c", "c.id", "cp.company_id")
     .where("cp.archived_at", "is not", null)
     .where((eb) => readerHasAdminPowersAt(db, reader, eb.ref("cp.company_id")));
-  if (options.search !== undefined && options.search !== "") {
-    const search = options.search;
-    query = query.where((eb) => searchFinds("contact-person", search, eb.ref("cp.id")));
-  }
+  query = query.where((eb) => searchFinds("contact-person", options.search, eb.ref("cp.id")));
 
   const [rows, count] = await Promise.all([
     query

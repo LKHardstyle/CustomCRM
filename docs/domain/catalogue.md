@@ -52,7 +52,7 @@ The navigation shows **Admin settings** to Admins only. The page has a section e
 
 Every User opens a **Supply** page (`/supplies/<id>`) from a Supply's name on a supplier Contract, in the Admin settings or in Search. It shows the Supply's names and unit, what the Team buys of it from each Supplier with the price and whether the Contract is running, and the Supply's History.
 
-Search ([search.md](search.md)) finds Products and Supplies too. A Member opens a Product from there on a read-only **Product** page (`/products/<id>`): its name, price and whether it is retired. An Admin opens the Admin settings.
+Search ([search.md](search.md)) finds Products and Supplies too. A Member opens a Product from there on a read-only **Product** page (`/products/<id>`): its name, price and whether it is retired. An Admin opens the Admin settings at `/admin?product=<id>`: **Show retired** is ticked, and the Product is scrolled into view and highlighted.
 
 ## API
 
