@@ -6,6 +6,8 @@ Search finds **Companies**, **Contact persons**, **Follow-ups**, **Interactions*
 
 ## Matching
 
+Every other search box matches the same way, keeping its own filters, order and paging: the Companies list, a Company's Contact persons, the Archived view's Companies and Contact persons, the Supplies list, and the Company, Contact person and Supply pickers (see [contacts.md](contacts.md#searching) and [catalogue.md](catalogue.md)).
+
 - A query matches a record when **every word** of it starts a word of the record. "glo sup" finds "Globex Supplies"; "glo xyz" finds nothing; "ini" does not find "Definitive". Words are runs of letters and digits, in the query and the record alike: "initech.de" is "initech" and "de".
 - **Case and accents** don't matter, and ü, ö, ä and ß also match ue, oe, ae and ss: "Muller", "Mueller" and "Müller" find each other, and "Strasse" finds "Straße". Both the record and the query are folded the same way: lowercased, accents removed, then ae, oe and ue turned into a, o and u. That makes "Michael" findable by "Michal" too, a price the ADR accepts.
 - A query word of **4 or more letters** may also match a word of the record's **name** with a typo ("Initek" finds "Initech"), at `pg_trgm`'s default word similarity of 0.6. Other fields only ever match by word prefix.

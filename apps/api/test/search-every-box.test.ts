@@ -60,7 +60,10 @@ describe.runIf(url)("Every search box matches like Search", () => {
     name: (item: Record<string, unknown>) => unknown,
   ): Promise<{ names: unknown[]; total: number }> {
     const separator = path.includes("?") ? "&" : "?";
-    const res = await call("GET", `${path}${separator}${new URLSearchParams({ search }).toString()}`);
+    const res = await call(
+      "GET",
+      `${path}${separator}${new URLSearchParams({ search }).toString()}`,
+    );
     expect(res.statusCode).toBe(200);
     const page = res.json<{ items: Record<string, unknown>[]; total: number }>();
     return { names: page.items.map(name), total: page.total };
