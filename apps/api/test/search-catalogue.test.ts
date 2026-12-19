@@ -128,5 +128,41 @@ describe.runIf(url)("Search for Products and Supplies", () => {
       expect(await titles("supply", "paper")).toEqual(["Printer paper", "Clips", "Large paper"]);
       expect(await titles("supply", "paper cl")).toEqual(["Clips"]);
     });
+
+    it("are found by the names they have now: added, removed or renamed", async () => {
+      const paper = await supply("Printer paper", ["A4 paper"]);
+      const tidied = await edited(paper, {
+        name: "Copy paper",
+        removeNames: ["A4 paper"],
+        addNames: ["Letter paper"],
+      });
+      expect(tidied.name).toBe("Copy paper");
+      expect(await titles("supply", "printer")).toEqual([]);
+      expect(await titles("supply", "a4")).toEqual([]);
+      expect(await titles("supply", "copy")).toEqual(["Copy paper"]);
+      expect(await titles("supply", "letter")).toEqual(["Copy paper"]);
+
+      // One of its other names made its primary name: the result is titled by it.
+      await edited(tidied, { removeNames: ["Letter paper"], name: "Letter paper" });
+      expect(await titles("supply", "copy")).toEqual([]);
+      expect(await titles("supply", "letter")).toEqual(["Letter paper"]);
+    });
+
+    it("lead to the Supply another was merged into, never to the merged one", async () => {
+      const paper = await supply("Printer paper", ["Kopierpapier"]);
+      const a4 = await supply("A4 paper", ["DIN A4"]);
+      const res = await t.asAdmin(`/supplies/${paper.id}/merge`, {
+        version: paper.version,
+        supplyId: a4.id,
+      });
+      expect(res.statusCode).toBe(200);
+      for (const q of ["A4 paper", "din", "kopier", "printer"]) {
+        expect(await found("supply", q), q).toEqual([
+          { kind: "supply", id: paper.id, title: "Printer paper", company: null, state: null },
+        ]);
+      }
+      const { groups } = await search("paper");
+      expect(groups.find((group) => group.kind === "supply")?.total).toBe(1);
+    });
   });
 });
