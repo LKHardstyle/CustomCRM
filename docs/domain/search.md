@@ -2,7 +2,7 @@
 
 **Search** finds records from one box in the app header, wherever the User is. The design is ADR 0008: one search table with a row per searchable record, holding its text already folded, kept current by triggers on the source tables. See `GLOSSARY.md` for the terms.
 
-Search finds **Companies**. Further kinds of record follow (#64).
+Search finds **Companies** and **Contact persons**. Further kinds of record follow (#64).
 
 ## Matching
 
@@ -17,13 +17,23 @@ Search finds **Companies**. Further kinds of record follow (#64).
   | Legal name, city, VAT ID                            | word prefix only |
   | Website, without its scheme, `www.` and final slash | word prefix only |
 
-- An **archived** record is never found. Results are always current: creating, editing, archiving and restoring a record is reflected in the next search, because the database updates the search table in the same transaction.
+- What a **Contact person** matches on, across every Company (their Company's name does not make them match):
+
+  | Field                     | How                                                  |
+  | ------------------------- | ---------------------------------------------------- |
+  | First and last name       | prefix and typo, in either order                     |
+  | Email, job title          | word prefix only                                     |
+  | Phone, as its digits only | prefix of the digits of a query without letters, too |
+
+  A phone number is one word of its digits: "+49 30 1234", "4930" and "(49) 301" all find "+49 (30) 12-34", whatever separates the digits on either side. Digits typed among letters are words like any other: "Peter 4930" finds Peter on the phone's first digits, "Peter 30" does not.
+
+- An **archived** record is never found. Results are always current: creating, editing, archiving and restoring a record (a Contact person on their own or with their Company), and moving a Contact person to another Company, is reflected in the next search, because the database updates the search table in the same transaction.
 
 ## Ranking
 
 Results come in tiers, best first:
 
-1. the name is the query;
+1. the name is the query (a Contact person's name is first name, then last name);
 2. the name starts with the query;
 3. every query word starts a word of the name;
 4. the query matches another field;
@@ -34,8 +44,8 @@ Within a tier, records come by name, ignoring case and accents.
 ## The dropdown
 
 - The header box opens with `/` (when the User isn't typing elsewhere) or Ctrl+K. It searches 250 ms after the User stops typing, from 2 characters.
-- The dropdown shows each kind with matches as a group: its best 3 results and "See all N". It says when nothing matches.
-- The arrow keys move through the results, Enter opens the selected one (a Company opens its page), and Esc closes the dropdown.
+- The dropdown shows each kind with matches as a group, Companies first, then Contact persons: its best 3 results and "See all N". A Contact person shows their Company next to their name. It says when nothing matches.
+- The arrow keys move through the results, Enter opens the selected one (a Company or a Contact person opens their page), and Esc closes the dropdown.
 
 ## API
 
