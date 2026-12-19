@@ -6,7 +6,8 @@ import {
   type SearchResponse,
 } from "@customcrm/shared";
 import type { FastifyPluginCallbackZod } from "fastify-type-provider-zod";
-import { member } from "../auth/route-access.ts";
+import type { Actor } from "../auth/actor.ts";
+import { actor, member } from "../auth/route-access.ts";
 import type { Db } from "../db/database.ts";
 import * as repo from "./repository.ts";
 import { searchShortcuts } from "./shortcuts.ts";
@@ -22,15 +23,18 @@ export function searchRoutes(db: Db): FastifyPluginCallbackZod {
           response: { 200: searchResponseSchema },
         },
       },
-      (request) => search(db, request.query),
+      (request) => search(db, request.query, actor(request)),
     );
 
     done();
   };
 }
 
-/** The dropdown, its shortcuts and its groups, without `type`; the results page with it. */
-async function search(db: Db, query: SearchQueryData): Promise<SearchResponse> {
+/**
+ * The dropdown, its shortcuts and its groups, without `type`; the results page with it, with
+ * `includeArchived` adding the archived records the reader may see.
+ */
+async function search(db: Db, query: SearchQueryData, reader: Actor): Promise<SearchResponse> {
   if (query.type === undefined) {
     const [shortcuts, { groups }] = await Promise.all([
       searchShortcuts(db, query.q),
@@ -43,5 +47,6 @@ async function search(db: Db, query: SearchQueryData): Promise<SearchResponse> {
     type: query.type,
     limit: query.limit ?? SEARCH_PAGE_LIMIT,
     offset: query.offset ?? 0,
+    ...(query.includeArchived === true ? { archivedFor: reader } : {}),
   });
 }
