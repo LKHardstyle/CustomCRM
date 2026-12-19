@@ -27,7 +27,9 @@ export const SEARCH_PAGE_LIMIT = 50;
 
 /**
  * Without `type`, the dropdown. With `type`, the results page: that kind's matches, `limit` at a
- * time from `offset`. Paging only makes sense for one kind, so `limit` and `offset` need `type`.
+ * time from `offset`, and with `includeArchived` the archived ones the reader may see too. Paging
+ * and archived records only make sense for one kind, so `limit`, `offset` and `includeArchived`
+ * need `type`: the dropdown never shows archived records.
  */
 export const searchQuerySchema = z
   .strictObject({
@@ -35,10 +37,14 @@ export const searchQuerySchema = z
     type: searchKindSchema.optional(),
     limit: z.coerce.number().int().min(1).max(100).optional(),
     offset: z.coerce.number().int().min(0).max(100_000).optional(),
+    includeArchived: z
+      .enum(["true", "false"])
+      .transform((value) => value === "true")
+      .optional(),
   })
   .superRefine((query, ctx) => {
     if (query.type !== undefined) return;
-    for (const key of ["limit", "offset"] as const) {
+    for (const key of ["limit", "offset", "includeArchived"] as const) {
       if (query[key] !== undefined) {
         ctx.addIssue({ code: "custom", path: [key], message: "Only allowed together with type." });
       }
@@ -50,6 +56,7 @@ export interface SearchQuery {
   type?: SearchKind;
   limit?: number;
   offset?: number;
+  includeArchived?: boolean;
 }
 /** What the server works with after validation and normalisation. */
 export type SearchQueryData = z.output<typeof searchQuerySchema>;

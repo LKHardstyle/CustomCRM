@@ -207,6 +207,7 @@ describe.runIf(url)("Search", () => {
     it.each([
       ["limit", { limit: "10" }],
       ["offset", { offset: "10" }],
+      ["includeArchived", { includeArchived: "true" }],
     ])("is a validation problem when %s comes without type", async (key, extra) => {
       const res = await call(
         "GET",
@@ -222,6 +223,11 @@ describe.runIf(url)("Search", () => {
       ["an unknown type", { type: "spaceship" }, "/type"],
       ["a limit over 100", { type: "company", limit: "101" }, "/limit"],
       ["a negative offset", { type: "company", offset: "-1" }, "/offset"],
+      [
+        "includeArchived other than true or false",
+        { type: "company", includeArchived: "yes" },
+        "/includeArchived",
+      ],
     ])("is a validation problem for %s", async (_, extra, path) => {
       const res = await call(
         "GET",
