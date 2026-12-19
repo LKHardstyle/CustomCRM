@@ -20,10 +20,15 @@ import { ownerNames } from "../owners.ts";
 import { RelationshipsSetByHand } from "../components/RelationshipsSetByHand.tsx";
 import { useMayArchiveAt } from "../signedInUser.ts";
 
-/** The Deal or Contract the page shows, opening its tab (a link from the History names it). */
+/**
+ * The Deal, Contract, Follow-up or Interaction the page shows, opening its tab: a link from the
+ * History or a search result names it.
+ */
 export interface Shown {
   deal?: string | undefined;
   contract?: string | undefined;
+  followUp?: string | undefined;
+  interaction?: string | undefined;
 }
 
 export function CompanyPage({
@@ -145,27 +150,40 @@ function CompanyDetails({ company, shown }: { company: Company; shown: Shown }):
         update={update.mutateAsync}
       />
       <Tabs
-        // Following a link to a Deal or Contract opens its tab, even from this page's History.
-        key={shown.deal ?? shown.contract ?? ""}
+        // Following a link to a Deal, Contract, Follow-up or Interaction opens its tab, even from
+        // this page's History.
+        key={shown.deal ?? shown.contract ?? shown.followUp ?? shown.interaction ?? ""}
         initial={
           shown.deal !== undefined
             ? "Deals"
             : shown.contract !== undefined
               ? "Contracts"
-              : undefined
+              : shown.followUp !== undefined
+                ? "Follow-ups"
+                : shown.interaction !== undefined
+                  ? "Interactions"
+                  : undefined
         }
         tabs={[
           { label: "Contact persons", content: () => <ContactPersons company={company} /> },
           {
             label: "Interactions",
             content: () => (
-              <InteractionList of="company" company={{ id: company.id, name: company.name }} />
+              <InteractionList
+                of="company"
+                company={{ id: company.id, name: company.name }}
+                shown={shown.interaction}
+              />
             ),
           },
           {
             label: "Follow-ups",
             content: () => (
-              <FollowUpList of="company" company={{ id: company.id, name: company.name }} />
+              <FollowUpList
+                of="company"
+                company={{ id: company.id, name: company.name }}
+                shown={shown.followUp}
+              />
             ),
           },
           {

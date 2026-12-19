@@ -32,6 +32,52 @@ main {
   color: var(--muted);
   font-size: 0.9em;
 }
+/* The header search box and its dropdown (docs/domain/search.md). */
+.header-search {
+  position: relative;
+}
+.search-dropdown {
+  position: absolute;
+  z-index: 10;
+  min-width: 20rem;
+  margin: 0.25rem 0 0;
+  background: Canvas;
+}
+.search-group-heading {
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.search-option {
+  padding: 0.25rem 0.5rem;
+  cursor: pointer;
+}
+.search-option-details {
+  font-size: 0.9em;
+}
+.search-option-details .badge {
+  margin-left: 0.5rem;
+}
+.search-option[aria-selected="true"],
+.search-option:hover {
+  background: var(--border);
+}
+.search-see-all {
+  display: block;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.9em;
+}
+/* The search results page. */
+.search-results {
+  list-style: none;
+  padding: 0;
+}
+.search-result {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.25rem 0;
+}
 .brand {
   font-weight: 700;
   text-decoration: none;

@@ -6,7 +6,7 @@ import type {
   ArchivedFollowUp,
   ArchivedInteraction,
 } from "@customcrm/shared";
-import { isProblem } from "@customcrm/shared";
+import { isProblem, searchKindLabels, type SearchKind } from "@customcrm/shared";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId, useState, type ReactElement, type ReactNode } from "react";
@@ -46,9 +46,19 @@ type Restored = { name: string } & (
 /**
  * The Archived view: archived records, their History, and restoring them. For Admins, and for
  * Members who own a Company, who see only their Companies' records (the API lists only those).
+ * It opens on the tab of `kind`, whose search box, if it has one, starts with `search`.
  */
-export function ArchivedPage(): ReactElement {
+export function ArchivedPage({
+  kind,
+  search,
+}: {
+  kind?: SearchKind | undefined;
+  search?: string | undefined;
+}): ReactElement {
   const canRestore = useMayUseArchivedView();
+  const initial = kind === undefined ? undefined : searchKindLabels[kind];
+  /** What the search box of the tab called `label` starts with. */
+  const searchOf = (label: string): string => (label === initial ? (search ?? "") : "");
   const [restored, setRestored] = useState<Restored | undefined>();
 
   if (!canRestore) {
@@ -88,14 +98,22 @@ export function ArchivedPage(): ReactElement {
         </p>
       )}
       <Tabs
+        initial={initial}
         tabs={[
           {
             label: "Companies",
-            content: () => <ArchivedCompanies onRestored={setRestored} />,
+            content: () => (
+              <ArchivedCompanies initialSearch={searchOf("Companies")} onRestored={setRestored} />
+            ),
           },
           {
             label: "Contact persons",
-            content: () => <ArchivedContactPersons onRestored={setRestored} />,
+            content: () => (
+              <ArchivedContactPersons
+                initialSearch={searchOf("Contact persons")}
+                onRestored={setRestored}
+              />
+            ),
           },
           {
             label: "Interactions",
@@ -144,11 +162,13 @@ function SearchBox({
 }
 
 function ArchivedCompanies({
+  initialSearch,
   onRestored,
 }: {
+  initialSearch: string;
   onRestored: (restored: Restored) => void;
 }): ReactElement {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   const debounced = useDebounced(search);
   const companies = useQuery({
     queryKey: ["archived", "companies", { search: debounced }],
@@ -204,11 +224,13 @@ function alongWith(count: number): string {
 }
 
 function ArchivedContactPersons({
+  initialSearch,
   onRestored,
 }: {
+  initialSearch: string;
   onRestored: (restored: Restored) => void;
 }): ReactElement {
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialSearch);
   const debounced = useDebounced(search);
   const contactPersons = useQuery({
     queryKey: ["archived", "contact-persons", { search: debounced }],

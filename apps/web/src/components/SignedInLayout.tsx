@@ -7,6 +7,7 @@ import { localDate } from "../follow-ups.ts";
 import { mayUseArchivedView, OwnedCompaniesContext, SignedInUserContext } from "../signedInUser.ts";
 import { useSession } from "../useSession.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
+import { HeaderSearch } from "./HeaderSearch.tsx";
 
 /** Where sign-in starts; the API brings the User back to `returnTo` afterwards. */
 export function signInUrl(returnTo: string): string {
@@ -100,46 +101,45 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
 
   const { user, ownedCompanyIds } = session;
   return (
-    <>
-      <header className="topbar">
-        <Link to="/" className="brand">
-          CustomCRM
-        </Link>
-        <Link to="/interactions">My Interactions</Link>
-        <Link to="/unanswered">Unanswered</Link>
-        <FollowUpsLink />
-        <Link to="/pipeline">Pipeline</Link>
-        {mayUseArchivedView(user, ownedCompanyIds) ? <Link to="/archived">Archived</Link> : null}
-        {hasAdminPowersEverywhere(user.role) ? <Link to="/admin">Admin settings</Link> : null}
-        <span className="who">
-          <span>{user.displayName}</span>
-          <span className="role">{roleLabels[user.role]}</span>
-        </span>
-        <button
-          type="button"
-          className="secondary"
-          disabled={signOut.isPending}
-          onClick={() => {
-            signOut.mutate();
-          }}
-        >
-          Sign out
-        </button>
-      </header>
-      {session.warning ? (
-        <p role="status" className="idle-warning">
-          Your session will end soon because nothing has happened for almost an hour. Continue
-          working to stay signed in.
-        </p>
-      ) : null}
-      {session.ended ? <SessionEndedDialog onSignIn={signInAgain} /> : null}
-      <main>
-        <SignedInUserContext value={user}>
-          <OwnedCompaniesContext value={ownedCompanyIds}>
-            <Outlet />
-          </OwnedCompaniesContext>
-        </SignedInUserContext>
-      </main>
-    </>
+    <SignedInUserContext value={user}>
+      <OwnedCompaniesContext value={ownedCompanyIds}>
+        <header className="topbar">
+          <Link to="/" className="brand">
+            CustomCRM
+          </Link>
+          <Link to="/interactions">My Interactions</Link>
+          <Link to="/unanswered">Unanswered</Link>
+          <FollowUpsLink />
+          <Link to="/pipeline">Pipeline</Link>
+          {mayUseArchivedView(user, ownedCompanyIds) ? <Link to="/archived">Archived</Link> : null}
+          {hasAdminPowersEverywhere(user.role) ? <Link to="/admin">Admin settings</Link> : null}
+          <HeaderSearch />
+          <span className="who">
+            <span>{user.displayName}</span>
+            <span className="role">{roleLabels[user.role]}</span>
+          </span>
+          <button
+            type="button"
+            className="secondary"
+            disabled={signOut.isPending}
+            onClick={() => {
+              signOut.mutate();
+            }}
+          >
+            Sign out
+          </button>
+        </header>
+        {session.warning ? (
+          <p role="status" className="idle-warning">
+            Your session will end soon because nothing has happened for almost an hour. Continue
+            working to stay signed in.
+          </p>
+        ) : null}
+        {session.ended ? <SessionEndedDialog onSignIn={signInAgain} /> : null}
+        <main>
+          <Outlet />
+        </main>
+      </OwnedCompaniesContext>
+    </SignedInUserContext>
   );
 }

@@ -1,5 +1,6 @@
 import {
   PROBLEM_STATUS,
+  SEARCH_KINDS,
   problemType,
   type ArchivedCompany,
   type ArchivedContactPerson,
@@ -22,6 +23,9 @@ import {
   type Interaction,
   type InteractionPage,
   type ProblemName,
+  type SearchDropdown,
+  type SearchPage,
+  type SearchResult,
   type Product,
   type SalesContract,
   type Stage,
@@ -109,6 +113,8 @@ function problem(
 
 let calls: { method: string; path: string; search: string; body: unknown; headers: Headers }[];
 let leave: ReturnType<typeof vi.fn<(url: string) => void>>;
+/** The elements the app scrolled into view, in order. jsdom doesn't scroll, so this stands in. */
+let scrolled: Element[];
 
 /**
  * Unless a test says otherwise, there are no Follow-ups: every list of them is empty, and so is
@@ -145,7 +151,7 @@ function mockApi(handlers: Record<string, Handler>): void {
   );
 }
 
-function renderAt(path: string): void {
+function renderAt(path: string): ReturnType<typeof createAppRouter> {
   const router = createAppRouter({ leave });
   router.update({ ...router.options, history: createMemoryHistory({ initialEntries: [path] }) });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -154,11 +160,16 @@ function renderAt(path: string): void {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return router;
 }
 
 beforeEach(() => {
   calls = [];
   leave = vi.fn<(url: string) => void>();
+  scrolled = [];
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolled.push(this);
+  };
 });
 afterEach(() => {
   cleanup();
@@ -3730,6 +3741,42 @@ describe("Follow-ups", () => {
       expect(within(item).queryByRole("button", { name: "Archive" })).toBeNull();
     });
   });
+
+  describe("shown by a link", () => {
+    it("opens the Follow-ups tab, loads pages until it is there, and scrolls to it, Done or not", async () => {
+      const others = Array.from({ length: 50 }, (_, index) =>
+        followUp({ description: `Other call ${String(index)}` }),
+      );
+      const target = followUp({
+        description: "Send the Angebot",
+        done: { by: { ...BEN, deactivated: false }, at: "2026-12-02T10:00:00.000Z" },
+      });
+      mockApi({
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/follow-ups`]: (url) =>
+          Response.json(
+            url.searchParams.get("includeDone") !== "true"
+              ? page([])
+              : url.searchParams.get("offset") === "0"
+                ? { items: others, total: 51 }
+                : { items: [target], total: 51 },
+          ),
+      });
+      renderAt(`/companies/${COMPANY.id}?followUp=${target.id}`);
+
+      expect(await screen.findByRole("tab", { name: "Follow-ups", selected: true })).toBeDefined();
+      const item = await listed("Send the Angebot");
+      expect(item.getAttribute("aria-current")).toBe("true");
+      expect((await listed("Other call 0")).getAttribute("aria-current")).toBe(null);
+      expect(screen.getByRole("checkbox", { name: "Show Done ones" })).toHaveProperty(
+        "checked",
+        true,
+      );
+      await vi.waitFor(() => {
+        expect(scrolled).toEqual([item]);
+      });
+    });
+  });
 });
 
 describe("Deals", () => {
@@ -5415,6 +5462,1180 @@ describe("Contracts", () => {
       const item = await listed("Ongoing sales Contract from 1 Mar 2025");
       expect(within(item).queryByRole("button", { name: "Archive" })).toBeNull();
     });
+  });
+});
+
+describe("header search", () => {
+  const companyResult = (id: string, title: string): SearchResult => ({
+    kind: "company",
+    id,
+    title,
+    company: null,
+    state: null,
+  });
+  const INITECH = companyResult(COMPANY.id, "Initech");
+  const DROPDOWN: SearchDropdown = {
+    shortcuts: [],
+    groups: [
+      {
+        kind: "company",
+        total: 7,
+        results: [
+          INITECH,
+          companyResult("44444444-4444-4444-8444-444444444444", "Initech Systems"),
+          companyResult("55555555-5555-4555-8555-555555555555", "Big Initech"),
+        ],
+      },
+    ],
+  };
+  const searches = () => calls.filter((c) => c.path === "/api/search").map((c) => c.search);
+
+  beforeEach(() => {
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      // The dropdown without a kind; the results page with one.
+      "GET /api/search": (url) =>
+        Response.json(
+          url.searchParams.has("type")
+            ? { items: [INITECH], total: 1, kinds: [{ kind: "company", total: 1 }] }
+            : DROPDOWN,
+        ),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json({ ...COMPANY, name: "Initech" }),
+      "GET /api/users": () => Response.json({ items: [] }),
+      [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+        Response.json({ items: [], total: 0 }),
+    });
+  });
+
+  async function searchBox(): Promise<HTMLElement> {
+    return screen.findByRole("combobox", { name: "Search" });
+  }
+
+  it("searches once the User stops typing, from 2 characters", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "i");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(searches()).toEqual([]);
+
+    await user.type(screen.getByRole("combobox", { name: "Search" }), "ni");
+    const group = await screen.findByRole("group", { name: "Companies" });
+    expect(searches()).toEqual(["?q=ini"]);
+    expect(
+      within(group)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Initech", "Initech Systems", "Big Initech"]);
+    expect(within(group).getByText("See all 7")).toBeDefined();
+  });
+
+  it("opens with / and with Ctrl+K", async () => {
+    renderAt("/");
+    const box = await searchBox();
+    const user = userEvent.setup();
+    await user.keyboard("/");
+    expect(document.activeElement).toBe(box);
+    expect((box as HTMLInputElement).value).toBe("");
+
+    box.blur();
+    await user.keyboard("{Control>}k{/Control}");
+    expect(document.activeElement).toBe(box);
+  });
+
+  it("leaves / alone while the User types in another field", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "New company" }));
+    const name = screen.getByLabelText("Name *");
+    await user.type(name, "A/B");
+    expect((name as HTMLInputElement).value).toBe("A/B");
+    expect(document.activeElement).toBe(name);
+  });
+
+  it("opens a Company with the arrow keys and Enter", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ini");
+    await screen.findByRole("group", { name: "Companies" });
+
+    await user.keyboard("{ArrowDown}{ArrowDown}{ArrowUp}");
+    expect(screen.getByRole("option", { name: "Initech" }).getAttribute("aria-selected")).toBe(
+      "true",
+    );
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("heading", { name: "Initech" })).toBeDefined();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("opens a Company when it is clicked", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ini");
+    await user.click(await screen.findByRole("option", { name: "Initech" }));
+    expect(await screen.findByRole("heading", { name: "Initech" })).toBeDefined();
+  });
+
+  it("closes with Esc", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ini");
+    await screen.findByRole("listbox");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("opens a User's Interactions, a Deactivated User marked", async () => {
+    const BEN = { id: "77777777-7777-4777-8777-777777777777", displayName: "Ben Bauer" };
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/search": () =>
+        Response.json({
+          shortcuts: [],
+          groups: [
+            {
+              kind: "user",
+              total: 1,
+              results: [
+                {
+                  kind: "user",
+                  id: BEN.id,
+                  title: BEN.displayName,
+                  company: null,
+                  state: "deactivated",
+                },
+              ],
+            },
+          ],
+        } satisfies SearchDropdown),
+      "GET /api/users": () =>
+        Response.json({
+          items: [
+            { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+            { ...BEN, deactivated: true },
+          ],
+        }),
+      [`GET /api/users/${BEN.id}/interactions`]: () => Response.json({ items: [], total: 0 }),
+    });
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ben");
+    const group = await screen.findByRole("group", { name: "Users" });
+    const option = within(group).getByRole("option", { name: "Ben Bauer Deactivated" });
+
+    await user.click(option);
+    expect(await screen.findByRole("heading", { name: "Ben Bauer's Interactions" })).toBeDefined();
+    expect(calls.some((c) => c.path === `/api/users/${BEN.id}/interactions`)).toBe(true);
+  });
+
+  describe("Follow-ups", () => {
+    const followUp = (overrides: Partial<FollowUp>): FollowUp => ({
+      id: crypto.randomUUID(),
+      company: { id: COMPANY.id, name: COMPANY.name },
+      contactPersons: [],
+      users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+      description: "Send the Angebot",
+      dueDate: "2026-12-10",
+      interaction: null,
+      createdBy: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+      done: null,
+      createdAt: "2026-12-02T09:05:00.000Z",
+      updatedAt: "2026-12-02T09:05:00.000Z",
+      version: 1,
+      ...overrides,
+    });
+    const OPEN = followUp({ description: "Send the Angebot" });
+    const DONE = followUp({
+      description: "Call about the Angebot",
+      dueDate: "2026-12-01",
+      done: {
+        by: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+        at: "2026-12-02T10:00:00.000Z",
+      },
+    });
+    const asResult = (f: FollowUp): SearchResult => ({
+      kind: "follow-up",
+      id: f.id,
+      title: f.description,
+      company: f.company,
+      state: f.done === null ? null : "done",
+      dueDate: f.dueDate,
+    });
+
+    beforeEach(() => {
+      mockApi({
+        "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+        "GET /api/search": () =>
+          Response.json({
+            shortcuts: [],
+            groups: [{ kind: "follow-up", total: 2, results: [asResult(OPEN), asResult(DONE)] }],
+          } satisfies SearchDropdown),
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/follow-ups`]: (url) =>
+          Response.json({
+            items: url.searchParams.get("includeDone") === "true" ? [DONE, OPEN] : [OPEN],
+            total: url.searchParams.get("includeDone") === "true" ? 2 : 1,
+          }),
+      });
+    });
+
+    it("shows each with its Company and due day, Done ones marked", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "angebot");
+      const group = await screen.findByRole("group", { name: "Follow-ups" });
+      const [open, done] = within(group).getAllByRole("option");
+      expect(open?.textContent).toContain("Send the Angebot");
+      expect(open?.textContent).toContain("Acme GmbH");
+      expect(open?.textContent).toContain("10 Dec 2026");
+      expect(open?.textContent).not.toContain("Done");
+      expect(done?.textContent).toContain("Call about the Angebot");
+      expect(done?.textContent).toContain("Done");
+      expect(within(group).getByText("See all 2")).toBeDefined();
+    });
+
+    it("opens one on its Company's page, scrolled to and marked", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "angebot");
+      const group = await screen.findByRole("group", { name: "Follow-ups" });
+      const done = within(group).getAllByRole("option")[1];
+      if (done === undefined) throw new Error("The Done one is not listed");
+      await user.click(done);
+
+      expect(await screen.findByRole("tab", { name: "Follow-ups", selected: true })).toBeDefined();
+      const heading = await screen.findByRole("heading", { name: "Call about the Angebot" });
+      const item = heading.closest("li");
+      expect(item?.getAttribute("aria-current")).toBe("true");
+      await vi.waitFor(() => {
+        expect(scrolled).toEqual([item]);
+      });
+    });
+  });
+
+  describe("Interactions", () => {
+    const SOUGHT = "77777777-7777-4777-8777-777777777777";
+    const MISSING = "77777777-7777-4777-8777-999999999999";
+    const RESULT: SearchResult = {
+      kind: "interaction",
+      id: SOUGHT,
+      title: "…then agreed to send the updated Angebot by Friday…",
+      company: { id: COMPANY.id, name: "Acme GmbH" },
+      state: null,
+      interactionKind: "meeting",
+      direction: "incoming",
+      happenedAt: "2026-12-03T13:30:00.000Z",
+      contactPersons: [
+        { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace" },
+        { id: "88888888-8888-4888-8888-888888888888", firstName: "Tom", lastName: "Meier" },
+      ],
+    };
+    const listed = (id: string, summary: string): Interaction => ({
+      id,
+      company: { id: COMPANY.id, name: COMPANY.name },
+      contactPersons: [],
+      users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+      kind: "call",
+      direction: "outgoing",
+      outcome: "reached",
+      happenedAt: "2026-12-02T09:00:00.000Z",
+      summary,
+      unanswered: false,
+      markedAnswered: false,
+      createdAt: "2026-12-02T09:05:00.000Z",
+      updatedAt: "2026-12-02T09:05:00.000Z",
+      version: 1,
+    });
+    /** 50 newer Interactions on the first page; the one sought is on the second. */
+    const FIRST_PAGE = Array.from({ length: 50 }, (_, index) =>
+      listed(
+        `77777777-7777-4777-8777-${String(index).padStart(12, "0")}`,
+        `Newer ${String(index)}`,
+      ),
+    );
+
+    beforeEach(() => {
+      mockApi({
+        "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+        "GET /api/search": () =>
+          Response.json({
+            shortcuts: [],
+            groups: [{ kind: "interaction", total: 1, results: [RESULT] }],
+          }),
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [], total: 0 }),
+        [`GET /api/companies/${COMPANY.id}/interactions`]: (url) =>
+          Response.json(
+            url.searchParams.get("offset") === "0"
+              ? { items: FIRST_PAGE, total: 52 }
+              : { items: [listed(SOUGHT, "The one sought"), listed(MISSING, "Older")], total: 52 },
+          ),
+      });
+    });
+
+    it("shows kind, direction, date, Company, Contact persons and the matched part", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "angebot");
+      const group = await screen.findByRole("group", { name: "Interactions" });
+      const option = within(group).getByRole("option");
+      expect(within(option).getByText(RESULT.title)).toBeDefined();
+      // Shown in the viewer's local time (the tests view from Berlin).
+      expect(
+        within(option).getByText(
+          "Meeting · Incoming · 3 Dec 2026, 14:30 · Acme GmbH · Ada Lovelace, Tom Meier",
+        ),
+      ).toBeDefined();
+    });
+
+    it("opens its Company's page scrolled to it and marked, loading older pages", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "angebot");
+      await user.click(await screen.findByRole("option"));
+
+      const panel = await screen.findByRole("tabpanel", { name: "Interactions" });
+      const sought = await within(panel).findByText("The one sought");
+      const item = sought.closest("li");
+      expect(item?.getAttribute("aria-current")).toBe("true");
+      expect(
+        calls
+          .filter((c) => c.path === `/api/companies/${COMPANY.id}/interactions`)
+          .map((c) => c.search),
+      ).toEqual(["?limit=50&offset=0", "?limit=50&offset=50"]);
+      await vi.waitFor(() => {
+        expect(scrolled.map((e) => e.querySelector(".summary")?.textContent)).toEqual([
+          "The one sought",
+        ]);
+      });
+      expect(within(panel).getByText("Newer 0").closest("li")?.getAttribute("aria-current")).toBe(
+        null,
+      );
+    });
+
+    it("marks the Interaction a link names on the Company's page", async () => {
+      renderAt(`/companies/${COMPANY.id}?interaction=${MISSING}`);
+      const panel = await screen.findByRole("tabpanel", { name: "Interactions" });
+      const older = await within(panel).findByText("Older");
+      expect(older.closest("li")?.getAttribute("aria-current")).toBe("true");
+    });
+  });
+
+  it("says when nothing matches", async () => {
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/search": () => Response.json({ shortcuts: [], groups: [] }),
+    });
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "xyz");
+    expect(await screen.findByText("Nothing matches “xyz”.")).toBeDefined();
+  });
+
+  it("opens the results page on a kind with See all", async () => {
+    const router = renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ini");
+    await user.click(await screen.findByRole("link", { name: "See all 7 Companies" }));
+
+    expect(await screen.findByRole("heading", { name: "Search results for “ini”" })).toBeDefined();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(router.state.location.search).toEqual({ q: "ini", type: "company" });
+  });
+
+  it("opens the results page on the first kind with results with Enter and nothing selected", async () => {
+    const router = renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ini");
+    await screen.findByRole("group", { name: "Companies" });
+    await user.keyboard("{Enter}");
+
+    expect(await screen.findByRole("heading", { name: "Search results for “ini”" })).toBeDefined();
+    expect(router.state.location.search).toEqual({ q: "ini", type: "company" });
+  });
+
+  it("opens the results page with Enter before the dropdown has answered", async () => {
+    const router = renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ini{Enter}");
+
+    expect(await screen.findByRole("heading", { name: "Search results for “ini”" })).toBeDefined();
+    // The page picks the first kind with results itself, and puts it in the URL.
+    await vi.waitFor(() => {
+      expect(router.state.location.search).toEqual({ q: "ini", type: "company" });
+    });
+  });
+
+  describe("Products and Supplies", () => {
+    const LICENCE: Product = {
+      id: "77777777-7777-4777-8777-777777777771",
+      name: "Licence",
+      price: 49_900,
+      retired: false,
+      version: 1,
+    };
+    const OLD_LICENCE: Product = {
+      id: "77777777-7777-4777-8777-777777777772",
+      name: "Licence Classic",
+      price: 1_000,
+      retired: true,
+      version: 3,
+    };
+    const PAPER = {
+      id: "99999999-9999-4999-8999-999999999992",
+      name: "Printer paper",
+      otherNames: ["Licence paper"],
+      unit: "box",
+      version: 4,
+    };
+    const CATALOGUE: SearchDropdown = {
+      shortcuts: [],
+      groups: [
+        {
+          kind: "product",
+          total: 2,
+          results: [
+            { kind: "product", id: LICENCE.id, title: "Licence", company: null, state: null },
+            {
+              kind: "product",
+              id: OLD_LICENCE.id,
+              title: "Licence Classic",
+              company: null,
+              state: "retired",
+            },
+          ],
+        },
+        {
+          kind: "supply",
+          total: 1,
+          results: [
+            { kind: "supply", id: PAPER.id, title: "Printer paper", company: null, state: null },
+          ],
+        },
+      ],
+    };
+
+    function mockCatalogue(role: "admin" | "member"): void {
+      mockApi({
+        "GET /api/auth/me": () => Response.json(session({ ...ADA, role })),
+        "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+        "GET /api/search": (url) => {
+          const type = url.searchParams.get("type");
+          if (type === null) return Response.json(CATALOGUE);
+          const group = CATALOGUE.groups.find((g) => g.kind === type);
+          const page: SearchPage = {
+            items: group?.results ?? [],
+            total: group?.total ?? 0,
+            kinds: SEARCH_KINDS.map((kind) => ({
+              kind,
+              total: CATALOGUE.groups.find((g) => g.kind === kind)?.total ?? 0,
+            })),
+          };
+          return Response.json(page);
+        },
+        "GET /api/products": (url) =>
+          Response.json({
+            currency: "EUR",
+            items:
+              url.searchParams.get("includeRetired") === "true"
+                ? [LICENCE, OLD_LICENCE]
+                : [LICENCE],
+          }),
+        "GET /api/stages": () => Response.json({ items: [] }),
+        "GET /api/settings/one-time-period": () => Response.json({ months: 12 }),
+        "GET /api/supplies": () => Response.json({ items: [], total: 0 }),
+        [`GET /api/supplies/${PAPER.id}/lines`]: () =>
+          Response.json({ supply: PAPER, currency: "EUR", items: [], total: 0 }),
+        [`GET /api/supplies/${PAPER.id}/history`]: () => Response.json({ items: [], total: 0 }),
+      });
+    }
+
+    async function typed(q: string): Promise<void> {
+      const user = userEvent.setup();
+      await user.type(await searchBox(), q);
+    }
+
+    it("shows them in their groups, a retired Product marked Retired", async () => {
+      mockCatalogue("member");
+      renderAt("/");
+      await typed("lic");
+      const products = await screen.findByRole("group", { name: "Products" });
+      expect(
+        within(products)
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual(["Licence", "Licence Classic Retired"]);
+      expect(within(products).getByText("Retired")).toBeDefined();
+      const supplies = screen.getByRole("group", { name: "Supplies" });
+      expect(within(supplies).getByRole("option").textContent).toBe("Printer paper");
+      expect(within(supplies).getByText("See all 1")).toBeDefined();
+    });
+
+    it("opens a Supply's page", async () => {
+      mockCatalogue("member");
+      renderAt("/");
+      await typed("lic");
+      await userEvent.setup().click(await screen.findByRole("option", { name: "Printer paper" }));
+      expect(await screen.findByRole("heading", { name: "Printer paper" })).toBeDefined();
+    });
+
+    it("opens the Catalogue in Admin settings for an Admin's Product", async () => {
+      mockCatalogue("admin");
+      renderAt("/");
+      await typed("lic");
+      await userEvent.setup().click(await screen.findByRole("option", { name: "Licence" }));
+      expect(await screen.findByRole("heading", { name: "Admin settings" })).toBeDefined();
+      expect(screen.getByRole("region", { name: "Products" })).toBeDefined();
+    });
+
+    it("shows a Member the Product read-only: its name, price and whether it is retired", async () => {
+      mockCatalogue("member");
+      renderAt("/");
+      await typed("lic");
+      await userEvent
+        .setup()
+        .click(await screen.findByRole("option", { name: /^Licence Classic/ }));
+      expect(await screen.findByRole("heading", { name: "Licence Classic" })).toBeDefined();
+      expect(screen.getByText("€10.00")).toBeDefined();
+      expect(screen.getByText("Retired")).toBeDefined();
+      expect(screen.queryByRole("button", { name: /edit|retire/i })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Admin settings" })).toBeNull();
+
+      cleanup();
+      renderAt(`/products/${LICENCE.id}`);
+      expect(await screen.findByRole("heading", { name: "Licence" })).toBeDefined();
+      expect(screen.getByText("€499.00")).toBeDefined();
+      expect(screen.getByText("Active")).toBeDefined();
+    });
+
+    it.each([
+      ["a Member", "member", `/products/${LICENCE.id}`],
+      ["an Admin", "admin", "/admin"],
+    ] as const)(
+      "opens them from the results page as from the dropdown, for %s",
+      async (_who, role, productHref) => {
+        mockCatalogue(role);
+        renderAt("/search?q=lic&type=product");
+        const products = await screen.findByRole("tabpanel", { name: "Products 2" });
+        const licence = await within(products).findByRole("link", { name: "Licence" });
+        expect(licence.getAttribute("href")).toBe(productHref);
+        expect(
+          within(products)
+            .getAllByRole("link")
+            .map((link) => link.textContent),
+        ).toEqual(["Licence", "Licence ClassicRetired"]);
+
+        await userEvent.setup().click(screen.getByRole("tab", { name: "Supplies 1" }));
+        const supplies = await screen.findByRole("tabpanel", { name: "Supplies 1" });
+        const paper = await within(supplies).findByRole("link", { name: "Printer paper" });
+        expect(paper.getAttribute("href")).toBe(`/supplies/${PAPER.id}`);
+      },
+    );
+
+    it("tells a Member when the Product doesn't exist", async () => {
+      mockCatalogue("member");
+      renderAt("/products/77777777-7777-4777-8777-777777777779");
+      expect((await screen.findByRole("alert")).textContent).toBe("This Product doesn't exist.");
+    });
+  });
+
+  describe("Deals and Contracts", () => {
+    const RENEWAL = "88888888-8888-4888-8888-888888888881";
+    const FAIR = "88888888-8888-4888-8888-888888888883";
+    const DEALS: SearchDropdown = {
+      shortcuts: [],
+      groups: [
+        {
+          kind: "deal",
+          total: 2,
+          results: [
+            {
+              kind: "deal",
+              id: RENEWAL,
+              title: "Licence renewal",
+              company: { id: COMPANY.id, name: "Acme GmbH" },
+              state: null,
+            },
+            {
+              kind: "deal",
+              id: "88888888-8888-4888-8888-888888888882",
+              title: "Licences",
+              company: { id: COMPANY.id, name: "Acme GmbH" },
+              state: "lost",
+            },
+          ],
+        },
+        {
+          kind: "contract",
+          total: 1,
+          results: [
+            {
+              kind: "contract",
+              id: FAIR,
+              title: "Partnership Contract",
+              company: { id: COMPANY.id, name: "Acme GmbH" },
+              state: "ended",
+              contractKind: "partnership",
+              term: null,
+              startDate: "2026-02-01",
+            },
+          ],
+        },
+      ],
+    };
+
+    beforeEach(() => {
+      mockApi({
+        "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+        "GET /api/search": (url) => {
+          const type = url.searchParams.get("type");
+          if (type === null) return Response.json(DEALS);
+          const group = DEALS.groups.find((g) => g.kind === type);
+          const page: SearchPage = {
+            items: group?.results ?? [],
+            total: group?.total ?? 0,
+            kinds: SEARCH_KINDS.map((kind) => ({
+              kind,
+              total: DEALS.groups.find((g) => g.kind === kind)?.total ?? 0,
+            })),
+          };
+          return Response.json(page);
+        },
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        "GET /api/users": () => Response.json({ items: [] }),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [], total: 0 }),
+      });
+    });
+
+    async function typed(q: string): Promise<void> {
+      await userEvent.setup().type(await searchBox(), q);
+    }
+
+    it("shows Deals with their Company, a lost one marked Lost", async () => {
+      renderAt("/");
+      await typed("lic");
+      const deals = await screen.findByRole("group", { name: "Deals" });
+      expect(
+        within(deals)
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual(["Licence renewal Acme GmbH", "Licences Acme GmbH Lost"]);
+    });
+
+    it("opens a Deal on its Company's page with the Deal open", async () => {
+      const router = renderAt("/");
+      await typed("lic");
+      await userEvent
+        .setup()
+        .click(await screen.findByRole("option", { name: /^Licence renewal/ }));
+      expect(await screen.findByRole("heading", { name: "Acme GmbH" })).toBeDefined();
+      expect(router.state.location.pathname).toBe(`/companies/${COMPANY.id}`);
+      expect(router.state.location.search).toEqual({ deal: RENEWAL });
+    });
+
+    it("shows a Contract by its kind and start date, with its Company, an ended one marked Ended", async () => {
+      renderAt("/");
+      await typed("fair");
+      const contracts = await screen.findByRole("group", { name: "Contracts" });
+      expect(within(contracts).getByRole("option").textContent).toBe(
+        "Partnership Contract from 1 Feb 2026 Acme GmbH Ended",
+      );
+    });
+
+    it("opens a Contract on its Company's page with the Contract open", async () => {
+      const router = renderAt("/");
+      await typed("fair");
+      await userEvent
+        .setup()
+        .click(await screen.findByRole("option", { name: /^Partnership Contract/ }));
+      expect(await screen.findByRole("heading", { name: "Acme GmbH" })).toBeDefined();
+      expect(router.state.location.pathname).toBe(`/companies/${COMPANY.id}`);
+      expect(router.state.location.search).toEqual({ contract: FAIR });
+    });
+
+    it("links Deals and Contracts on the results page to their Company's page", async () => {
+      renderAt("/search?q=fair&type=contract");
+      const contract = await screen.findByRole("link", { name: /^Partnership Contract/ });
+      expect(contract.textContent).toBe("Partnership Contract from 1 Feb 2026Acme GmbHEnded");
+      expect(contract.getAttribute("href")).toBe(`/companies/${COMPANY.id}?contract=${FAIR}`);
+      await userEvent.setup().click(screen.getByRole("tab", { name: /^Deals/ }));
+      const deal = await screen.findByRole("link", { name: /^Licence renewal/ });
+      expect(deal.getAttribute("href")).toBe(`/companies/${COMPANY.id}?deal=${RENEWAL}`);
+    });
+  });
+
+  describe("shortcuts", () => {
+    const STAGES = [
+      { id: "88888888-8888-4888-8888-888888888881", name: "Qualified", position: 1 },
+      { id: "88888888-8888-4888-8888-888888888882", name: "Proposal", position: 2 },
+      { id: "88888888-8888-4888-8888-888888888883", name: "Negotiation", position: 3 },
+    ];
+    const [, PROPOSAL, NEGOTIATION] = STAGES;
+    const WITH_SHORTCUTS: SearchDropdown = {
+      ...DROPDOWN,
+      shortcuts: [
+        { kind: "stage", id: PROPOSAL?.id ?? "", name: "Proposal", count: 12 },
+        { kind: "stage", id: NEGOTIATION?.id ?? "", name: "Negotiation", count: 1 },
+        { kind: "relationship", relationship: "prospect", name: "Prospect", count: 40 },
+        { kind: "relationship", relationship: "partner", name: "Partner", count: 1 },
+      ],
+    };
+
+    beforeEach(() => {
+      mockApi({
+        "GET /api/companies": (url) =>
+          Response.json(
+            url.searchParams.get("relationship") === "prospect"
+              ? { items: [{ ...COMPANY, name: "Globex", relationships: ["prospect"] }], total: 1 }
+              : { items: [COMPANY], total: 1 },
+          ),
+        "GET /api/search": () => Response.json(WITH_SHORTCUTS),
+        "GET /api/deals": (url) => {
+          const stageId = url.searchParams.get("stageId");
+          const pipeline: DealPipeline = {
+            currency: "EUR",
+            stages: STAGES.map((stage) => ({
+              stage,
+              count: stageId === null || stageId === stage.id ? 12 : 0,
+              total: 0,
+            })),
+            items: [],
+            total: 0,
+          };
+          return Response.json(pipeline);
+        },
+      });
+    });
+
+    it("offers Stages and Relationships above every group, with their counts", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "pro");
+
+      const groups = within(await screen.findByRole("listbox")).getAllByRole("group");
+      expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
+        "Shortcuts",
+        "Companies",
+      ]);
+      expect(
+        within(groups[0] ?? document.body)
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual([
+        "Stage: Proposal · 12 open Deals",
+        "Stage: Negotiation · 1 open Deal",
+        "Relationship: Prospect · 40 Companies",
+        "Relationship: Partner · 1 Company",
+      ]);
+
+      // The arrow keys start at the first shortcut.
+      await user.keyboard("{ArrowDown}");
+      expect(
+        screen
+          .getByRole("option", { name: "Stage: Proposal · 12 open Deals" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+    });
+
+    it("says nothing matches only when there are neither shortcuts nor results", async () => {
+      mockApi({
+        "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+        "GET /api/search": () => Response.json({ ...WITH_SHORTCUTS, groups: [] }),
+      });
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "pro");
+      expect(await screen.findByRole("group", { name: "Shortcuts" })).toBeDefined();
+      expect(screen.queryByText("Nothing matches “pro”.")).toBeNull();
+    });
+
+    it("opens the pipeline filtered to a Stage", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "pro");
+      await screen.findByRole("group", { name: "Shortcuts" });
+      await user.keyboard("{ArrowDown}{Enter}");
+
+      expect(await screen.findByRole("heading", { name: "Proposal" })).toBeDefined();
+      expect(screen.queryByRole("heading", { name: "Qualified" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Won and lost" })).toBeNull();
+      const deals = calls.filter((c) => c.path === "/api/deals");
+      expect(deals.length).toBeGreaterThan(0);
+      for (const call of deals) {
+        expect(new URLSearchParams(call.search).get("stageId")).toBe(PROPOSAL?.id);
+      }
+
+      await user.click(screen.getByRole("link", { name: "Show every Stage" }));
+      expect(await screen.findByRole("heading", { name: "Qualified" })).toBeDefined();
+      expect(await screen.findByRole("heading", { name: "Won and lost" })).toBeDefined();
+    });
+
+    it("opens the Companies list filtered to a Relationship, from the list itself too", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await screen.findByRole("link", { name: COMPANY.name });
+      await user.type(await searchBox(), "pro");
+      await user.click(
+        await screen.findByRole("option", { name: "Relationship: Prospect · 40 Companies" }),
+      );
+
+      expect(await screen.findByRole("link", { name: "Globex" })).toBeDefined();
+      const filter = screen.getByRole("group", { name: "Relationship" });
+      expect(
+        within(filter).getByRole<HTMLInputElement>("checkbox", { name: "Prospect" }).checked,
+      ).toBe(true);
+      expect(
+        new URLSearchParams(calls.filter((c) => c.path === "/api/companies").at(-1)?.search).getAll(
+          "relationship",
+        ),
+      ).toEqual(["prospect"]);
+
+      // Unticking it lists every Company again.
+      await user.click(within(filter).getByRole("checkbox", { name: "Prospect" }));
+      expect(await screen.findByRole("link", { name: COMPANY.name })).toBeDefined();
+    });
+  });
+});
+
+describe("search results page", () => {
+  const result = (i: number): SearchResult => ({
+    kind: "company",
+    id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+    title: `Initech ${String(i)}`,
+    company: null,
+    state: i === 2 ? "archived" : null,
+  });
+  const ALL = [1, 2, 3].map(result);
+  const USERS: SearchResult[] = [
+    {
+      kind: "user",
+      id: "77777777-7777-4777-8777-777777777777",
+      title: "Ben Bauer",
+      company: null,
+      state: "deactivated",
+    },
+  ];
+
+  beforeEach(() => {
+    mockApi({
+      "GET /api/search": (url) => {
+        const offset = Number(url.searchParams.get("offset") ?? "0");
+        const matches = url.searchParams.get("type") === "user" ? USERS : ALL;
+        // Pages of two, as if the page size were two.
+        const page: SearchPage = {
+          items: matches.slice(offset, offset + 2),
+          total: matches.length,
+          kinds: [
+            { kind: "company", total: ALL.length },
+            { kind: "user", total: USERS.length },
+          ],
+        };
+        return Response.json(page);
+      },
+      [`GET /api/companies/${result(1).id}`]: () =>
+        Response.json({ ...COMPANY, id: result(1).id, name: "Initech 1" }),
+      "GET /api/users": () => Response.json({ items: [] }),
+      [`GET /api/companies/${result(1).id}/contact-persons`]: () =>
+        Response.json({ items: [], total: 0 }),
+    });
+  });
+
+  const pageCalls = () =>
+    calls
+      .filter((c) => c.path === "/api/search")
+      .map((c) => Object.fromEntries(new URLSearchParams(c.search)));
+
+  it("restores the query and kind from the URL, with each kind's count as a tab", async () => {
+    renderAt("/search?q=ini&type=company");
+    expect(await screen.findByRole("heading", { name: "Search results for “ini”" })).toBeDefined();
+    const tab = await screen.findByRole("tab", { name: "Companies 3" });
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    const panel = screen.getByRole("tabpanel", { name: "Companies 3" });
+    expect(
+      within(panel)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual(["Initech 1", "Initech 2Archived"]);
+    expect(pageCalls()).toEqual([{ q: "ini", type: "company", limit: "50", offset: "0" }]);
+  });
+
+  it("loads more on request", async () => {
+    renderAt("/search?q=ini&type=company");
+    const user = userEvent.setup();
+    const panel = await screen.findByRole("tabpanel", { name: "Companies 3" });
+    expect(await within(panel).findAllByRole("link")).toHaveLength(2);
+
+    await user.click(within(panel).getByRole("button", { name: "Show more" }));
+    await vi.waitFor(() => {
+      expect(within(panel).getAllByRole("link")).toHaveLength(3);
+    });
+    expect(pageCalls().map((c) => c["offset"])).toEqual(["0", "2"]);
+    expect(within(panel).queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("switches kind through its tabs, keeping the query", async () => {
+    const router = renderAt("/search?q=ini&type=company");
+    const user = userEvent.setup();
+    const companies = await screen.findByRole("tab", { name: "Companies 3" });
+    await within(screen.getByRole("tabpanel", { name: "Companies 3" })).findAllByRole("link");
+
+    await user.click(screen.getByRole("tab", { name: "Users 1" }));
+    const users = await screen.findByRole("tabpanel", { name: "Users 1" });
+    const ben = await within(users).findByRole("link", { name: /^Ben Bauer/ });
+    expect(screen.getByRole("tab", { name: "Users 1" }).getAttribute("aria-selected")).toBe("true");
+    expect(companies.getAttribute("aria-selected")).toBe("false");
+    expect(within(users).getAllByRole("link")).toEqual([ben]);
+    expect(ben.textContent).toBe("Ben BauerDeactivated");
+    // A User opens their Interactions, from the page as from the dropdown.
+    expect(ben.getAttribute("href")).toBe(
+      "/interactions?user=77777777-7777-4777-8777-777777777777",
+    );
+    expect(router.state.location.search).toEqual({ q: "ini", type: "user" });
+    expect(pageCalls()).toContainEqual({ q: "ini", type: "user", limit: "50", offset: "0" });
+
+    await user.click(companies);
+    const panel = await screen.findByRole("tabpanel", { name: "Companies 3" });
+    await vi.waitFor(() => {
+      expect(
+        within(panel)
+          .getAllByRole("link")
+          .map((link) => link.textContent),
+      ).toEqual(["Initech 1", "Initech 2Archived"]);
+    });
+    expect(router.state.location.search).toEqual({ q: "ini", type: "company" });
+  });
+
+  it("opens a result", async () => {
+    renderAt("/search?q=ini&type=company");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Initech 1" }));
+    expect(await screen.findByRole("heading", { name: "Initech 1" })).toBeDefined();
+  });
+
+  it("says when nothing matches", async () => {
+    mockApi({
+      "GET /api/search": () =>
+        Response.json({ items: [], total: 0, kinds: [{ kind: "company", total: 0 }] }),
+    });
+    renderAt("/search?q=xyz&type=company");
+    expect(await screen.findByText("No Companies match “xyz”.")).toBeDefined();
+  });
+
+  it("asks for a longer query than 2 characters, without searching", async () => {
+    renderAt("/search?q=i");
+    expect(await screen.findByText("Type at least 2 characters to search.")).toBeDefined();
+    expect(pageCalls()).toEqual([]);
+  });
+
+  describe("include archived", () => {
+    it("is ticked into the URL and the search, and kept across tabs", async () => {
+      const router = renderAt("/search?q=ini&type=company");
+      const user = userEvent.setup();
+      const toggle = await screen.findByRole("checkbox", { name: "Include archived" });
+      expect((toggle as HTMLInputElement).checked).toBe(false);
+
+      await user.click(toggle);
+      await vi.waitFor(() => {
+        expect(router.state.location.search).toEqual({
+          q: "ini",
+          type: "company",
+          includeArchived: true,
+        });
+      });
+      expect(pageCalls()).toContainEqual({
+        q: "ini",
+        type: "company",
+        limit: "50",
+        offset: "0",
+        includeArchived: "true",
+      });
+
+      await user.click(screen.getByRole("tab", { name: "Users 1" }));
+      await vi.waitFor(() => {
+        expect(router.state.location.search).toEqual({
+          q: "ini",
+          type: "user",
+          includeArchived: true,
+        });
+      });
+
+      await user.click(screen.getByRole("checkbox", { name: "Include archived" }));
+      await vi.waitFor(() => {
+        expect(router.state.location.search).toEqual({ q: "ini", type: "user" });
+      });
+    });
+
+    it("is restored from the URL", async () => {
+      renderAt("/search?q=ini&type=company&includeArchived=true");
+      const toggle = await screen.findByRole("checkbox", { name: "Include archived" });
+      expect((toggle as HTMLInputElement).checked).toBe(true);
+      await screen.findByRole("tab", { name: "Companies 3" });
+      expect(pageCalls()).toEqual([
+        { q: "ini", type: "company", limit: "50", offset: "0", includeArchived: "true" },
+      ]);
+    });
+
+    it("is not offered to a Member who Owns no Company", async () => {
+      mockApi({
+        "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
+        "GET /api/search": () =>
+          Response.json({ items: [], total: 0, kinds: [{ kind: "company", total: 0 }] }),
+      });
+      renderAt("/search?q=ini&type=company");
+      await screen.findByText("No Companies match “ini”.");
+      expect(screen.queryByRole("checkbox", { name: "Include archived" })).toBeNull();
+    });
+
+    it("is offered to a Member who Owns a Company", async () => {
+      mockApi({
+        "GET /api/auth/me": () =>
+          Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])),
+        "GET /api/search": () =>
+          Response.json({ items: [], total: 0, kinds: [{ kind: "company", total: 0 }] }),
+      });
+      renderAt("/search?q=ini&type=company");
+      expect(await screen.findByRole("checkbox", { name: "Include archived" })).toBeDefined();
+    });
+
+    it("opens an archived result in the Archived view, on its kind's tab, found by its title", async () => {
+      mockApi({
+        "GET /api/search": () =>
+          Response.json({
+            items: [result(2)],
+            total: 1,
+            kinds: [{ kind: "company", total: 1 }],
+          }),
+        "GET /api/archived/companies": () => Response.json({ items: [], total: 0 }),
+      });
+      renderAt("/search?q=ini&type=company&includeArchived=true");
+      const user = userEvent.setup();
+      const link = await screen.findByRole("link", { name: /^Initech 2/ });
+      const href = new URL(link.getAttribute("href") ?? "", "http://localhost");
+      expect(href.pathname).toBe("/archived");
+      expect(Object.fromEntries(href.searchParams)).toEqual({
+        kind: "company",
+        search: "Initech 2",
+      });
+
+      await user.click(link);
+      expect(await screen.findByRole("heading", { name: "Archived" })).toBeDefined();
+      expect(screen.getByRole("tab", { name: "Companies" }).getAttribute("aria-selected")).toBe(
+        "true",
+      );
+      const box = screen.getByRole("searchbox", { name: "Search archived companies" });
+      expect((box as HTMLInputElement).value).toBe("Initech 2");
+      await vi.waitFor(() => {
+        expect(
+          calls.some(
+            (c) =>
+              c.path === "/api/archived/companies" &&
+              new URLSearchParams(c.search).get("search") === "Initech 2",
+          ),
+        ).toBe(true);
+      });
+    });
+
+    it("never reaches the dropdown", async () => {
+      renderAt("/search?q=ini&type=company&includeArchived=true");
+      const user = userEvent.setup();
+      await screen.findByRole("tab", { name: "Companies 3" });
+      await user.type(screen.getByRole("combobox", { name: "Search" }), "glo");
+      await vi.waitFor(() => {
+        expect(pageCalls()).toContainEqual({ q: "glo" });
+      });
+      expect(pageCalls().filter((c) => c["type"] === undefined)).toEqual([{ q: "glo" }]);
+    });
+  });
+});
+
+describe("header search for Contact persons", () => {
+  const person = (id: string, title: string, company: string): SearchResult => ({
+    kind: "contact-person",
+    id,
+    title,
+    company: { id: COMPANY.id, name: company },
+    state: null,
+  });
+  const DROPDOWN: SearchDropdown = {
+    shortcuts: [],
+    groups: [
+      {
+        kind: "company",
+        total: 1,
+        results: [
+          { kind: "company", id: COMPANY.id, title: "Lovelace Labs", company: null, state: null },
+        ],
+      },
+      {
+        kind: "contact-person",
+        total: 4,
+        results: [
+          person(CONTACT_PERSON.id, "Ada Lovelace", "Acme GmbH"),
+          person("44444444-4444-4444-8444-444444444444", "Ada Byron", "Initech"),
+        ],
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/search": () => Response.json(DROPDOWN),
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}`]: () => Response.json(CONTACT_PERSON),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+    });
+  });
+
+  it("shows the Contact persons group after Companies, each with their Company", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("combobox", { name: "Search" }), "ada");
+    const group = await screen.findByRole("group", { name: "Contact persons" });
+    expect(
+      within(screen.getByRole("listbox"))
+        .getAllByRole("group")
+        .map((g) => g.getAttribute("aria-label")),
+    ).toEqual(["Companies", "Contact persons"]);
+    expect(
+      within(group)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Ada Lovelace · Acme GmbH", "Ada Byron · Initech"]);
+    expect(within(group).getByText("See all 4")).toBeDefined();
+  });
+
+  it("opens a Contact person's page", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("combobox", { name: "Search" }), "ada");
+    await user.click(await screen.findByRole("option", { name: /^Ada Lovelace/ }));
+    expect(await screen.findByRole("heading", { name: "Ada Lovelace" })).toBeDefined();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("lists Contact persons on the results page, each opening their page", async () => {
+    const page: SearchPage = {
+      items: [person(CONTACT_PERSON.id, "Ada Lovelace", "Acme GmbH")],
+      total: 1,
+      kinds: [
+        { kind: "company", total: 0 },
+        { kind: "contact-person", total: 1 },
+        { kind: "user", total: 0 },
+      ],
+    };
+    mockApi({
+      "GET /api/search": () => Response.json(page),
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}`]: () => Response.json(CONTACT_PERSON),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+    });
+    renderAt("/search?q=ada&type=contact-person");
+    const panel = await screen.findByRole("tabpanel", { name: "Contact persons 1" });
+    const link = await within(panel).findByRole("link", { name: /^Ada Lovelace/ });
+    expect(link.textContent).toBe("Ada LovelaceAcme GmbH");
+    const user = userEvent.setup();
+    await user.click(link);
+    expect(await screen.findByRole("heading", { name: "Ada Lovelace" })).toBeDefined();
   });
 });
 

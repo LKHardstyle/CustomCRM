@@ -30,6 +30,8 @@ import {
   supplyPageSchema,
   supplySchema,
   sessionStatusSchema,
+  searchDropdownSchema,
+  searchPageSchema,
   stageListSchema,
   stageSchema,
   userChoiceListSchema,
@@ -110,6 +112,10 @@ import {
   type SupplyMerge,
   type SupplyPage,
   type SupplyUpdate,
+  type SearchDropdown,
+  type SearchKind,
+  type SearchPage,
+  type SearchQuery,
   type SessionStatus,
   type Stage,
   type StageCreate,
@@ -241,6 +247,7 @@ function query(
     | FollowUpCountQuery
     | ProductListQuery
     | DealPipelineQuery
+    | SearchQuery
     | SupplyLineQuery,
 ): string {
   const search = new URLSearchParams();
@@ -266,6 +273,13 @@ export const api = {
     request(healthSchema, "/health/ready", { signal }),
 
   me: (signal?: AbortSignal): Promise<Me> => request(meSchema, "/auth/me", { signal }),
+  search: (params: SearchQuery, signal?: AbortSignal): Promise<SearchDropdown> =>
+    request(searchDropdownSchema, `/search${query(params)}`, { signal }),
+  /** The results page: one kind's matches, a page at a time, and each kind's total. */
+  searchPage: (
+    params: SearchQuery & { type: SearchKind },
+    signal?: AbortSignal,
+  ): Promise<SearchPage> => request(searchPageSchema, `/search${query(params)}`, { signal }),
   devSignIn: (body: DevSignIn): Promise<SessionStatus> =>
     request(sessionStatusSchema, "/auth/dev-sign-in", { method: "POST", body }),
   signOut: (): Promise<null> => request(noContent, "/auth/sign-out", { method: "POST" }),
