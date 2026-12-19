@@ -1,0 +1,97 @@
+import type { Company, ContactPerson } from "@customcrm/shared";
+import type { FastifyInstance, LightMyRequestResponse } from "fastify";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { Db } from "../src/db/database.ts";
+import { buildApp } from "../src/http/app.ts";
+import { createMigratedSchema, resetDatabase, testDatabaseUrl } from "./db.ts";
+import { ADA, CSRF, signIn } from "./sign-in.ts";
+
+const url = testDatabaseUrl();
+
+/**
+ * Every search box matches the way Search does (#106, docs/domain/search.md#matching): the
+ * Companies list, a Company's Contact persons, the Archived view and the Supplies list. Each keeps
+ * its own filters, order and paging.
+ */
+describe.runIf(url)("Every search box matches like Search", () => {
+  let app: FastifyInstance;
+  let db: Db;
+  let cleanup: () => Promise<void>;
+  let cookies: Record<string, string>;
+
+  beforeAll(async () => {
+    ({ db, cleanup } = await createMigratedSchema(url ?? ""));
+    app = await buildApp({ env: { LOG_LEVEL: "silent", NODE_ENV: "test", DEV_SIGN_IN: true }, db });
+  });
+  afterAll(async () => {
+    await app.close();
+    await cleanup();
+  });
+  beforeEach(async () => {
+    await resetDatabase(db);
+    // An Admin sees every archived record.
+    cookies = await signIn(app, { ...ADA, role: "admin" });
+  });
+
+  function call(
+    method: "GET" | "POST" | "PATCH",
+    path: string,
+    payload?: object,
+  ): Promise<LightMyRequestResponse> {
+    return app.inject({
+      method,
+      url: `/api${path}`,
+      headers: CSRF,
+      cookies,
+      ...(payload === undefined ? {} : { payload }),
+    });
+  }
+
+  async function createCompany(name: string, body: Record<string, unknown> = {}): Promise<Company> {
+    const res = await call("POST", "/companies", { name, ...body });
+    expect(res.statusCode).toBe(201);
+    return res.json<Company>();
+  }
+
+  /** The names a list finds for this search, in the list's order, and its total. */
+  async function found(
+    path: string,
+    search: string,
+    name: (item: Record<string, unknown>) => unknown,
+  ): Promise<{ names: unknown[]; total: number }> {
+    const separator = path.includes("?") ? "&" : "?";
+    const res = await call("GET", `${path}${separator}${new URLSearchParams({ search }).toString()}`);
+    expect(res.statusCode).toBe(200);
+    const page = res.json<{ items: Record<string, unknown>[]; total: number }>();
+    return { names: page.items.map(name), total: page.total };
+  }
+
+  const companyName = (item: Record<string, unknown>): unknown => item["name"];
+
+  describe("the Companies list", () => {
+    it("finds by word prefix, folded, and by typo on the name", async () => {
+      await createCompany("Müller Bau");
+      await createCompany("Initech");
+      await createCompany("Definitive Software");
+
+      expect(await found("/companies", "Muller", companyName)).toEqual({
+        names: ["Müller Bau"],
+        total: 1,
+      });
+      expect(await found("/companies", "mueller bau", companyName)).toEqual({
+        names: ["Müller Bau"],
+        total: 1,
+      });
+      expect(await found("/companies", "Initek", companyName)).toEqual({
+        names: ["Initech"],
+        total: 1,
+      });
+      // A word must start with the query word, and every query word must match.
+      expect(await found("/companies", "ini", companyName)).toEqual({
+        names: ["Initech"],
+        total: 1,
+      });
+      expect(await found("/companies", "muller xyz", companyName)).toEqual({ names: [], total: 0 });
+    });
+  });
+});

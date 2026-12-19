@@ -52,6 +52,7 @@ import {
   requireAdminPowers,
   readerHasAdminPowersAt,
 } from "./owners.ts";
+import { searchFinds } from "../search/repository.ts";
 import { withRelationships } from "./relationships.ts";
 
 // Inputs here have already been parsed by the shared Zod schemas: trimmed, normalised, validated.
@@ -281,14 +282,8 @@ export async function listCompanies(db: Db, options: CompanyListQueryData): Prom
     );
   }
   if (options.search !== undefined && options.search !== "") {
-    const pattern = likePattern(options.search);
-    query = query.where((eb) =>
-      eb.or([
-        eb("c.name", "ilike", pattern),
-        eb("c.legal_name", "ilike", pattern),
-        eb("c.city", "ilike", pattern),
-      ]),
-    );
+    const search = options.search;
+    query = query.where((eb) => searchFinds("company", search, eb.ref("c.id")));
   }
 
   const [rows, count] = await Promise.all([

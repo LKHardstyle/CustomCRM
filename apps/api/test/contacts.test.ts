@@ -122,8 +122,14 @@ describe.runIf(url)("contacts API", () => {
     it("treats search wildcards as plain text", async () => {
       await createCompany({ name: "100% Solutions" });
       await createCompany({ name: "1000 Things" });
+      // Search matches words (#106): "%" is no word, so "100%" is the word "100", which starts both.
       const res = await call("GET", `/companies?search=${encodeURIComponent("100%")}`);
-      expect(res.json<{ items: Company[] }>().items.map((c) => c.name)).toEqual(["100% Solutions"]);
+      expect(res.json<{ items: Company[] }>().items.map((c) => c.name)).toEqual([
+        "1000 Things",
+        "100% Solutions",
+      ]);
+      const wildcard = await call("GET", `/companies?search=${encodeURIComponent("%")}`);
+      expect(wildcard.json<{ items: Company[] }>().items).toEqual([]);
     });
 
     it("updates with optimistic locking", async () => {
