@@ -114,10 +114,7 @@ async function bestMatches(db: Db, q: string, perKind: number): Promise<Ranked[]
  * What each kind's results show, read from the records themselves for the given ids. The search
  * table holds only folded text, never what is shown.
  */
-const loaders: Record<
-  SearchKind,
-  (db: Db, ids: string[], q: string) => Promise<SearchResult[]>
-> = {
+const loaders: Record<SearchKind, (db: Db, ids: string[], q: string) => Promise<SearchResult[]>> = {
   company: async (db, ids) => {
     const rows = await db
       .selectFrom("companies")
