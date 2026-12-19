@@ -5,7 +5,7 @@ import { idSchema } from "./contacts.ts";
  * The kinds of record Search finds (#64, ADR 0008), in the fixed order the dropdown groups them.
  * A new kind is added here, in its place in that order.
  */
-export const SEARCH_KINDS = ["company", "product"] as const;
+export const SEARCH_KINDS = ["company", "product", "supply"] as const;
 export const searchKindSchema = z.enum(SEARCH_KINDS);
 export type SearchKind = z.infer<typeof searchKindSchema>;
 
@@ -13,6 +13,7 @@ export type SearchKind = z.infer<typeof searchKindSchema>;
 export const searchKindLabels: Record<SearchKind, string> = {
   company: "Companies",
   product: "Products",
+  supply: "Supplies",
 };
 
 /** How many results of each kind the dropdown shows. */

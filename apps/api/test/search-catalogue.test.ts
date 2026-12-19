@@ -24,6 +24,19 @@ describe.runIf(url)("Search for Products and Supplies", () => {
     return productSchema.parse(res.json());
   }
 
+  async function supply(name: string, otherNames: string[] = []): Promise<Supply> {
+    const res = await t.asAdmin("/supplies", { name, unit: "box" });
+    expect(res.statusCode).toBe(201);
+    const made = supplySchema.parse(res.json());
+    return otherNames.length === 0 ? made : edited(made, { addNames: otherNames });
+  }
+
+  async function edited(made: Supply, body: object): Promise<Supply> {
+    const res = await t.asAdmin(`/supplies/${made.id}`, { version: made.version, ...body }, "PATCH");
+    expect(res.statusCode).toBe(200);
+    return supplySchema.parse(res.json());
+  }
+
   async function search(q: string): Promise<SearchDropdown> {
     const res = await t.call("GET", `/search?${new URLSearchParams({ q }).toString()}`);
     expect(res.statusCode).toBe(200);
@@ -88,6 +101,32 @@ describe.runIf(url)("Search for Products and Supplies", () => {
       expect(res.statusCode).toBe(200);
       expect(await titles("product", "licence")).toEqual([]);
       expect(await titles("product", "subscr")).toEqual(["Subscription"]);
+    });
+  });
+
+  describe("Supplies", () => {
+    it("are found by their primary name and by each other name, with a typo too", async () => {
+      const paper = await supply("Printer paper", ["A4 paper", "Kopierpapier"]);
+      await supply("Toner");
+      const asFound = {
+        kind: "supply",
+        id: paper.id,
+        title: "Printer paper",
+        company: null,
+        state: null,
+      };
+      for (const q of ["printer", "A4", "kopier", "Kopirpapier", "Printr paper"]) {
+        expect(await found("supply", q), q).toEqual([asFound]);
+      }
+      expect(await titles("supply", "ton")).toEqual(["Toner"]);
+    });
+
+    it("rank by their best name: any one of them may be the query or start with it", async () => {
+      await supply("Clips", ["Paper clips"]);
+      await supply("Printer paper", ["Paper"]);
+      await supply("Large paper");
+      expect(await titles("supply", "paper")).toEqual(["Printer paper", "Clips", "Large paper"]);
+      expect(await titles("supply", "paper cl")).toEqual(["Clips"]);
     });
   });
 });

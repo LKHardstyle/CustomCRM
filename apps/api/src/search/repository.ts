@@ -59,12 +59,19 @@ const matches = sql<boolean>`cardinality(q.words) > 0
   )`;
 
 /**
- * How well a match matches, best first: 1 its name is the query, 2 its name starts with the query,
- * 3 every query word starts a word of its name, 4 the other text matches too, 5 only by typo.
+ * A record's names: a record with several (a Supply) keeps them in its name text apart, joined by
+ * the unit separator U+001F (`search_names` in the migrations). Most records have one.
+ */
+const names = sql`string_to_array(s.name_text, chr(31))`;
+
+/**
+ * How well a match matches, best first: 1 a name of it is the query, 2 a name of it starts with
+ * the query, 3 every query word starts a word of its names, 4 the other text matches too, 5 only
+ * by typo.
  */
 const tier = sql<number>`case
-  when s.name_text = q.folded then 1
-  when starts_with(s.name_text, q.folded) then 2
+  when q.folded = any(${names}) then 1
+  when exists (select 1 from unnest(${names}) as name where starts_with(name, q.folded)) then 2
   when ${everyWordStarts(sql`search_words(s.name_text)`)} then 3
   when ${everyWordStarts(sql`s.words`)} then 4
   else 5
@@ -134,6 +141,21 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
       title: row.name,
       company: null,
       state: row.retired_at === null ? null : "retired",
+    }));
+  },
+  supply: async (db, ids) => {
+    const rows = await db
+      .selectFrom("supply_names")
+      .select(["supply_id", "name"])
+      .where("supply_id", "in", ids)
+      .where("is_primary", "=", true)
+      .execute();
+    return rows.map((row) => ({
+      kind: "supply",
+      id: row.supply_id,
+      title: row.name,
+      company: null,
+      state: null,
     }));
   },
 };
