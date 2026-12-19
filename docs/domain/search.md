@@ -38,13 +38,21 @@ Within a tier, records in use come before Deactivated Users, then by name, ignor
 - The header box opens with `/` (when the User isn't typing elsewhere) or Ctrl+K. It searches 250 ms after the User stops typing, from 2 characters.
 - The dropdown shows each kind with matches as a group: its best 3 results and "See all N". It says when nothing matches.
 - The arrow keys move through the results, Enter opens the selected one (a Company opens its page; a User opens their Interactions list), and Esc closes the dropdown.
+- "See all N" opens the results page on that kind. Enter with nothing selected opens it on the first kind with results; pressed before the dropdown has answered, the page finds that kind itself.
+
+## The results page
+
+- `/search?q=…&type=…` shows one tab per kind with its count, and the chosen kind's matches ranked as in the dropdown, 50 at a time with "Show more". The query and the kind are in the URL, so a search can be bookmarked, shared and reloaded.
+- Each result shows its title, its Company where it has one, and its state marker (Done, Won, Lost, Ended, Retired, Deactivated or Archived), and opens where the dropdown opens it.
 
 ## API
 
 Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/search/routes.ts`. Searches are reads, so they write no History.
 
-| Method | Path          | Role   | Purpose                                                                                        |
-| ------ | ------------- | ------ | ---------------------------------------------------------------------------------------------- |
-| GET    | `/api/search` | Member | The dropdown for `q` (2–200 characters, trimmed): each kind with matches, its total and best 3 |
+| Method | Path          | Role   | Purpose                                                                                                                       |
+| ------ | ------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/search` | Member | The dropdown for `q` (2–200 characters, trimmed): each kind with matches, its total and best 3; with `type`, the results page |
 
-A `q` shorter than 2 or longer than 200 characters after trimming is `400`, at `/q`. A query with no letters or digits finds nothing.
+Without `type`, the answer is `{groups}`: each kind with matches, in the fixed kind order, with its total and best 3. With `type`, it is `{items, total, kinds}`: that kind's matches in rank order, `limit` (1–100, default 50) from `offset`, their exact total, and every kind's total in the fixed kind order, a kind without matches at 0.
+
+A `q` shorter than 2 or longer than 200 characters after trimming is `400`, at `/q`; so is `limit` or `offset` without `type`, at `/limit` or `/offset`. A query with no letters or digits finds nothing.

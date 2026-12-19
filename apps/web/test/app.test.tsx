@@ -23,6 +23,7 @@ import {
   type InteractionPage,
   type ProblemName,
   type SearchDropdown,
+  type SearchPage,
   type SearchResult,
   type Product,
   type SalesContract,
@@ -147,7 +148,7 @@ function mockApi(handlers: Record<string, Handler>): void {
   );
 }
 
-function renderAt(path: string): void {
+function renderAt(path: string): ReturnType<typeof createAppRouter> {
   const router = createAppRouter({ leave });
   router.update({ ...router.options, history: createMemoryHistory({ initialEntries: [path] }) });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -156,6 +157,7 @@ function renderAt(path: string): void {
       <RouterProvider router={router} />
     </QueryClientProvider>,
   );
+  return router;
 }
 
 beforeEach(() => {
@@ -5447,7 +5449,13 @@ describe("header search", () => {
   beforeEach(() => {
     mockApi({
       "GET /api/companies": () => Response.json({ items: [], total: 0 }),
-      "GET /api/search": () => Response.json(DROPDOWN),
+      // The dropdown without a kind; the results page with one.
+      "GET /api/search": (url) =>
+        Response.json(
+          url.searchParams.has("type")
+            ? { items: [INITECH], total: 1, kinds: [{ kind: "company", total: 1 }] }
+            : DROPDOWN,
+        ),
       [`GET /api/companies/${COMPANY.id}`]: () => Response.json({ ...COMPANY, name: "Initech" }),
       "GET /api/users": () => Response.json({ items: [] }),
       [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
@@ -5583,6 +5591,132 @@ describe("header search", () => {
     const user = userEvent.setup();
     await user.type(await searchBox(), "xyz");
     expect(await screen.findByText("Nothing matches “xyz”.")).toBeDefined();
+  });
+
+  it("opens the results page on a kind with See all", async () => {
+    const router = renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ini");
+    await user.click(await screen.findByRole("link", { name: "See all 7 Companies" }));
+
+    expect(await screen.findByRole("heading", { name: "Search results for “ini”" })).toBeDefined();
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(router.state.location.search).toEqual({ q: "ini", type: "company" });
+  });
+
+  it("opens the results page on the first kind with results with Enter and nothing selected", async () => {
+    const router = renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ini");
+    await screen.findByRole("group", { name: "Companies" });
+    await user.keyboard("{Enter}");
+
+    expect(await screen.findByRole("heading", { name: "Search results for “ini”" })).toBeDefined();
+    expect(router.state.location.search).toEqual({ q: "ini", type: "company" });
+  });
+
+  it("opens the results page with Enter before the dropdown has answered", async () => {
+    const router = renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ini{Enter}");
+
+    expect(await screen.findByRole("heading", { name: "Search results for “ini”" })).toBeDefined();
+    // The page picks the first kind with results itself, and puts it in the URL.
+    await vi.waitFor(() => {
+      expect(router.state.location.search).toEqual({ q: "ini", type: "company" });
+    });
+  });
+});
+
+describe("search results page", () => {
+  const result = (i: number): SearchResult => ({
+    kind: "company",
+    id: `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`,
+    title: `Initech ${String(i)}`,
+    company: null,
+    state: i === 2 ? "archived" : null,
+  });
+  const ALL = [1, 2, 3].map(result);
+
+  beforeEach(() => {
+    mockApi({
+      "GET /api/search": (url) => {
+        const offset = Number(url.searchParams.get("offset") ?? "0");
+        // Pages of two, as if the page size were two.
+        const page: SearchPage = {
+          items: ALL.slice(offset, offset + 2),
+          total: ALL.length,
+          kinds: [{ kind: "company", total: ALL.length }],
+        };
+        return Response.json(page);
+      },
+      [`GET /api/companies/${result(1).id}`]: () =>
+        Response.json({ ...COMPANY, id: result(1).id, name: "Initech 1" }),
+      "GET /api/users": () => Response.json({ items: [] }),
+      [`GET /api/companies/${result(1).id}/contact-persons`]: () =>
+        Response.json({ items: [], total: 0 }),
+    });
+  });
+
+  const pageCalls = () =>
+    calls
+      .filter((c) => c.path === "/api/search")
+      .map((c) => Object.fromEntries(new URLSearchParams(c.search)));
+
+  it("restores the query and kind from the URL, with each kind's count as a tab", async () => {
+    renderAt("/search?q=ini&type=company");
+    expect(await screen.findByRole("heading", { name: "Search results for “ini”" })).toBeDefined();
+    const tab = await screen.findByRole("tab", { name: "Companies 3" });
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    const panel = screen.getByRole("tabpanel", { name: "Companies 3" });
+    expect(
+      within(panel)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual(["Initech 1", "Initech 2Archived"]);
+    expect(pageCalls()).toEqual([{ q: "ini", type: "company", limit: "50", offset: "0" }]);
+  });
+
+  it("loads more on request", async () => {
+    renderAt("/search?q=ini&type=company");
+    const user = userEvent.setup();
+    const panel = await screen.findByRole("tabpanel", { name: "Companies 3" });
+    expect(await within(panel).findAllByRole("link")).toHaveLength(2);
+
+    await user.click(within(panel).getByRole("button", { name: "Show more" }));
+    await vi.waitFor(() => {
+      expect(within(panel).getAllByRole("link")).toHaveLength(3);
+    });
+    expect(pageCalls().map((c) => c["offset"])).toEqual(["0", "2"]);
+    expect(within(panel).queryByRole("button", { name: "Show more" })).toBeNull();
+  });
+
+  it("switches kind through its tabs, keeping the query", async () => {
+    renderAt("/search?q=ini&type=company");
+    const tab = await screen.findByRole("tab", { name: "Companies 3" });
+    expect(tab.getAttribute("href")).toBe("/search?q=ini&type=company");
+  });
+
+  it("opens a result", async () => {
+    renderAt("/search?q=ini&type=company");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("link", { name: "Initech 1" }));
+    expect(await screen.findByRole("heading", { name: "Initech 1" })).toBeDefined();
+  });
+
+  it("says when nothing matches", async () => {
+    mockApi({
+      "GET /api/search": () =>
+        Response.json({ items: [], total: 0, kinds: [{ kind: "company", total: 0 }] }),
+    });
+    renderAt("/search?q=xyz&type=company");
+    expect(await screen.findByText("No Companies match “xyz”.")).toBeDefined();
+  });
+
+  it("asks for a longer query than 2 characters, without searching", async () => {
+    renderAt("/search?q=i");
+    expect(await screen.findByText("Type at least 2 characters to search.")).toBeDefined();
+    expect(pageCalls()).toEqual([]);
   });
 });
 
