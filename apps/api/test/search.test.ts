@@ -161,8 +161,13 @@ describe.runIf(url)("Search", () => {
     });
 
     it("gives each kind's total for the tabs, in the fixed kind order, none left out", async () => {
-      await createCompany("Initech");
+      const initech = await createCompany("Initech");
       await createCompany("Initech Systems");
+      const person = await call("POST", `/companies/${initech.id}/contact-persons`, {
+        firstName: "Ina",
+        lastName: "Initech",
+      });
+      expect(person.statusCode).toBe(201);
       await signIn(app, {
         entraObjectId: "6f1c2c1e-0000-4000-8000-000000000001",
         displayName: "Bill Initech",
@@ -172,12 +177,15 @@ describe.runIf(url)("Search", () => {
       const page = await searchPage({ q: "initech", type: "company" });
       expect(page.kinds).toEqual([
         { kind: "company", total: 2 },
+        { kind: "contact-person", total: 1 },
         { kind: "follow-up", total: 0 },
         { kind: "interaction", total: 0 },
         { kind: "product", total: 0 },
         { kind: "supply", total: 0 },
         { kind: "user", total: 1 },
       ]);
+      const people = await searchPage({ q: "initech", type: "contact-person" });
+      expect(people.items.map((r) => r.title)).toEqual(["Ina Initech"]);
       const users = await searchPage({ q: "initech", type: "user" });
       expect(users.items.map((r) => r.title)).toEqual(["Bill Initech"]);
       expect(users.kinds).toEqual(page.kinds);
@@ -188,6 +196,7 @@ describe.runIf(url)("Search", () => {
         total: 0,
         kinds: [
           { kind: "company", total: 0 },
+          { kind: "contact-person", total: 0 },
           { kind: "follow-up", total: 0 },
           { kind: "interaction", total: 0 },
           { kind: "product", total: 0 },
@@ -208,6 +217,7 @@ describe.runIf(url)("Search", () => {
       expect(page.items.map((r) => r.title)).toEqual(["Initech Systems"]);
       expect(page.kinds).toEqual([
         { kind: "company", total: 1 },
+        { kind: "contact-person", total: 0 },
         { kind: "follow-up", total: 0 },
         { kind: "interaction", total: 0 },
         { kind: "product", total: 0 },

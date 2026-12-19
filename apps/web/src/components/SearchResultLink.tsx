@@ -4,15 +4,20 @@ import type { ReactElement } from "react";
 import { useSignedInUser } from "../signedInUser.ts";
 
 /**
- * Where each kind of search result opens (docs/domain/search.md): a Company and a Supply their
- * pages, a Follow-up or an Interaction its Company's page scrolled to it and highlighted, a User
- * their Interactions list. A Product opens the Catalogue in Admin settings for an
- * Admin, who keeps Products there, and its read-only page for anyone else.
+ * Where each kind of search result opens (docs/domain/search.md): a Company, a Contact person
+ * and a Supply their pages, a Follow-up or an Interaction its Company's page scrolled to it and
+ * highlighted, a User their Interactions list. A Product opens the Catalogue in Admin settings for
+ * an Admin, who keeps Products there, and its read-only page for anyone else.
  */
 function resultLocation(result: SearchResult, isAdmin: boolean) {
   switch (result.kind) {
     case "company":
       return linkOptions({ to: "/companies/$companyId", params: { companyId: result.id } });
+    case "contact-person":
+      return linkOptions({
+        to: "/contact-persons/$contactPersonId",
+        params: { contactPersonId: result.id },
+      });
     case "follow-up":
       return linkOptions({
         to: "/companies/$companyId",

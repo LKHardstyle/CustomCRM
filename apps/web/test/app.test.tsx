@@ -6303,6 +6303,96 @@ describe("search results page", () => {
   });
 });
 
+describe("header search for Contact persons", () => {
+  const person = (id: string, title: string, company: string): SearchResult => ({
+    kind: "contact-person",
+    id,
+    title,
+    company: { id: COMPANY.id, name: company },
+    state: null,
+  });
+  const DROPDOWN: SearchDropdown = {
+    shortcuts: [],
+    groups: [
+      {
+        kind: "company",
+        total: 1,
+        results: [
+          { kind: "company", id: COMPANY.id, title: "Lovelace Labs", company: null, state: null },
+        ],
+      },
+      {
+        kind: "contact-person",
+        total: 4,
+        results: [
+          person(CONTACT_PERSON.id, "Ada Lovelace", "Acme GmbH"),
+          person("44444444-4444-4444-8444-444444444444", "Ada Byron", "Initech"),
+        ],
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/search": () => Response.json(DROPDOWN),
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}`]: () => Response.json(CONTACT_PERSON),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+    });
+  });
+
+  it("shows the Contact persons group after Companies, each with their Company", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("combobox", { name: "Search" }), "ada");
+    const group = await screen.findByRole("group", { name: "Contact persons" });
+    expect(
+      within(screen.getByRole("listbox"))
+        .getAllByRole("group")
+        .map((g) => g.getAttribute("aria-label")),
+    ).toEqual(["Companies", "Contact persons"]);
+    expect(
+      within(group)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Ada Lovelace · Acme GmbH", "Ada Byron · Initech"]);
+    expect(within(group).getByText("See all 4")).toBeDefined();
+  });
+
+  it("opens a Contact person's page", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("combobox", { name: "Search" }), "ada");
+    await user.click(await screen.findByRole("option", { name: /^Ada Lovelace/ }));
+    expect(await screen.findByRole("heading", { name: "Ada Lovelace" })).toBeDefined();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("lists Contact persons on the results page, each opening their page", async () => {
+    const page: SearchPage = {
+      items: [person(CONTACT_PERSON.id, "Ada Lovelace", "Acme GmbH")],
+      total: 1,
+      kinds: [
+        { kind: "company", total: 0 },
+        { kind: "contact-person", total: 1 },
+        { kind: "user", total: 0 },
+      ],
+    };
+    mockApi({
+      "GET /api/search": () => Response.json(page),
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}`]: () => Response.json(CONTACT_PERSON),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+    });
+    renderAt("/search?q=ada&type=contact-person");
+    const panel = await screen.findByRole("tabpanel", { name: "Contact persons 1" });
+    const link = await within(panel).findByRole("link", { name: /^Ada Lovelace/ });
+    expect(link.textContent).toBe("Ada LovelaceAcme GmbH");
+    const user = userEvent.setup();
+    await user.click(link);
+    expect(await screen.findByRole("heading", { name: "Ada Lovelace" })).toBeDefined();
+  });
+});
+
 describe("signing in", () => {
   it("sends a User without a session to sign in, returning to the page they asked for", async () => {
     mockApi({ "GET /api/auth/me": unauthorized });

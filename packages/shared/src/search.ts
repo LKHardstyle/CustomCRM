@@ -9,6 +9,7 @@ import { interactionDirectionSchema, interactionKindSchema } from "./interaction
  */
 export const SEARCH_KINDS = [
   "company",
+  "contact-person",
   "follow-up",
   "interaction",
   "product",
@@ -21,6 +22,7 @@ export type SearchKind = z.infer<typeof searchKindSchema>;
 /** What the dropdown calls each kind's group. */
 export const searchKindLabels: Record<SearchKind, string> = {
   company: "Companies",
+  "contact-person": "Contact persons",
   "follow-up": "Follow-ups",
   interaction: "Interactions",
   product: "Products",
@@ -112,6 +114,13 @@ export const companySearchResultSchema = z.object({
   ...searchResultFields,
 });
 
+/** A Contact person: titled "First Last", with the Company they work at. */
+export const contactPersonSearchResultSchema = z.object({
+  kind: z.literal("contact-person"),
+  ...searchResultFields,
+  company: searchCompanySchema,
+});
+
 /** A Follow-up: its description is its title, it always has a Company, and it shows when it is due. */
 export const followUpSearchResultSchema = z.object({
   kind: z.literal("follow-up"),
@@ -158,6 +167,7 @@ export const userSearchResultSchema = z.object({
 /** One result: each kind adds what its row in the UI needs. */
 export const searchResultSchema = z.discriminatedUnion("kind", [
   companySearchResultSchema,
+  contactPersonSearchResultSchema,
   followUpSearchResultSchema,
   interactionSearchResultSchema,
   productSearchResultSchema,

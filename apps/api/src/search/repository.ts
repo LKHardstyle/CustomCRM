@@ -23,7 +23,10 @@ import type { Db } from "../db/database.ts";
  */
 const TYPO_MIN_LENGTH = 4;
 
-/** The query, folded, and its words. One row; every match condition reads it. */
+/**
+ * The query, folded, its words, and its digits if it has no letters and so may be a phone number.
+ * One row; every match condition reads it.
+ */
 export function foldedQuery(q: string): RawBuilder<unknown> {
   return sql`
     select
@@ -31,9 +34,24 @@ export function foldedQuery(q: string): RawBuilder<unknown> {
       array(
         select word from regexp_split_to_table(search_fold(${q}), '[^[:alnum:]]+') as word
         where word <> ''
-      ) as words
+      ) as words,
+      case when search_fold(${q}) ~ '[[:alpha:]]' then '' else search_phone(${q}) end as phone
   `;
 }
+
+/**
+ * The kinds whose other text holds a phone number, stored as its digits only (`search_phone`).
+ * A query without letters also matches them when its digits, joined, start a word: so
+ * "+49 30 1234" finds "+49 (30) 12-34", whatever separates the digits on either side. A query
+ * that is no phone number makes a null `tsquery`, which matches nothing: `and` would not stop an
+ * empty one from being parsed, which is an error.
+ */
+const PHONE_KINDS: readonly SearchKind[] = ["contact-person"];
+const phoneMatches = sql<boolean>`coalesce(
+  s.kind in (${sql.join(PHONE_KINDS)})
+    and s.words @@ (quote_literal(nullif(q.phone, '')) || ':*')::tsquery,
+  false
+)`;
 
 /** Every query word starts a word of these words (a `tsvector`). */
 function everyWordStarts(words: RawBuilder<unknown>): RawBuilder<boolean> {
@@ -52,14 +70,21 @@ function wordMatches(word: RawBuilder<unknown>): RawBuilder<boolean> {
 }
 
 /**
- * Every query word matches. The first word is also checked on its own: the same condition, but one
- * Postgres answers from the search table's two GIN indexes before checking every word row by row.
+ * Every query word matches, or the query is a phone number that does. The first word is also
+ * checked on its own: the same condition, but one Postgres answers from the search table's two GIN
+ * indexes before checking every word row by row. Parenthesised whole, as callers add conditions
+ * with `and`.
  */
-export const matches = sql<boolean>`cardinality(q.words) > 0
-  and ${wordMatches(sql`q.words[1]`)}
-  and not exists (
-    select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`)}
-  )`;
+export const matches = sql<boolean>`(
+  (
+    cardinality(q.words) > 0
+    and ${wordMatches(sql`q.words[1]`)}
+    and not exists (
+      select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`)}
+    )
+  )
+  or ${phoneMatches}
+)`;
 
 /**
  * A record's names: a record with several (a Supply) keeps them in its name text apart, joined by
@@ -69,14 +94,14 @@ const names = sql`string_to_array(s.name_text, chr(31))`;
 
 /**
  * How well a match matches, best first: 1 a name of it is the query, 2 a name of it starts with
- * the query, 3 every query word starts a word of its names, 4 the other text matches too, 5 only
- * by typo.
+ * the query, 3 every query word starts a word of its names, 4 the other text matches too (a
+ * phone number included), 5 only by typo.
  */
 export const tier = sql<number>`case
   when q.folded = any(${names}) then 1
   when exists (select 1 from unnest(${names}) as name where starts_with(name, q.folded)) then 2
   when ${everyWordStarts(sql`search_words(s.name_text)`)} then 3
-  when ${everyWordStarts(sql`s.words`)} then 4
+  when ${everyWordStarts(sql`s.words`)} or ${phoneMatches} then 4
   else 5
 end`;
 
@@ -179,6 +204,28 @@ const loaders: Record<SearchKind, (db: Db, ids: string[], q: string) => Promise<
       id: row.id,
       title: row.name,
       company: null,
+      state: row.archived_at === null ? null : "archived",
+    }));
+  },
+  "contact-person": async (db, ids) => {
+    const rows = await db
+      .selectFrom("contact_persons as p")
+      .innerJoin("companies as c", "c.id", "p.company_id")
+      .select([
+        "p.id",
+        "p.first_name",
+        "p.last_name",
+        "p.archived_at",
+        "c.id as company_id",
+        "c.name as company_name",
+      ])
+      .where("p.id", "in", ids)
+      .execute();
+    return rows.map((row) => ({
+      kind: "contact-person",
+      id: row.id,
+      title: `${row.first_name} ${row.last_name}`,
+      company: { id: row.company_id, name: row.company_name },
       state: row.archived_at === null ? null : "archived",
     }));
   },

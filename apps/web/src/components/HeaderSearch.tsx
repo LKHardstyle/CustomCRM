@@ -290,6 +290,19 @@ function ResultRow({ result }: { result: SearchResult }): ReactElement {
         </>
       );
     }
+    case "contact-person":
+      return (
+        <>
+          {result.title}
+          <span className="muted"> · {result.company.name}</span>
+          {result.state === null ? null : (
+            <>
+              {" "}
+              <span className="muted">{searchStateLabels[result.state]}</span>
+            </>
+          )}
+        </>
+      );
     case "company":
     case "product":
     case "supply":
