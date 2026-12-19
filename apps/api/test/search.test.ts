@@ -262,10 +262,69 @@ describe.runIf(url)("Search", () => {
       });
     }
 
+    /**
+     * Deactivates a User, as losing access does (`apps/api/src/auth/sessions.ts`): only Entra
+     * sign-in and its recheck do that, and these tests sign in through the development sign-in.
+     */
+    async function deactivate(key: string): Promise<void> {
+      await db
+        .updateTable("users")
+        .set({ deactivated_at: new Date() })
+        .where("entra_object_id", "=", `6f1c2c1e-0000-4000-8000-00000000${key}`)
+        .execute();
+    }
+
     it("finds a User by display name", async () => {
       await addUser("Peter Gibbons", "0001");
       expect(await usersFound("gib")).toEqual(["Peter Gibbons"]);
       expect(await usersFound("peter gibbons")).toEqual(["Peter Gibbons"]);
+    });
+
+    it("finds a User by typo, but never by email", async () => {
+      await signIn(app, {
+        entraObjectId: "6f1c2c1e-0000-4000-8000-000000000001",
+        displayName: "Peter Gibbons",
+        email: "milton.waddams@example.com",
+        role: "member",
+      });
+      expect(await usersFound("Gibons")).toEqual(["Peter Gibbons"]);
+      expect(await usersFound("milton")).toEqual([]);
+      expect(await usersFound("example")).toEqual([]);
+    });
+
+    it("marks a Deactivated User and ranks them after active ones of the same tier", async () => {
+      await addUser("Anna Gibbons", "0001");
+      await addUser("Zora Gibbons", "0002");
+      await deactivate("0001");
+      const { groups } = await search("gibbons");
+      expect(groups.find((group) => group.kind === "user")?.results).toEqual([
+        expect.objectContaining({ title: "Zora Gibbons", state: null, company: null }),
+        expect.objectContaining({ title: "Anna Gibbons", state: "deactivated" }),
+      ]);
+      // A better tier still comes first.
+      expect(await usersFound("anna gibbons")).toEqual(["Anna Gibbons"]);
+      await addUser("Gibbons", "0003");
+      await deactivate("0003");
+      expect(await usersFound("gibbons")).toEqual(["Gibbons", "Zora Gibbons", "Anna Gibbons"]);
+    });
+
+    it("reflects a User being Deactivated and becoming active again on sign-in", async () => {
+      await addUser("Peter Gibbons", "0001");
+      await deactivate("0001");
+      expect((await search("gibbons")).groups).toEqual([
+        { kind: "user", total: 1, results: [expect.objectContaining({ state: "deactivated" })] },
+      ]);
+      await addUser("Peter Gibbons", "0001");
+      expect((await search("gibbons")).groups).toEqual([
+        { kind: "user", total: 1, results: [expect.objectContaining({ state: null })] },
+      ]);
+    });
+
+    it("finds a User by the display name they signed in with last", async () => {
+      await addUser("Peter Gibbons", "0001");
+      await addUser("Peter Bolton", "0001");
+      expect(await usersFound("gibbons")).toEqual([]);
+      expect(await usersFound("bolton")).toEqual(["Peter Bolton"]);
     });
   });
 });
