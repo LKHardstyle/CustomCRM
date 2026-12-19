@@ -44,13 +44,13 @@ Every other search box matches the same way, keeping its own filters, order and 
 
 Results come in tiers, best first:
 
-1. the name is the query (a Contact person's name is first name, then last name);
+1. the name is the query (a Contact person has two names: first name, then last name, and last name, then first name);
 2. the name starts with the query;
 3. every query word starts a word of the name;
 4. the query matches another field;
 5. the query matches only with a typo.
 
-For a record with several names (a Supply), tiers 1 and 2 hold when any one of its names is, or starts with, the query, and tier 3 when every query word starts a word of its names, in any of them.
+For a record with several names (a Supply, or a Contact person's two orders), tiers 1 and 2 hold when any one of its names is, or starts with, the query, and tier 3 when every query word starts a word of its names, in any of them.
 
 A match through a line's Product or Supply ranks as a match in another field (tier 4): a Deal titled "Licence renewal" comes before one that only sells a licence.
 

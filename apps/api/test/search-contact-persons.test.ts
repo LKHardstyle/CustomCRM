@@ -177,13 +177,24 @@ describe.runIf(url)("Search for Contact persons", () => {
         "Gibbonz Smith",
       ]);
 
+      // A Contact person's name is first + last name and last + first name (#64), so both of
+      // these are the query exactly, and come by name.
       await createPerson("Gibbons", "Peter");
-      expect(await peopleFound("peter gibbons")).toEqual(["Peter Gibbons", "Gibbons Peter"]);
+      expect(await peopleFound("peter gibbons")).toEqual(["Gibbons Peter", "Peter Gibbons"]);
+      expect(await peopleFound("gibbons peter")).toEqual(["Gibbons Peter", "Peter Gibbons"]);
+      // Both names start with "gibbons", one way round or the other.
       expect(await peopleFound("gibbons")).toEqual([
         "Gibbons Peter",
         "Peter Gibbons",
         "Anne Smith",
       ]);
+    });
+
+    it("ranks last name, then first name, as the exact name", async () => {
+      // "Gibbons Peterson" only starts with the query, so it comes after, though it sorts first.
+      await createPerson("Gibbons", "Peterson");
+      await createPerson("Peter", "Gibbons");
+      expect(await peopleFound("gibbons peter")).toEqual(["Peter Gibbons", "Gibbons Peterson"]);
     });
   });
 
