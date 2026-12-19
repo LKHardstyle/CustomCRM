@@ -189,4 +189,35 @@ describe.runIf(url)("Every search box matches like Search", () => {
       });
     });
   });
+
+  describe("the Supplies list", () => {
+    it("finds a Supply by any of its names like Search", async () => {
+      // Owners and Admins add Supplies; an Admin needs no Company.
+      const paper = await call("POST", "/supplies", { name: "Printer paper", unit: "box" });
+      expect(paper.statusCode).toBe(201);
+      const named = await call("PATCH", `/supplies/${paper.json<{ id: string }>().id}`, {
+        version: 1,
+        addNames: ["A4 Papier für Drucker"],
+      });
+      expect(named.statusCode).toBe(200);
+      expect((await call("POST", "/supplies", { name: "Toner", unit: "piece" })).statusCode).toBe(
+        201,
+      );
+      const supplyName = (item: Record<string, unknown>): unknown => item["name"];
+
+      expect(await found("/supplies", "a4", supplyName)).toEqual({
+        names: ["Printer paper"],
+        total: 1,
+      });
+      expect(await found("/supplies", "fur druck", supplyName)).toEqual({
+        names: ["Printer paper"],
+        total: 1,
+      });
+      expect(await found("/supplies", "Tonner", supplyName)).toEqual({
+        names: ["Toner"],
+        total: 1,
+      });
+      expect(await found("/supplies", "ape", supplyName)).toEqual({ names: [], total: 0 });
+    });
+  });
 });

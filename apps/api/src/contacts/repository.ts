@@ -64,11 +64,6 @@ export interface Page<T> {
 
 type ListOptions = ListQueryData;
 
-/** Escapes LIKE wildcards so user input is matched literally. */
-export function likePattern(search: string): string {
-  return `%${search.replaceAll(/[\\%_]/g, (c) => `\\${c}`)}%`;
-}
-
 // ---------- Mapping ----------
 
 type CompanyRow = Selectable<CompaniesTable> & {
