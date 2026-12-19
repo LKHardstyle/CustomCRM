@@ -165,4 +165,91 @@ describe.runIf(url)("Search for Contact persons", () => {
       ]);
     });
   });
+
+  describe("ranking", () => {
+    it("puts the exact name first, then a name match, then another field, then a typo", async () => {
+      await createPerson("Gibbonz", "Smith");
+      await createPerson("Anne", "Smith", { email: "gibbons@initech.de" });
+      await createPerson("Peter", "Gibbons");
+      expect(await peopleFound("gibbons")).toEqual([
+        "Peter Gibbons",
+        "Anne Smith",
+        "Gibbonz Smith",
+      ]);
+
+      await createPerson("Gibbons", "Peter");
+      expect(await peopleFound("peter gibbons")).toEqual(["Peter Gibbons", "Gibbons Peter"]);
+      expect(await peopleFound("gibbons")).toEqual([
+        "Gibbons Peter",
+        "Peter Gibbons",
+        "Anne Smith",
+      ]);
+    });
+  });
+
+  describe("staying current", () => {
+    it("finds an edited Contact person by their new details only", async () => {
+      const peter = await createPerson("Peter", "Gibbons", { phone: "030 1234" });
+      const res = await call("PATCH", `/contact-persons/${peter.id}`, {
+        lastName: "Bolton",
+        jobTitle: "Engineer",
+        phone: "040 9876",
+        version: peter.version,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(await peopleFound("gibbons")).toEqual([]);
+      expect(await peopleFound("030 1")).toEqual([]);
+      expect(await peopleFound("bolton")).toEqual(["Peter Bolton"]);
+      expect(await peopleFound("engineer")).toEqual(["Peter Bolton"]);
+      expect(await peopleFound("040 98")).toEqual(["Peter Bolton"]);
+    });
+
+    it("shows a moved Contact person with their new Company, and a renamed Company's new name", async () => {
+      const peter = await createPerson("Peter", "Gibbons");
+      const globex = await createCompany("Globex");
+      const moved = await call("PATCH", `/contact-persons/${peter.id}`, {
+        companyId: globex.id,
+        version: peter.version,
+      });
+      expect(moved.statusCode).toBe(200);
+      const renamed = await call("PATCH", `/companies/${globex.id}`, {
+        name: "Globex Corp",
+        version: globex.version,
+      });
+      expect(renamed.statusCode).toBe(200);
+      expect(await personResults("peter")).toEqual([
+        expect.objectContaining({ company: { id: globex.id, name: "Globex Corp" } }),
+      ]);
+    });
+
+    it("never finds an archived Contact person, and finds them again once restored", async () => {
+      const peter = await createPerson("Peter", "Gibbons");
+      const archived = await call("POST", `/contact-persons/${peter.id}/archive`, {
+        version: peter.version,
+      });
+      expect(archived.statusCode).toBe(204);
+      expect(await peopleFound("peter")).toEqual([]);
+
+      const restored = await call("POST", `/contact-persons/${peter.id}/restore`, {
+        version: peter.version + 1,
+      });
+      expect(restored.statusCode).toBe(200);
+      expect(await peopleFound("peter")).toEqual(["Peter Gibbons"]);
+    });
+
+    it("never finds a Contact person archived with their Company, until it is restored", async () => {
+      await createPerson("Peter", "Gibbons");
+      const archived = await call("POST", `/companies/${initech.id}/archive`, {
+        version: initech.version,
+      });
+      expect(archived.statusCode).toBe(204);
+      expect(await peopleFound("peter")).toEqual([]);
+
+      const restored = await call("POST", `/companies/${initech.id}/restore`, {
+        version: initech.version + 1,
+      });
+      expect(restored.statusCode).toBe(200);
+      expect(await peopleFound("peter")).toEqual(["Peter Gibbons"]);
+    });
+  });
 });
