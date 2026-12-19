@@ -179,6 +179,12 @@ export function HeaderSearch(): ReactElement {
                         }}
                       >
                         {result.title}
+                        {result.company === null ? null : (
+                          <>
+                            {" "}
+                            <span className="muted">{result.company.name}</span>
+                          </>
+                        )}
                         {result.state === null ? null : (
                           <>
                             {" "}

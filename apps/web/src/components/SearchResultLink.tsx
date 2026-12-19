@@ -5,13 +5,19 @@ import { useSignedInUser } from "../signedInUser.ts";
 
 /**
  * Where each kind of search result opens (docs/domain/search.md): a Company and a Supply their
- * pages, a User their Interactions list. A Product opens the Catalogue in Admin settings for an
+ * pages, a Deal its Company's page with the Deal open, a User their Interactions list. A Product opens the Catalogue in Admin settings for an
  * Admin, who keeps Products there, and its read-only page for anyone else.
  */
 function resultLocation(result: SearchResult, isAdmin: boolean) {
   switch (result.kind) {
     case "company":
       return linkOptions({ to: "/companies/$companyId", params: { companyId: result.id } });
+    case "deal":
+      return linkOptions({
+        to: "/companies/$companyId",
+        params: { companyId: result.company.id },
+        search: { deal: result.id },
+      });
     case "product":
       return isAdmin
         ? linkOptions({ to: "/admin" })

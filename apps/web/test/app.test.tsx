@@ -5799,6 +5799,71 @@ describe("header search", () => {
       expect((await screen.findByRole("alert")).textContent).toBe("This Product doesn't exist.");
     });
   });
+
+  describe("Deals and Contracts", () => {
+    const RENEWAL = "88888888-8888-4888-8888-888888888881";
+    const DEALS: SearchDropdown = {
+      groups: [
+        {
+          kind: "deal",
+          total: 2,
+          results: [
+            {
+              kind: "deal",
+              id: RENEWAL,
+              title: "Licence renewal",
+              company: { id: COMPANY.id, name: "Acme GmbH" },
+              state: null,
+            },
+            {
+              kind: "deal",
+              id: "88888888-8888-4888-8888-888888888882",
+              title: "Licences",
+              company: { id: COMPANY.id, name: "Acme GmbH" },
+              state: "lost",
+            },
+          ],
+        },
+      ],
+    };
+
+    beforeEach(() => {
+      mockApi({
+        "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+        "GET /api/search": () => Response.json(DEALS),
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        "GET /api/users": () => Response.json({ items: [] }),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [], total: 0 }),
+      });
+    });
+
+    async function typed(q: string): Promise<void> {
+      await userEvent.setup().type(await searchBox(), q);
+    }
+
+    it("shows Deals with their Company, a lost one marked Lost", async () => {
+      renderAt("/");
+      await typed("lic");
+      const deals = await screen.findByRole("group", { name: "Deals" });
+      expect(
+        within(deals)
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual(["Licence renewal Acme GmbH", "Licences Acme GmbH Lost"]);
+    });
+
+    it("opens a Deal on its Company's page with the Deal open", async () => {
+      const router = renderAt("/");
+      await typed("lic");
+      await userEvent
+        .setup()
+        .click(await screen.findByRole("option", { name: /^Licence renewal/ }));
+      expect(await screen.findByRole("heading", { name: "Acme GmbH" })).toBeDefined();
+      expect(router.state.location.pathname).toBe(`/companies/${COMPANY.id}`);
+      expect(router.state.location.search).toEqual({ deal: RENEWAL });
+    });
+  });
 });
 
 describe("search results page", () => {

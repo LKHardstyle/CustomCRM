@@ -178,6 +178,21 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
       state: row.archived_at === null ? null : "archived",
     }));
   },
+  deal: async (db, ids) => {
+    const rows = await db
+      .selectFrom("deals as d")
+      .innerJoin("companies as c", "c.id", "d.company_id")
+      .select(["d.id", "d.title", "d.state", "d.archived_at", "c.id as company_id", "c.name"])
+      .where("d.id", "in", ids)
+      .execute();
+    return rows.map((row) => ({
+      kind: "deal",
+      id: row.id,
+      title: row.title,
+      company: { id: row.company_id, name: row.name },
+      state: row.archived_at !== null ? "archived" : row.state === "open" ? null : row.state,
+    }));
+  },
   product: async (db, ids) => {
     const rows = await db
       .selectFrom("products")
