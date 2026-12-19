@@ -210,6 +210,8 @@ describe.runIf(url)("Search", () => {
       expect(page.kinds).toEqual([
         { kind: "company", total: 2 },
         { kind: "contact-person", total: 1 },
+        { kind: "deal", total: 0 },
+        { kind: "contract", total: 0 },
         { kind: "follow-up", total: 0 },
         { kind: "interaction", total: 0 },
         { kind: "product", total: 0 },
@@ -229,6 +231,8 @@ describe.runIf(url)("Search", () => {
         kinds: [
           { kind: "company", total: 0 },
           { kind: "contact-person", total: 0 },
+          { kind: "deal", total: 0 },
+          { kind: "contract", total: 0 },
           { kind: "follow-up", total: 0 },
           { kind: "interaction", total: 0 },
           { kind: "product", total: 0 },
@@ -250,6 +254,8 @@ describe.runIf(url)("Search", () => {
       expect(page.kinds).toEqual([
         { kind: "company", total: 1 },
         { kind: "contact-person", total: 0 },
+        { kind: "deal", total: 0 },
+        { kind: "contract", total: 0 },
         { kind: "follow-up", total: 0 },
         { kind: "interaction", total: 0 },
         { kind: "product", total: 0 },

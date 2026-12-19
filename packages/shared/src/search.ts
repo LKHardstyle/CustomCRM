@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { idSchema, relationshipSchema } from "./contacts.ts";
+import { contractTermSchema } from "./contracts.ts";
 import { calendarDateSchema } from "./follow-ups.ts";
 import { interactionDirectionSchema, interactionKindSchema } from "./interactions.ts";
 
@@ -10,6 +11,8 @@ import { interactionDirectionSchema, interactionKindSchema } from "./interaction
 export const SEARCH_KINDS = [
   "company",
   "contact-person",
+  "deal",
+  "contract",
   "follow-up",
   "interaction",
   "product",
@@ -23,6 +26,8 @@ export type SearchKind = z.infer<typeof searchKindSchema>;
 export const searchKindLabels: Record<SearchKind, string> = {
   company: "Companies",
   "contact-person": "Contact persons",
+  deal: "Deals",
+  contract: "Contracts",
   "follow-up": "Follow-ups",
   interaction: "Interactions",
   product: "Products",
@@ -128,6 +133,28 @@ export const contactPersonSearchResultSchema = z.object({
   company: searchCompanySchema,
 });
 
+/** A Deal: its title and its Company, marked Won or Lost once decided. */
+export const dealSearchResultSchema = z.object({
+  kind: z.literal("deal"),
+  ...searchResultFields,
+  company: searchCompanySchema,
+});
+
+/**
+ * A Contract, which has no name: titled by its term and kind ("Ongoing sales Contract",
+ * "Partnership Contract"), with its kind, term and start date for the UI to tell it apart. Marked
+ * Ended once it has an end date.
+ */
+export const contractSearchResultSchema = z.object({
+  kind: z.literal("contract"),
+  ...searchResultFields,
+  company: searchCompanySchema,
+  contractKind: z.enum(["sales", "supplier", "partnership"]),
+  /** Null for a partnership Contract. */
+  term: contractTermSchema.nullable(),
+  startDate: calendarDateSchema,
+});
+
 /** A Follow-up: its description is its title, it always has a Company, and it shows when it is due. */
 export const followUpSearchResultSchema = z.object({
   kind: z.literal("follow-up"),
@@ -175,6 +202,8 @@ export const userSearchResultSchema = z.object({
 export const searchResultSchema = z.discriminatedUnion("kind", [
   companySearchResultSchema,
   contactPersonSearchResultSchema,
+  dealSearchResultSchema,
+  contractSearchResultSchema,
   followUpSearchResultSchema,
   interactionSearchResultSchema,
   productSearchResultSchema,

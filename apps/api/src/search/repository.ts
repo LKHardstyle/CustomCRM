@@ -63,10 +63,15 @@ function everyWordStarts(words: RawBuilder<unknown>): RawBuilder<boolean> {
   )`;
 }
 
-/** This query word starts a word of the record, or is close enough to a word of its name. */
-function wordMatches(word: RawBuilder<unknown>): RawBuilder<boolean> {
+/** This query word starts a word of these words (a `tsvector`). */
+function wordStarts(word: RawBuilder<unknown>, words: RawBuilder<unknown>): RawBuilder<boolean> {
+  return sql<boolean>`${words} @@ (quote_literal(${word}) || ':*')::tsquery`;
+}
+
+/** This query word starts one of these words, or is close enough to a word of the record's name. */
+function wordMatches(word: RawBuilder<unknown>, words: RawBuilder<unknown>): RawBuilder<boolean> {
   return sql<boolean>`(
-    s.words @@ (quote_literal(${word}) || ':*')::tsquery
+    ${wordStarts(word, words)}
     or (char_length(${word}) >= ${TYPO_MIN_LENGTH} and ${word} operator(public.<%) s.name_text)
   )`;
 }
@@ -75,16 +80,83 @@ function wordMatches(word: RawBuilder<unknown>): RawBuilder<boolean> {
  * Every query word matches, or the query is a phone number that does. The first word is also
  * checked on its own: the same condition, but one Postgres answers from the search table's two GIN
  * indexes before checking every word row by row. Parenthesised whole, as callers add conditions
- * with `and`.
+ * with `and`. For anything with words and a name text, such as a shortcut; a row of the search
+ * table matches with `recordMatches`.
  */
 export const matches = sql<boolean>`(
   (
     cardinality(q.words) > 0
-    and ${wordMatches(sql`q.words[1]`)}
+    and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
     and not exists (
-      select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`)}
+      select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`, sql`s.words`)}
     )
   )
+  or ${phoneMatches}
+)`;
+
+/**
+ * The words of the Products and Supplies on a Deal's or a Contract's lines, every name of a Supply.
+ * They are read from those Products' and Supplies' own rows of the search table when searching,
+ * never stored on the Deal's or Contract's row (ADR 0008), so a renamed Product or a merged Supply
+ * is found by the names it has now. Empty for other kinds.
+ */
+const lineWords = sql`coalesce((
+  select search_words(string_agg(i.name_text, ' '))
+  from (
+    select 'product' as kind, dl.product_id as id
+    from deal_lines dl
+    where s.kind = 'deal' and dl.deal_id = s.record_id
+    union all
+    select
+      case when cl.product_id is null then 'supply' else 'product' end,
+      coalesce(cl.product_id, cl.supply_id)
+    from contract_lines cl
+    where s.kind = 'contract' and cl.contract_id = s.record_id
+  ) as line
+  join search_entries i on i.kind = line.kind and i.record_id = line.id
+), ''::tsvector)`;
+
+/** A record's words, with those of its lines' Products and Supplies. */
+const allWords = sql`(s.words || ${lineWords})`;
+
+/**
+ * The Deals and Contracts with a line of a Product or Supply that the query's first word starts a
+ * name of, found from those Products' and Supplies' rows through the search table's index.
+ */
+const lineHits = sql`
+  select 'deal' as kind, dl.deal_id as record_id
+  from search_entries i cross join q
+  join deal_lines dl on dl.product_id = i.record_id
+  where i.kind = 'product' and ${wordStarts(sql`q.words[1]`, sql`i.words`)}
+  union
+  select 'contract', cl.contract_id
+  from search_entries i cross join q
+  join contract_lines cl on
+    (i.kind = 'product' and cl.product_id = i.record_id)
+    or (i.kind = 'supply' and cl.supply_id = i.record_id)
+  where i.kind in ('product', 'supply') and ${wordStarts(sql`q.words[1]`, sql`i.words`)}
+`;
+
+/**
+ * Every query word matches a row of the search table, or a Product or Supply on its lines. The
+ * lines are read only for a Deal or a Contract that a word doesn't match by its own text.
+ */
+const everyWordMatchesRecord = sql<boolean>`not exists (
+  select 1 from unnest(q.words) as word
+  where not (
+    ${wordMatches(sql`word`, sql`s.words`)}
+    or (s.kind in ('deal', 'contract') and ${wordStarts(sql`word`, lineWords)})
+  )
+)`;
+
+/**
+ * A row of the search table matches: every query word matches it (through its lines too, for a Deal
+ * or a Contract), or the query is a phone number that does. The same condition as Search's ranked
+ * query, which splits it into a union only so that Postgres can use the indexes. Parenthesised
+ * whole, as callers add conditions with `and`.
+ */
+const recordMatches = sql<boolean>`(
+  (cardinality(q.words) > 0 and ${everyWordMatchesRecord})
   or ${phoneMatches}
 )`;
 
@@ -101,7 +173,7 @@ export function searchFinds(
   return sql<boolean>`${id} in (
     select s.record_id
     from search_entries s cross join (${foldedQuery(q)}) as q
-    where s.kind = ${kind} and ${matches}
+    where s.kind = ${kind} and ${recordMatches}
   )`;
 }
 
@@ -113,16 +185,24 @@ const names = sql`string_to_array(s.name_text, chr(31))`;
 
 /**
  * How well a match matches, best first: 1 a name of it is the query, 2 a name of it starts with
- * the query, 3 every query word starts a word of its names, 4 the other text matches too (a
- * phone number included), 5 only by typo.
+ * the query, 3 every query word starts a word of its names, 4 the other words (`words`) match too
+ * (a phone number included), 5 only by typo.
  */
-export const tier = sql<number>`case
-  when q.folded = any(${names}) then 1
-  when exists (select 1 from unnest(${names}) as name where starts_with(name, q.folded)) then 2
-  when ${everyWordStarts(sql`search_words(s.name_text)`)} then 3
-  when ${everyWordStarts(sql`s.words`)} or ${phoneMatches} then 4
-  else 5
-end`;
+function tierBy(words: RawBuilder<unknown>): RawBuilder<number> {
+  return sql<number>`case
+    when q.folded = any(${names}) then 1
+    when exists (select 1 from unnest(${names}) as name where starts_with(name, q.folded)) then 2
+    when ${everyWordStarts(sql`search_words(s.name_text)`)} then 3
+    when ${everyWordStarts(words)} or ${phoneMatches} then 4
+    else 5
+  end`;
+}
+
+/** The tier of anything with words and a name text, such as a shortcut. */
+export const tier = tierBy(sql`s.words`);
+
+/** The tier of a row of the search table: a match through a line's Product or Supply is tier 4. */
+const recordTier = tierBy(allWords);
 
 interface Ranked {
   kind: SearchKind;
@@ -162,14 +242,40 @@ interface Scope {
  * reorders the others.
  */
 function rankedMatches(db: Db, q: string, { kind, archivedFor }: Scope = {}): RawBuilder<unknown> {
+  const shown = shownRows(db, archivedFor);
   return sql`
-    with q as (${foldedQuery(q)}),
+    -- Read in several places, so inlined in each rather than materialized: its words then stay
+    -- values the indexes can be searched with.
+    with q as not materialized (${foldedQuery(q)}),
     matched as (
+      -- Records the query's words match themselves: Postgres finds those its first word matches
+      -- from the search table's two GIN indexes before checking every word row by row.
       select
         s.kind, s.record_id, s.archived, s.finished, s.happened_at, s.due_on, s.name_text,
-        ${tier} as tier
+        ${recordTier} as tier
       from search_entries s cross join q
-      where ${shownRows(db, archivedFor)} and ${matches}
+      where ${shown}
+        and cardinality(q.words) > 0
+        and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
+        and ${everyWordMatchesRecord}
+        ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
+      union
+      -- Records a phone number matches: only read for a query that may be one.
+      select
+        s.kind, s.record_id, s.archived, s.finished, s.happened_at, s.due_on, s.name_text,
+        ${recordTier} as tier
+      from search_entries s cross join q
+      where q.phone <> '' and ${shown} and ${phoneMatches}
+        ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
+      union
+      -- Deals and Contracts it matches only through a line.
+      select
+        s.kind, s.record_id, s.archived, s.finished, s.happened_at, s.due_on, s.name_text,
+        ${recordTier} as tier
+      from (${lineHits}) as h
+      join search_entries s on s.kind = h.kind and s.record_id = h.record_id
+      cross join q
+      where ${shown} and ${everyWordMatchesRecord}
         ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
     ),
     ranked as (
@@ -257,6 +363,15 @@ async function load(
   });
 }
 
+/** A Contract has no name: "Ongoing sales Contract", "One-time supplier Contract", "Partnership Contract". */
+function contractTitle(
+  kind: "sales" | "supplier" | "partnership",
+  term: "ongoing" | "one-time" | null,
+): string {
+  if (kind === "partnership") return "Partnership Contract";
+  return `${term === "one-time" ? "One-time" : "Ongoing"} ${kind} Contract`;
+}
+
 /**
  * What each kind's results show, read from the records themselves for the given ids. The search
  * table holds only folded text, never what is shown.
@@ -296,6 +411,48 @@ const loaders: Record<SearchKind, (db: Db, ids: string[], q: string) => Promise<
       title: `${row.first_name} ${row.last_name}`,
       company: { id: row.company_id, name: row.company_name },
       state: row.archived_at === null ? null : "archived",
+    }));
+  },
+  deal: async (db, ids) => {
+    const rows = await db
+      .selectFrom("deals as d")
+      .innerJoin("companies as c", "c.id", "d.company_id")
+      .select(["d.id", "d.title", "d.state", "d.archived_at", "c.id as company_id", "c.name"])
+      .where("d.id", "in", ids)
+      .execute();
+    return rows.map((row) => ({
+      kind: "deal",
+      id: row.id,
+      title: row.title,
+      company: { id: row.company_id, name: row.name },
+      state: row.archived_at !== null ? "archived" : row.state === "open" ? null : row.state,
+    }));
+  },
+  contract: async (db, ids) => {
+    const rows = await db
+      .selectFrom("contracts as k")
+      .innerJoin("companies as c", "c.id", "k.company_id")
+      .select([
+        "k.id",
+        "k.kind",
+        "k.term",
+        sql<string>`to_char(k.starts_on, 'YYYY-MM-DD')`.as("start_date"),
+        "k.ends_on",
+        "k.archived_at",
+        "c.id as company_id",
+        "c.name",
+      ])
+      .where("k.id", "in", ids)
+      .execute();
+    return rows.map((row) => ({
+      kind: "contract",
+      id: row.id,
+      title: contractTitle(row.kind, row.term),
+      company: { id: row.company_id, name: row.name },
+      state: row.archived_at !== null ? "archived" : row.ends_on === null ? null : "ended",
+      contractKind: row.kind,
+      term: row.term,
+      startDate: row.start_date,
     }));
   },
   "follow-up": async (db, ids) => {

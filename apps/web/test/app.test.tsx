@@ -6039,6 +6039,132 @@ describe("header search", () => {
     });
   });
 
+  describe("Deals and Contracts", () => {
+    const RENEWAL = "88888888-8888-4888-8888-888888888881";
+    const FAIR = "88888888-8888-4888-8888-888888888883";
+    const DEALS: SearchDropdown = {
+      shortcuts: [],
+      groups: [
+        {
+          kind: "deal",
+          total: 2,
+          results: [
+            {
+              kind: "deal",
+              id: RENEWAL,
+              title: "Licence renewal",
+              company: { id: COMPANY.id, name: "Acme GmbH" },
+              state: null,
+            },
+            {
+              kind: "deal",
+              id: "88888888-8888-4888-8888-888888888882",
+              title: "Licences",
+              company: { id: COMPANY.id, name: "Acme GmbH" },
+              state: "lost",
+            },
+          ],
+        },
+        {
+          kind: "contract",
+          total: 1,
+          results: [
+            {
+              kind: "contract",
+              id: FAIR,
+              title: "Partnership Contract",
+              company: { id: COMPANY.id, name: "Acme GmbH" },
+              state: "ended",
+              contractKind: "partnership",
+              term: null,
+              startDate: "2026-02-01",
+            },
+          ],
+        },
+      ],
+    };
+
+    beforeEach(() => {
+      mockApi({
+        "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+        "GET /api/search": (url) => {
+          const type = url.searchParams.get("type");
+          if (type === null) return Response.json(DEALS);
+          const group = DEALS.groups.find((g) => g.kind === type);
+          const page: SearchPage = {
+            items: group?.results ?? [],
+            total: group?.total ?? 0,
+            kinds: SEARCH_KINDS.map((kind) => ({
+              kind,
+              total: DEALS.groups.find((g) => g.kind === kind)?.total ?? 0,
+            })),
+          };
+          return Response.json(page);
+        },
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        "GET /api/users": () => Response.json({ items: [] }),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [], total: 0 }),
+      });
+    });
+
+    async function typed(q: string): Promise<void> {
+      await userEvent.setup().type(await searchBox(), q);
+    }
+
+    it("shows Deals with their Company, a lost one marked Lost", async () => {
+      renderAt("/");
+      await typed("lic");
+      const deals = await screen.findByRole("group", { name: "Deals" });
+      expect(
+        within(deals)
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual(["Licence renewal Acme GmbH", "Licences Acme GmbH Lost"]);
+    });
+
+    it("opens a Deal on its Company's page with the Deal open", async () => {
+      const router = renderAt("/");
+      await typed("lic");
+      await userEvent
+        .setup()
+        .click(await screen.findByRole("option", { name: /^Licence renewal/ }));
+      expect(await screen.findByRole("heading", { name: "Acme GmbH" })).toBeDefined();
+      expect(router.state.location.pathname).toBe(`/companies/${COMPANY.id}`);
+      expect(router.state.location.search).toEqual({ deal: RENEWAL });
+    });
+
+    it("shows a Contract by its kind and start date, with its Company, an ended one marked Ended", async () => {
+      renderAt("/");
+      await typed("fair");
+      const contracts = await screen.findByRole("group", { name: "Contracts" });
+      expect(within(contracts).getByRole("option").textContent).toBe(
+        "Partnership Contract from 1 Feb 2026 Acme GmbH Ended",
+      );
+    });
+
+    it("opens a Contract on its Company's page with the Contract open", async () => {
+      const router = renderAt("/");
+      await typed("fair");
+      await userEvent
+        .setup()
+        .click(await screen.findByRole("option", { name: /^Partnership Contract/ }));
+      expect(await screen.findByRole("heading", { name: "Acme GmbH" })).toBeDefined();
+      expect(router.state.location.pathname).toBe(`/companies/${COMPANY.id}`);
+      expect(router.state.location.search).toEqual({ contract: FAIR });
+    });
+
+    it("links Deals and Contracts on the results page to their Company's page", async () => {
+      renderAt("/search?q=fair&type=contract");
+      const contract = await screen.findByRole("link", { name: /^Partnership Contract/ });
+      expect(contract.textContent).toBe("Partnership Contract from 1 Feb 2026Acme GmbHEnded");
+      expect(contract.getAttribute("href")).toBe(`/companies/${COMPANY.id}?contract=${FAIR}`);
+      await userEvent.setup().click(screen.getByRole("tab", { name: /^Deals/ }));
+      const deal = await screen.findByRole("link", { name: /^Licence renewal/ });
+      expect(deal.getAttribute("href")).toBe(`/companies/${COMPANY.id}?deal=${RENEWAL}`);
+    });
+  });
+
   describe("shortcuts", () => {
     const STAGES = [
       { id: "88888888-8888-4888-8888-888888888881", name: "Qualified", position: 1 },
