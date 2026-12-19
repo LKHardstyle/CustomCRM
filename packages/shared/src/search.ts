@@ -5,14 +5,14 @@ import { idSchema, relationshipSchema } from "./contacts.ts";
  * The kinds of record Search finds (#64, ADR 0008), in the fixed order the dropdown groups them.
  * A new kind is added here, in its place in that order.
  */
-export const SEARCH_KINDS = ["company", "contact_person", "product", "supply", "user"] as const;
+export const SEARCH_KINDS = ["company", "contact-person", "product", "supply", "user"] as const;
 export const searchKindSchema = z.enum(SEARCH_KINDS);
 export type SearchKind = z.infer<typeof searchKindSchema>;
 
 /** What the dropdown calls each kind's group. */
 export const searchKindLabels: Record<SearchKind, string> = {
   company: "Companies",
-  contact_person: "Contact persons",
+  "contact-person": "Contact persons",
   product: "Products",
   supply: "Supplies",
   user: "Users",
@@ -104,7 +104,7 @@ export const companySearchResultSchema = z.object({
 
 /** A Contact person: titled "First Last", with the Company they work at. */
 export const contactPersonSearchResultSchema = z.object({
-  kind: z.literal("contact_person"),
+  kind: z.literal("contact-person"),
   ...searchResultFields,
   company: searchCompanySchema,
 });

@@ -80,7 +80,7 @@ describe.runIf(url)("Search for Contact persons", () => {
 
   async function personResults(q: string): Promise<SearchResult[]> {
     const { groups } = await search(q);
-    return groups.find((group) => group.kind === "contact_person")?.results ?? [];
+    return groups.find((group) => group.kind === "contact-person")?.results ?? [];
   }
 
   /** The titles of the Contact persons a query finds, in the order the dropdown shows them. */
@@ -92,13 +92,13 @@ describe.runIf(url)("Search for Contact persons", () => {
     await createCompany("Peter's Pies");
     const peter = await createPerson("Peter", "Gibbons");
     const { groups } = await search("peter");
-    expect(groups.map((group) => group.kind)).toEqual(["company", "contact_person"]);
+    expect(groups.map((group) => group.kind)).toEqual(["company", "contact-person"]);
     expect(groups[1]).toEqual({
-      kind: "contact_person",
+      kind: "contact-person",
       total: 1,
       results: [
         {
-          kind: "contact_person",
+          kind: "contact-person",
           id: peter.id,
           title: "Peter Gibbons",
           company: { id: initech.id, name: "Initech" },

@@ -43,7 +43,7 @@ export function foldedQuery(q: string): RawBuilder<unknown> {
  * that is no phone number makes a null `tsquery`, which matches nothing: `and` would not stop an
  * empty one from being parsed, which is an error.
  */
-const PHONE_KINDS: readonly SearchKind[] = ["contact_person"];
+const PHONE_KINDS: readonly SearchKind[] = ["contact-person"];
 const phoneMatches = sql<boolean>`coalesce(
   s.kind in (${sql.join(PHONE_KINDS)})
     and s.words @@ (quote_literal(nullif(q.phone, '')) || ':*')::tsquery,
@@ -200,7 +200,7 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
       state: row.archived_at === null ? null : "archived",
     }));
   },
-  contact_person: async (db, ids) => {
+  "contact-person": async (db, ids) => {
     const rows = await db
       .selectFrom("contact_persons as p")
       .innerJoin("companies as c", "c.id", "p.company_id")
@@ -215,7 +215,7 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
       .where("p.id", "in", ids)
       .execute();
     return rows.map((row) => ({
-      kind: "contact_person",
+      kind: "contact-person",
       id: row.id,
       title: `${row.first_name} ${row.last_name}`,
       company: { id: row.company_id, name: row.company_name },

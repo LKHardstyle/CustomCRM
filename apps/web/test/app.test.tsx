@@ -6069,7 +6069,7 @@ describe("search results page", () => {
 
 describe("header search for Contact persons", () => {
   const person = (id: string, title: string, company: string): SearchResult => ({
-    kind: "contact_person",
+    kind: "contact-person",
     id,
     title,
     company: { id: COMPANY.id, name: company },
@@ -6086,7 +6086,7 @@ describe("header search for Contact persons", () => {
         ],
       },
       {
-        kind: "contact_person",
+        kind: "contact-person",
         total: 4,
         results: [
           person(CONTACT_PERSON.id, "Ada Lovelace", "Acme GmbH"),
@@ -6138,7 +6138,7 @@ describe("header search for Contact persons", () => {
       total: 1,
       kinds: [
         { kind: "company", total: 0 },
-        { kind: "contact_person", total: 1 },
+        { kind: "contact-person", total: 1 },
         { kind: "user", total: 0 },
       ],
     };
@@ -6147,7 +6147,7 @@ describe("header search for Contact persons", () => {
       [`GET /api/contact-persons/${CONTACT_PERSON.id}`]: () => Response.json(CONTACT_PERSON),
       [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
     });
-    renderAt("/search?q=ada&type=contact_person");
+    renderAt("/search?q=ada&type=contact-person");
     const panel = await screen.findByRole("tabpanel", { name: "Contact persons 1" });
     const link = await within(panel).findByRole("link", { name: /^Ada Lovelace/ });
     expect(link.textContent).toBe("Ada LovelaceAcme GmbH");

@@ -191,7 +191,7 @@ describe.runIf(url)("Search for Products and Supplies", () => {
       expect(first.total).toBe(3);
       expect(first.kinds).toEqual([
         { kind: "company", total: 0 },
-        { kind: "contact_person", total: 0 },
+        { kind: "contact-person", total: 0 },
         { kind: "product", total: 1 },
         { kind: "supply", total: 3 },
         { kind: "user", total: 0 },

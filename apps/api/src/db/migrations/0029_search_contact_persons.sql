@@ -14,7 +14,7 @@ create function search_put_contact_person(p contact_persons) returns void
   language sql volatile
   begin atomic
     select search_put(
-      'contact_person',
+      'contact-person',
       p.id,
       p.company_id,
       p.first_name || ' ' || p.last_name,
@@ -29,7 +29,7 @@ create function search_contact_persons_trigger() returns trigger
   as $$
   begin
     if tg_op = 'DELETE' then
-      delete from search_entries where kind = 'contact_person' and record_id = old.id;
+      delete from search_entries where kind = 'contact-person' and record_id = old.id;
       return old;
     end if;
     perform search_put_contact_person(new);

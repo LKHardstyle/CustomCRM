@@ -177,12 +177,12 @@ describe.runIf(url)("Search", () => {
       const page = await searchPage({ q: "initech", type: "company" });
       expect(page.kinds).toEqual([
         { kind: "company", total: 2 },
-        { kind: "contact_person", total: 1 },
+        { kind: "contact-person", total: 1 },
         { kind: "product", total: 0 },
         { kind: "supply", total: 0 },
         { kind: "user", total: 1 },
       ]);
-      const people = await searchPage({ q: "initech", type: "contact_person" });
+      const people = await searchPage({ q: "initech", type: "contact-person" });
       expect(people.items.map((r) => r.title)).toEqual(["Ina Initech"]);
       const users = await searchPage({ q: "initech", type: "user" });
       expect(users.items.map((r) => r.title)).toEqual(["Bill Initech"]);
@@ -194,7 +194,7 @@ describe.runIf(url)("Search", () => {
         total: 0,
         kinds: [
           { kind: "company", total: 0 },
-          { kind: "contact_person", total: 0 },
+          { kind: "contact-person", total: 0 },
           { kind: "product", total: 0 },
           { kind: "supply", total: 0 },
           { kind: "user", total: 0 },
@@ -213,7 +213,7 @@ describe.runIf(url)("Search", () => {
       expect(page.items.map((r) => r.title)).toEqual(["Initech Systems"]);
       expect(page.kinds).toEqual([
         { kind: "company", total: 1 },
-        { kind: "contact_person", total: 0 },
+        { kind: "contact-person", total: 0 },
         { kind: "product", total: 0 },
         { kind: "supply", total: 0 },
         { kind: "user", total: 0 },

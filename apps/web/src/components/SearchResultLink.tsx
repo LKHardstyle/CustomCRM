@@ -12,7 +12,7 @@ function resultLocation(result: SearchResult, isAdmin: boolean) {
   switch (result.kind) {
     case "company":
       return linkOptions({ to: "/companies/$companyId", params: { companyId: result.id } });
-    case "contact_person":
+    case "contact-person":
       return linkOptions({
         to: "/contact-persons/$contactPersonId",
         params: { contactPersonId: result.id },

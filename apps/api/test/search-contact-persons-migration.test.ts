@@ -61,11 +61,11 @@ describe.runIf(url)("Search for Contact persons created before #97", () => {
       });
       expect(searchDropdownSchema.parse(res.json()).groups, q).toEqual([
         {
-          kind: "contact_person",
+          kind: "contact-person",
           total: 1,
           results: [
             {
-              kind: "contact_person",
+              kind: "contact-person",
               id: PETER,
               title: "Peter Gibbons",
               company: { id: INITECH, name: "Initech" },
