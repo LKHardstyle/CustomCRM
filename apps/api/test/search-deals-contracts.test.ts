@@ -1,5 +1,6 @@
 import {
   searchDropdownSchema,
+  searchPageSchema,
   supplySchema,
   type Supply,
   type Deal,
@@ -267,5 +268,34 @@ describe.runIf(url)("Search for Deals and Contracts", () => {
       await ok(`/companies/${globex.id}/restore`, { version: 2 });
       expect((await found("contract", "trade")).map((r) => r.id)).toEqual([partnership.id]);
     });
+  });
+
+  it("with include archived, an Owner finds their Company's archived Deals and Contracts, marked Archived and last", async () => {
+    const globex = await ownedCompany("Globex");
+    const support = await product("Support", 100);
+    const gone = await deal(globex.id, "Licence old", [support.id]);
+    await deal(globex.id, "Licence new", [support.id]);
+    const partnership = await entered(globex.id, {
+      kind: "partnership",
+      startDate: "2026-02-01",
+      about: "Licence partnership",
+      accomplishes: "More visitors",
+    });
+    await ok(`/deals/${gone.id}/archive`, { version: 1 }, 204);
+    await ok(`/contracts/${partnership.id}/archive`, { version: 1 }, 204);
+
+    async function page(type: string) {
+      const params = new URLSearchParams({ q: "licence", type, includeArchived: "true" });
+      const res = await t.call("GET", `/search?${params.toString()}`);
+      expect(res.statusCode).toBe(200);
+      return searchPageSchema.parse(res.json());
+    }
+    expect((await page("deal")).items.map((r) => [r.title, r.state])).toEqual([
+      ["Licence new", null],
+      ["Licence old", "archived"],
+    ]);
+    expect((await page("contract")).items.map((r) => [r.id, r.state])).toEqual([
+      [partnership.id, "archived"],
+    ]);
   });
 });
