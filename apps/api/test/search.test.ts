@@ -240,6 +240,75 @@ describe.runIf(url)("Search", () => {
     });
   });
 
+  describe("include archived", () => {
+    /** The results page's titles and state markers for `q`, archived records included. */
+    async function withArchived(q: string, type = "company"): Promise<SearchPage> {
+      const params = new URLSearchParams({ q, type, includeArchived: "true" });
+      const res = await call("GET", `/search?${params.toString()}`);
+      expect(res.statusCode).toBe(200);
+      return searchPageSchema.parse(res.json());
+    }
+
+    const shown = (page: SearchPage) => page.items.map((r) => [r.title, r.state]);
+
+    async function archive(company: Company): Promise<void> {
+      const res = await call("POST", `/companies/${company.id}/archive`, {
+        version: company.version,
+      });
+      expect(res.statusCode).toBe(204);
+    }
+
+    it("gives an Admin every matching archived Company, marked Archived and ranked last", async () => {
+      await archive(await createCompany("Initech"));
+      await archive(await createCompany("Initech Systems"));
+      await createCompany("Initeck Corp");
+      await createCompany("Big Initech");
+      await archive(await createCompany("Globex"));
+
+      const page = await withArchived("initech");
+      expect(shown(page)).toEqual([
+        ["Big Initech", null],
+        ["Initeck Corp", null],
+        ["Initech", "archived"],
+        ["Initech Systems", "archived"],
+      ]);
+      expect(page.total).toBe(4);
+      expect(page.kinds).toEqual([
+        { kind: "company", total: 4 },
+        { kind: "user", total: 0 },
+      ]);
+    });
+
+    it("pages through archived results after the active ones", async () => {
+      await archive(await createCompany("Initech"));
+      await createCompany("Big Initech");
+      await createCompany("Initech Systems");
+      const params = new URLSearchParams({
+        q: "initech",
+        type: "company",
+        includeArchived: "true",
+        limit: "1",
+        offset: "2",
+      });
+      const res = await call("GET", `/search?${params.toString()}`);
+      const page = searchPageSchema.parse(res.json());
+      expect(shown(page)).toEqual([["Initech", "archived"]]);
+      expect(page.total).toBe(3);
+    });
+
+    it("leaves archived records out when includeArchived is false, and always in the dropdown", async () => {
+      await archive(await createCompany("Initech"));
+      const params = new URLSearchParams({
+        q: "initech",
+        type: "company",
+        includeArchived: "false",
+      });
+      const res = await call("GET", `/search?${params.toString()}`);
+      expect(searchPageSchema.parse(res.json()).total).toBe(0);
+      expect(await search("initech")).toEqual({ groups: [] });
+    });
+  });
+
   describe("staying current", () => {
     it("finds a renamed Company by its new name only", async () => {
       const company = await createCompany("Initech");
