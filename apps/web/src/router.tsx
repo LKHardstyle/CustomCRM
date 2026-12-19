@@ -1,10 +1,17 @@
-import { idSchema, searchKindSchema, type SearchKind } from "@customcrm/shared";
+import {
+  idSchema,
+  relationshipFilterSchema,
+  searchKindSchema,
+  type RelationshipFilterValue,
+  type SearchKind,
+} from "@customcrm/shared";
 import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
   Link,
   Outlet,
+  useNavigate,
 } from "@tanstack/react-router";
 import { SignedInLayout } from "./components/SignedInLayout.tsx";
 import { AdminSettingsPage } from "./pages/AdminSettingsPage.tsx";
@@ -17,6 +24,7 @@ import { FollowUpsPage } from "./pages/FollowUpsPage.tsx";
 import { InteractionsPage } from "./pages/InteractionsPage.tsx";
 import { NoAccessPage } from "./pages/NoAccessPage.tsx";
 import { PipelinePage } from "./pages/PipelinePage.tsx";
+import { ProductPage } from "./pages/ProductPage.tsx";
 import { SearchPage } from "./pages/SearchPage.tsx";
 import { SignedOutPage } from "./pages/SignedOutPage.tsx";
 import { SignInFailedPage } from "./pages/SignInFailedPage.tsx";
@@ -59,10 +67,41 @@ const signedInRoute = createRoute({
   },
 });
 
+/**
+ * The Relationships the Companies list is filtered to, as a Relationship shortcut opens it (#103).
+ * One value or several; any that isn't one is left out.
+ */
+function relationshipSearch(search: Record<string, unknown>): {
+  relationship?: RelationshipFilterValue[];
+} {
+  const raw = search["relationship"];
+  const relationship = (Array.isArray(raw) ? raw : [raw]).flatMap((value) => {
+    const parsed = relationshipFilterSchema.safeParse(value);
+    return parsed.success ? [parsed.data] : [];
+  });
+  return relationship.length === 0 ? {} : { relationship };
+}
+
 const companiesRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/",
-  component: CompaniesPage,
+  validateSearch: relationshipSearch,
+  component: function CompaniesRouteComponent() {
+    const { relationship = [] } = companiesRoute.useSearch();
+    const navigate = useNavigate();
+    return (
+      <CompaniesPage
+        relationship={relationship}
+        onRelationshipChange={(value) => {
+          void navigate({
+            to: "/",
+            search: value.length === 0 ? {} : { relationship: value },
+            replace: true,
+          });
+        }}
+      />
+    );
+  },
 });
 
 /**
@@ -171,11 +210,21 @@ const archivedRoute = createRoute({
   },
 });
 
-/** The pipeline: open Deals by Stage, and won and lost ones. */
+/** The Stage the pipeline is filtered to, as a Stage shortcut opens it (#103). */
+function stageSearch(search: Record<string, unknown>): { stage?: string } {
+  const stage = idSchema.safeParse(search["stage"]);
+  return stage.success ? { stage: stage.data } : {};
+}
+
+/** The pipeline: open Deals by Stage, and won and lost ones; with `stage`, one Stage's. */
 const pipelineRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/pipeline",
-  component: PipelinePage,
+  validateSearch: stageSearch,
+  component: function PipelineRouteComponent() {
+    const { stage } = pipelineRoute.useSearch();
+    return <PipelinePage stageId={stage} />;
+  },
 });
 
 /**
@@ -213,6 +262,20 @@ const adminRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/admin",
   component: AdminSettingsPage,
+});
+
+/** A Product, read-only: as a Member opens it from Search. Admins keep it in Admin settings. */
+const productRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/products/$productId",
+  params: {
+    parse: (raw) => ({ productId: idSchema.parse(raw.productId) }),
+    stringify: (params) => ({ productId: params.productId }),
+  },
+  component: function ProductRouteComponent() {
+    const { productId } = productRoute.useParams();
+    return <ProductPage key={productId} productId={productId} />;
+  },
 });
 
 /** A Supply: what the Team buys of it from each Supplier, and its History. */
@@ -272,6 +335,7 @@ const routeTree = rootRoute.addChildren([
     pipelineRoute,
     archivedRoute,
     adminRoute,
+    productRoute,
     supplyRoute,
     searchRoute,
   ]),

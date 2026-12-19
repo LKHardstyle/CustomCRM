@@ -1,13 +1,10 @@
 import {
   SEARCH_DROPDOWN_LIMIT,
   SEARCH_KINDS,
-  SEARCH_PAGE_LIMIT,
   type SearchDropdown,
   type SearchGroup,
   type SearchKind,
   type SearchPage,
-  type SearchQueryData,
-  type SearchResponse,
   type SearchResult,
 } from "@customcrm/shared";
 import { sql, type RawBuilder } from "kysely";
@@ -26,7 +23,7 @@ import type { Db } from "../db/database.ts";
 const TYPO_MIN_LENGTH = 4;
 
 /** The query, folded, and its words. One row; every match condition reads it. */
-function foldedQuery(q: string): RawBuilder<unknown> {
+export function foldedQuery(q: string): RawBuilder<unknown> {
   return sql`
     select
       search_fold(${q}) as folded,
@@ -57,19 +54,26 @@ function wordMatches(word: RawBuilder<unknown>): RawBuilder<boolean> {
  * Every query word matches. The first word is also checked on its own: the same condition, but one
  * Postgres answers from the search table's two GIN indexes before checking every word row by row.
  */
-const matches = sql<boolean>`cardinality(q.words) > 0
+export const matches = sql<boolean>`cardinality(q.words) > 0
   and ${wordMatches(sql`q.words[1]`)}
   and not exists (
     select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`)}
   )`;
 
 /**
- * How well a match matches, best first: 1 its name is the query, 2 its name starts with the query,
- * 3 every query word starts a word of its name, 4 the other text matches too, 5 only by typo.
+ * A record's names: a record with several (a Supply) keeps them in its name text apart, joined by
+ * the unit separator U+001F (`search_names` in the migrations). Most records have one.
  */
-const tier = sql<number>`case
-  when s.name_text = q.folded then 1
-  when starts_with(s.name_text, q.folded) then 2
+const names = sql`string_to_array(s.name_text, chr(31))`;
+
+/**
+ * How well a match matches, best first: 1 a name of it is the query, 2 a name of it starts with
+ * the query, 3 every query word starts a word of its names, 4 the other text matches too, 5 only
+ * by typo.
+ */
+export const tier = sql<number>`case
+  when q.folded = any(${names}) then 1
+  when exists (select 1 from unnest(${names}) as name where starts_with(name, q.folded)) then 2
   when ${everyWordStarts(sql`search_words(s.name_text)`)} then 3
   when ${everyWordStarts(sql`s.words`)} then 4
   else 5
@@ -215,6 +219,35 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
       state: row.archived_at === null ? null : "archived",
     }));
   },
+  product: async (db, ids) => {
+    const rows = await db
+      .selectFrom("products")
+      .select(["id", "name", "retired_at"])
+      .where("id", "in", ids)
+      .execute();
+    return rows.map((row) => ({
+      kind: "product",
+      id: row.id,
+      title: row.name,
+      company: null,
+      state: row.retired_at === null ? null : "retired",
+    }));
+  },
+  supply: async (db, ids) => {
+    const rows = await db
+      .selectFrom("supply_names")
+      .select(["supply_id", "name"])
+      .where("supply_id", "in", ids)
+      .where("is_primary", "=", true)
+      .execute();
+    return rows.map((row) => ({
+      kind: "supply",
+      id: row.supply_id,
+      title: row.name,
+      company: null,
+      state: null,
+    }));
+  },
   user: async (db, ids) => {
     const rows = await db
       .selectFrom("users")
@@ -231,8 +264,11 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
   },
 };
 
-/** The dropdown: for each kind with matches, its total and its best few, in the fixed kind order. */
-export async function searchDropdown(db: Db, q: string): Promise<SearchDropdown> {
+/**
+ * The dropdown's groups: for each kind with matches, its total and its best few, in the fixed kind
+ * order. Its shortcuts come from `searchShortcuts`.
+ */
+export async function searchDropdown(db: Db, q: string): Promise<Pick<SearchDropdown, "groups">> {
   const ranked = new Map<SearchKind, Ranked[]>();
   for (const match of await bestMatches(db, q, SEARCH_DROPDOWN_LIMIT)) {
     ranked.set(match.kind, [...(ranked.get(match.kind) ?? []), match]);
@@ -281,20 +317,4 @@ export async function searchPage(
     total: totals.get(type) ?? 0,
     kinds: SEARCH_KINDS.map((kind) => ({ kind, total: totals.get(kind) ?? 0 })),
   };
-}
-
-/**
- * The dropdown without `type`; the results page with it, with `includeArchived` adding the
- * archived records the reader may see.
- */
-export function search(db: Db, query: SearchQueryData, reader: Actor): Promise<SearchResponse> {
-  return query.type === undefined
-    ? searchDropdown(db, query.q)
-    : searchPage(db, {
-        q: query.q,
-        type: query.type,
-        limit: query.limit ?? SEARCH_PAGE_LIMIT,
-        offset: query.offset ?? 0,
-        ...(query.includeArchived === true ? { archivedFor: reader } : {}),
-      });
 }

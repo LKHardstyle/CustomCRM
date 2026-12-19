@@ -2,7 +2,7 @@
 
 **Search** finds records from one box in the app header, wherever the User is. The design is ADR 0008: one search table with a row per searchable record, holding its text already folded, kept current by triggers on the source tables. See `GLOSSARY.md` for the terms.
 
-Search finds **Companies** and **Users**. Further kinds of record follow (#64).
+Search finds **Companies**, **Products**, **Supplies** and **Users**. Further kinds of record follow (#64). It also offers **shortcuts** to a **Stage** or a **Relationship** (#103).
 
 ## Matching
 
@@ -17,9 +17,11 @@ Search finds **Companies** and **Users**. Further kinds of record follow (#64).
   | Legal name, city, VAT ID                            | word prefix only |
   | Website, without its scheme, `www.` and final slash | word prefix only |
 
+- A **Product** matches on its name, by prefix and typo. A retired one is found too, marked **Retired**.
+- A **Supply** matches on every one of its names, primary or other, each by prefix and typo; the result shows its primary name. A merged Supply has no names of its own any more: its names find the Supply it was merged into, and it is never found itself.
 - What a **User** matches on: their display name, by prefix and typo. Never their email.
 - A **Deactivated** User is found too, marked Deactivated. Being Deactivated, and becoming active again on signing in, are reflected in the next search; so is a new User's first sign-in and a changed display name.
-- An **archived** record is never found, unless "include archived" is ticked on the results page (see below). Results are always current: creating, editing, archiving and restoring a record is reflected in the next search, because the database updates the search table in the same transaction.
+- An **archived** record is never found, unless "include archived" is ticked on the results page (see below). Results are always current: creating, editing, archiving and restoring a record, renaming or retiring a Product, adding, removing and renaming a Supply's names and merging Supplies are reflected in the next search, because the database updates the search table in the same transaction.
 
 ## Ranking
 
@@ -31,18 +33,28 @@ Results come in tiers, best first:
 4. the query matches another field;
 5. the query matches only with a typo.
 
-Within a tier, records in use come before Deactivated Users, then by name, ignoring case and accents.
+For a record with several names (a Supply), tiers 1 and 2 hold when any one of its names is, or starts with, the query, and tier 3 when every query word starts a word of its names, in any of them.
+
+Within a tier, records in use come before finished ones (a retired Product, a Deactivated User), then by name, ignoring case and accents.
+
+## Shortcuts
+
+- Typing the name of a **Stage** or a **Relationship** offers a shortcut with a count: "Stage: Proposal · 12 open Deals", "Relationship: Prospect · 40 Companies". Stages and Relationships are never results, only shortcuts.
+- A shortcut matches its displayed name the same way a record's name matches: every query word starts a word of it, or, from 4 letters, is close to one with a typo. So "prop" offers Proposal, and also Prospect as a typo match, after it. Stages follow their renames, additions and order at once: they aren't in the search table, their names are folded with the query. Relationships are matched by the name the app shows for them; once the UI has a language (#94), by the name in the User's.
+- A Stage's count is its open Deals at active Companies, as the pipeline counts them; a Stage with none still offers a shortcut, with 0. A Relationship's count is its active Companies, as the Companies list's filter finds them.
+- Shortcuts come best match first, by the same tiers as records; equally good ones list Stages, in the Stages' order, before Relationships, in the app's order.
 
 ## The dropdown
 
 - The header box opens with `/` (when the User isn't typing elsewhere) or Ctrl+K. It searches 250 ms after the User stops typing, from 2 characters.
-- The dropdown shows each kind with matches as a group: its best 3 results and "See all N". It says when nothing matches.
-- The arrow keys move through the results, Enter opens the selected one (a Company opens its page; a User opens their Interactions list), and Esc closes the dropdown.
+- The dropdown shows the shortcuts first, above every group, then each kind with matches as a group: its best 3 results and "See all N". It says when nothing matches, neither a shortcut nor a record.
+- A result shows its state when it has one, such as **Retired** or **Deactivated**.
+- The arrow keys move through the shortcuts and results, Enter opens the selected one, and Esc closes the dropdown. A Company and a Supply open their pages; a User opens their Interactions list. A Product opens the Catalogue in **Admin settings** for an Admin, and for a Member a read-only **Product** page (`/products/<id>`) with its name, price and whether it is retired, read from the Products list. A Stage shortcut opens the pipeline filtered to that Stage (`/pipeline?stage=`); a Relationship shortcut opens the Companies list filtered to that Relationship.
 - "See all N" opens the results page on that kind. Enter with nothing selected opens it on the first kind with results; pressed before the dropdown has answered, the page finds that kind itself.
 
 ## The results page
 
-- `/search?q=…&type=…` shows one tab per kind with its count, and the chosen kind's matches ranked as in the dropdown, 50 at a time with "Show more". The query and the kind are in the URL, so a search can be bookmarked, shared and reloaded.
+- `/search?q=…&type=…` shows one tab per kind with its count, and the chosen kind's matches ranked as in the dropdown, 50 at a time with "Show more". The query and the kind are in the URL, so a search can be bookmarked, shared and reloaded. It shows records only, no shortcuts.
 - Each result shows its title, its Company where it has one, and its state marker (Done, Won, Lost, Ended, Retired, Deactivated or Archived), and opens where the dropdown opens it.
 
 ### Include archived
@@ -57,10 +69,10 @@ Within a tier, records in use come before Deactivated Users, then by name, ignor
 
 Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/search/routes.ts`. Searches are reads, so they write no History.
 
-| Method | Path          | Role   | Purpose                                                                                                                       |
-| ------ | ------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| GET    | `/api/search` | Member | The dropdown for `q` (2–200 characters, trimmed): each kind with matches, its total and best 3; with `type`, the results page |
+| Method | Path          | Role   | Purpose                                                                                                                                             |
+| ------ | ------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/search` | Member | The dropdown for `q` (2–200 characters, trimmed): its `shortcuts`, then each kind with matches, its total and best 3; with `type`, the results page |
 
-Without `type`, the answer is `{groups}`: each kind with matches, in the fixed kind order, with its total and best 3. With `type`, it is `{items, total, kinds}`: that kind's matches in rank order, `limit` (1–100, default 50) from `offset`, their exact total, and every kind's total in the fixed kind order, a kind without matches at 0. With `includeArchived=true` as well, the archived matches the reader may see are added after the active ones, marked `archived`, and counted in `total` and `kinds`.
+Without `type`, the answer is `{shortcuts, groups}`: the shortcuts the query matches, best first, then each kind with matches, in the fixed kind order, with its total and best 3. With `type`, it is `{items, total, kinds}`: that kind's matches in rank order, `limit` (1–100, default 50) from `offset`, their exact total, and every kind's total in the fixed kind order, a kind without matches at 0. With `includeArchived=true` as well, the archived matches the reader may see are added after the active ones, marked `archived`, and counted in `total` and `kinds`.
 
 A `q` shorter than 2 or longer than 200 characters after trimming is `400`, at `/q`; so is `limit`, `offset` or `includeArchived` without `type`, at `/limit`, `/offset` or `/includeArchived`. A query with no letters or digits finds nothing.

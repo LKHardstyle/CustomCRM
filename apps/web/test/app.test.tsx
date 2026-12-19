@@ -1,5 +1,6 @@
 import {
   PROBLEM_STATUS,
+  SEARCH_KINDS,
   problemType,
   type ArchivedCompany,
   type ArchivedContactPerson,
@@ -5432,6 +5433,7 @@ describe("header search", () => {
   });
   const INITECH = companyResult(COMPANY.id, "Initech");
   const DROPDOWN: SearchDropdown = {
+    shortcuts: [],
     groups: [
       {
         kind: "company",
@@ -5546,6 +5548,7 @@ describe("header search", () => {
       "GET /api/companies": () => Response.json({ items: [], total: 0 }),
       "GET /api/search": () =>
         Response.json({
+          shortcuts: [],
           groups: [
             {
               kind: "user",
@@ -5585,7 +5588,7 @@ describe("header search", () => {
   it("says when nothing matches", async () => {
     mockApi({
       "GET /api/companies": () => Response.json({ items: [], total: 0 }),
-      "GET /api/search": () => Response.json({ groups: [] }),
+      "GET /api/search": () => Response.json({ shortcuts: [], groups: [] }),
     });
     renderAt("/");
     const user = userEvent.setup();
@@ -5624,6 +5627,311 @@ describe("header search", () => {
     // The page picks the first kind with results itself, and puts it in the URL.
     await vi.waitFor(() => {
       expect(router.state.location.search).toEqual({ q: "ini", type: "company" });
+    });
+  });
+
+  describe("Products and Supplies", () => {
+    const LICENCE: Product = {
+      id: "77777777-7777-4777-8777-777777777771",
+      name: "Licence",
+      price: 49_900,
+      retired: false,
+      version: 1,
+    };
+    const OLD_LICENCE: Product = {
+      id: "77777777-7777-4777-8777-777777777772",
+      name: "Licence Classic",
+      price: 1_000,
+      retired: true,
+      version: 3,
+    };
+    const PAPER = {
+      id: "99999999-9999-4999-8999-999999999992",
+      name: "Printer paper",
+      otherNames: ["Licence paper"],
+      unit: "box",
+      version: 4,
+    };
+    const CATALOGUE: SearchDropdown = {
+      shortcuts: [],
+      groups: [
+        {
+          kind: "product",
+          total: 2,
+          results: [
+            { kind: "product", id: LICENCE.id, title: "Licence", company: null, state: null },
+            {
+              kind: "product",
+              id: OLD_LICENCE.id,
+              title: "Licence Classic",
+              company: null,
+              state: "retired",
+            },
+          ],
+        },
+        {
+          kind: "supply",
+          total: 1,
+          results: [
+            { kind: "supply", id: PAPER.id, title: "Printer paper", company: null, state: null },
+          ],
+        },
+      ],
+    };
+
+    function mockCatalogue(role: "admin" | "member"): void {
+      mockApi({
+        "GET /api/auth/me": () => Response.json(session({ ...ADA, role })),
+        "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+        "GET /api/search": (url) => {
+          const type = url.searchParams.get("type");
+          if (type === null) return Response.json(CATALOGUE);
+          const group = CATALOGUE.groups.find((g) => g.kind === type);
+          const page: SearchPage = {
+            items: group?.results ?? [],
+            total: group?.total ?? 0,
+            kinds: SEARCH_KINDS.map((kind) => ({
+              kind,
+              total: CATALOGUE.groups.find((g) => g.kind === kind)?.total ?? 0,
+            })),
+          };
+          return Response.json(page);
+        },
+        "GET /api/products": (url) =>
+          Response.json({
+            currency: "EUR",
+            items:
+              url.searchParams.get("includeRetired") === "true"
+                ? [LICENCE, OLD_LICENCE]
+                : [LICENCE],
+          }),
+        "GET /api/stages": () => Response.json({ items: [] }),
+        "GET /api/settings/one-time-period": () => Response.json({ months: 12 }),
+        "GET /api/supplies": () => Response.json({ items: [], total: 0 }),
+        [`GET /api/supplies/${PAPER.id}/lines`]: () =>
+          Response.json({ supply: PAPER, currency: "EUR", items: [], total: 0 }),
+        [`GET /api/supplies/${PAPER.id}/history`]: () => Response.json({ items: [], total: 0 }),
+      });
+    }
+
+    async function typed(q: string): Promise<void> {
+      const user = userEvent.setup();
+      await user.type(await searchBox(), q);
+    }
+
+    it("shows them in their groups, a retired Product marked Retired", async () => {
+      mockCatalogue("member");
+      renderAt("/");
+      await typed("lic");
+      const products = await screen.findByRole("group", { name: "Products" });
+      expect(
+        within(products)
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual(["Licence", "Licence Classic Retired"]);
+      expect(within(products).getByText("Retired")).toBeDefined();
+      const supplies = screen.getByRole("group", { name: "Supplies" });
+      expect(within(supplies).getByRole("option").textContent).toBe("Printer paper");
+      expect(within(supplies).getByText("See all 1")).toBeDefined();
+    });
+
+    it("opens a Supply's page", async () => {
+      mockCatalogue("member");
+      renderAt("/");
+      await typed("lic");
+      await userEvent.setup().click(await screen.findByRole("option", { name: "Printer paper" }));
+      expect(await screen.findByRole("heading", { name: "Printer paper" })).toBeDefined();
+    });
+
+    it("opens the Catalogue in Admin settings for an Admin's Product", async () => {
+      mockCatalogue("admin");
+      renderAt("/");
+      await typed("lic");
+      await userEvent.setup().click(await screen.findByRole("option", { name: "Licence" }));
+      expect(await screen.findByRole("heading", { name: "Admin settings" })).toBeDefined();
+      expect(screen.getByRole("region", { name: "Products" })).toBeDefined();
+    });
+
+    it("shows a Member the Product read-only: its name, price and whether it is retired", async () => {
+      mockCatalogue("member");
+      renderAt("/");
+      await typed("lic");
+      await userEvent
+        .setup()
+        .click(await screen.findByRole("option", { name: /^Licence Classic/ }));
+      expect(await screen.findByRole("heading", { name: "Licence Classic" })).toBeDefined();
+      expect(screen.getByText("€10.00")).toBeDefined();
+      expect(screen.getByText("Retired")).toBeDefined();
+      expect(screen.queryByRole("button", { name: /edit|retire/i })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Admin settings" })).toBeNull();
+
+      cleanup();
+      renderAt(`/products/${LICENCE.id}`);
+      expect(await screen.findByRole("heading", { name: "Licence" })).toBeDefined();
+      expect(screen.getByText("€499.00")).toBeDefined();
+      expect(screen.getByText("Active")).toBeDefined();
+    });
+
+    it.each([
+      ["a Member", "member", `/products/${LICENCE.id}`],
+      ["an Admin", "admin", "/admin"],
+    ] as const)(
+      "opens them from the results page as from the dropdown, for %s",
+      async (_who, role, productHref) => {
+        mockCatalogue(role);
+        renderAt("/search?q=lic&type=product");
+        const products = await screen.findByRole("tabpanel", { name: "Products 2" });
+        const licence = await within(products).findByRole("link", { name: "Licence" });
+        expect(licence.getAttribute("href")).toBe(productHref);
+        expect(
+          within(products)
+            .getAllByRole("link")
+            .map((link) => link.textContent),
+        ).toEqual(["Licence", "Licence ClassicRetired"]);
+
+        await userEvent.setup().click(screen.getByRole("tab", { name: "Supplies 1" }));
+        const supplies = await screen.findByRole("tabpanel", { name: "Supplies 1" });
+        const paper = await within(supplies).findByRole("link", { name: "Printer paper" });
+        expect(paper.getAttribute("href")).toBe(`/supplies/${PAPER.id}`);
+      },
+    );
+
+    it("tells a Member when the Product doesn't exist", async () => {
+      mockCatalogue("member");
+      renderAt("/products/77777777-7777-4777-8777-777777777779");
+      expect((await screen.findByRole("alert")).textContent).toBe("This Product doesn't exist.");
+    });
+  });
+
+  describe("shortcuts", () => {
+    const STAGES = [
+      { id: "88888888-8888-4888-8888-888888888881", name: "Qualified", position: 1 },
+      { id: "88888888-8888-4888-8888-888888888882", name: "Proposal", position: 2 },
+      { id: "88888888-8888-4888-8888-888888888883", name: "Negotiation", position: 3 },
+    ];
+    const [, PROPOSAL, NEGOTIATION] = STAGES;
+    const WITH_SHORTCUTS: SearchDropdown = {
+      ...DROPDOWN,
+      shortcuts: [
+        { kind: "stage", id: PROPOSAL?.id ?? "", name: "Proposal", count: 12 },
+        { kind: "stage", id: NEGOTIATION?.id ?? "", name: "Negotiation", count: 1 },
+        { kind: "relationship", relationship: "prospect", name: "Prospect", count: 40 },
+        { kind: "relationship", relationship: "partner", name: "Partner", count: 1 },
+      ],
+    };
+
+    beforeEach(() => {
+      mockApi({
+        "GET /api/companies": (url) =>
+          Response.json(
+            url.searchParams.get("relationship") === "prospect"
+              ? { items: [{ ...COMPANY, name: "Globex", relationships: ["prospect"] }], total: 1 }
+              : { items: [COMPANY], total: 1 },
+          ),
+        "GET /api/search": () => Response.json(WITH_SHORTCUTS),
+        "GET /api/deals": (url) => {
+          const stageId = url.searchParams.get("stageId");
+          const pipeline: DealPipeline = {
+            currency: "EUR",
+            stages: STAGES.map((stage) => ({
+              stage,
+              count: stageId === null || stageId === stage.id ? 12 : 0,
+              total: 0,
+            })),
+            items: [],
+            total: 0,
+          };
+          return Response.json(pipeline);
+        },
+      });
+    });
+
+    it("offers Stages and Relationships above every group, with their counts", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "pro");
+
+      const groups = within(await screen.findByRole("listbox")).getAllByRole("group");
+      expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
+        "Shortcuts",
+        "Companies",
+      ]);
+      expect(
+        within(groups[0] ?? document.body)
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual([
+        "Stage: Proposal · 12 open Deals",
+        "Stage: Negotiation · 1 open Deal",
+        "Relationship: Prospect · 40 Companies",
+        "Relationship: Partner · 1 Company",
+      ]);
+
+      // The arrow keys start at the first shortcut.
+      await user.keyboard("{ArrowDown}");
+      expect(
+        screen
+          .getByRole("option", { name: "Stage: Proposal · 12 open Deals" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+    });
+
+    it("says nothing matches only when there are neither shortcuts nor results", async () => {
+      mockApi({
+        "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+        "GET /api/search": () => Response.json({ ...WITH_SHORTCUTS, groups: [] }),
+      });
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "pro");
+      expect(await screen.findByRole("group", { name: "Shortcuts" })).toBeDefined();
+      expect(screen.queryByText("Nothing matches “pro”.")).toBeNull();
+    });
+
+    it("opens the pipeline filtered to a Stage", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "pro");
+      await screen.findByRole("group", { name: "Shortcuts" });
+      await user.keyboard("{ArrowDown}{Enter}");
+
+      expect(await screen.findByRole("heading", { name: "Proposal" })).toBeDefined();
+      expect(screen.queryByRole("heading", { name: "Qualified" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Won and lost" })).toBeNull();
+      const deals = calls.filter((c) => c.path === "/api/deals");
+      expect(deals.length).toBeGreaterThan(0);
+      for (const call of deals) {
+        expect(new URLSearchParams(call.search).get("stageId")).toBe(PROPOSAL?.id);
+      }
+
+      await user.click(screen.getByRole("link", { name: "Show every Stage" }));
+      expect(await screen.findByRole("heading", { name: "Qualified" })).toBeDefined();
+      expect(await screen.findByRole("heading", { name: "Won and lost" })).toBeDefined();
+    });
+
+    it("opens the Companies list filtered to a Relationship, from the list itself too", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await screen.findByRole("link", { name: COMPANY.name });
+      await user.type(await searchBox(), "pro");
+      await user.click(
+        await screen.findByRole("option", { name: "Relationship: Prospect · 40 Companies" }),
+      );
+
+      expect(await screen.findByRole("link", { name: "Globex" })).toBeDefined();
+      const filter = screen.getByRole("group", { name: "Relationship" });
+      expect(
+        within(filter).getByRole<HTMLInputElement>("checkbox", { name: "Prospect" }).checked,
+      ).toBe(true);
+      expect(
+        new URLSearchParams(calls.filter((c) => c.path === "/api/companies").at(-1)?.search).getAll(
+          "relationship",
+        ),
+      ).toEqual(["prospect"]);
+
+      // Unticking it lists every Company again.
+      await user.click(within(filter).getByRole("checkbox", { name: "Prospect" }));
+      expect(await screen.findByRole("link", { name: COMPANY.name })).toBeDefined();
     });
   });
 });

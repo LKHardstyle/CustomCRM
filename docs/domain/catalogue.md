@@ -50,7 +50,9 @@ The whole CRM uses one currency, set in the API's configuration (`CURRENCY`, an 
 
 The navigation shows **Admin settings** to Admins only. The page has a section each for Products (with **Show retired**), Stages (with **Move up**, **Move down** and **Remove**), the one-time period, and Supplies (found by any name, each with **Edit** for its name and unit, **Remove** on each other name, and **Merge into this** to pick another Supply to merge into it). A Member who opens it is told that only Admins can change these settings, and the page asks the API nothing.
 
-Every User opens a **Supply** page (`/supplies/<id>`) from a Supply's name on a supplier Contract or in the Admin settings. It shows the Supply's names and unit, what the Team buys of it from each Supplier with the price and whether the Contract is running, and the Supply's History.
+Every User opens a **Supply** page (`/supplies/<id>`) from a Supply's name on a supplier Contract, in the Admin settings or in Search. It shows the Supply's names and unit, what the Team buys of it from each Supplier with the price and whether the Contract is running, and the Supply's History.
+
+Search ([search.md](search.md)) finds Products and Supplies too. A Member opens a Product from there on a read-only **Product** page (`/products/<id>`): its name, price and whether it is retired. An Admin opens the Admin settings.
 
 ## API
 

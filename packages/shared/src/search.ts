@@ -1,17 +1,19 @@
 import { z } from "zod";
-import { idSchema } from "./contacts.ts";
+import { idSchema, relationshipSchema } from "./contacts.ts";
 
 /**
  * The kinds of record Search finds (#64, ADR 0008), in the fixed order the dropdown groups them.
  * A new kind is added here, in its place in that order.
  */
-export const SEARCH_KINDS = ["company", "user"] as const;
+export const SEARCH_KINDS = ["company", "product", "supply", "user"] as const;
 export const searchKindSchema = z.enum(SEARCH_KINDS);
 export type SearchKind = z.infer<typeof searchKindSchema>;
 
 /** What the dropdown calls each kind's group. */
 export const searchKindLabels: Record<SearchKind, string> = {
   company: "Companies",
+  product: "Products",
+  supply: "Supplies",
   user: "Users",
 };
 
@@ -106,6 +108,18 @@ export const companySearchResultSchema = z.object({
   ...searchResultFields,
 });
 
+/** A Product: marked Retired once retired. It belongs to no Company. */
+export const productSearchResultSchema = z.object({
+  kind: z.literal("product"),
+  ...searchResultFields,
+});
+
+/** A Supply, titled by its primary name, whichever of its names matched. It belongs to no Company. */
+export const supplySearchResultSchema = z.object({
+  kind: z.literal("supply"),
+  ...searchResultFields,
+});
+
 /** A User: their display name, Deactivated or not. A User belongs to no Company. */
 export const userSearchResultSchema = z.object({
   kind: z.literal("user"),
@@ -115,6 +129,8 @@ export const userSearchResultSchema = z.object({
 /** One result: each kind adds what its row in the UI needs. */
 export const searchResultSchema = z.discriminatedUnion("kind", [
   companySearchResultSchema,
+  productSearchResultSchema,
+  supplySearchResultSchema,
   userSearchResultSchema,
 ]);
 export type SearchResult = z.infer<typeof searchResultSchema>;
@@ -127,8 +143,36 @@ export const searchGroupSchema = z.object({
 });
 export type SearchGroup = z.infer<typeof searchGroupSchema>;
 
-/** The dropdown: only the kinds with matches, in the fixed kind order. */
-export const searchDropdownSchema = z.object({ groups: z.array(searchGroupSchema) });
+/**
+ * A shortcut (#103): a Stage or a Relationship whose displayed name the query matches, the same
+ * way a record's name does. Stages and Relationships are never results, only shortcuts.
+ */
+export const searchShortcutSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("stage"),
+    id: idSchema,
+    name: z.string(),
+    /** Its open Deals at active Companies, as the pipeline counts them. */
+    count: z.number().int().min(0),
+  }),
+  z.object({
+    kind: z.literal("relationship"),
+    relationship: relationshipSchema,
+    name: z.string(),
+    /** The active Companies that have it, as the Companies list's filter finds them. */
+    count: z.number().int().min(0),
+  }),
+]);
+export type SearchShortcut = z.infer<typeof searchShortcutSchema>;
+
+/**
+ * The dropdown: the shortcuts the query matches, best match first, then only the kinds with
+ * matches, in the fixed kind order.
+ */
+export const searchDropdownSchema = z.object({
+  shortcuts: z.array(searchShortcutSchema),
+  groups: z.array(searchGroupSchema),
+});
 export type SearchDropdown = z.infer<typeof searchDropdownSchema>;
 
 /** How many matches one kind has: a tab of the results page. */

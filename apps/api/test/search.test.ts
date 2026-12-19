@@ -119,7 +119,7 @@ describe.runIf(url)("Search", () => {
 
     it("shows no group when nothing matches", async () => {
       await createCompany("Initech");
-      expect(await search("globex")).toEqual({ groups: [] });
+      expect(await search("globex")).toEqual({ shortcuts: [], groups: [] });
     });
   });
 
@@ -172,6 +172,8 @@ describe.runIf(url)("Search", () => {
       const page = await searchPage({ q: "initech", type: "company" });
       expect(page.kinds).toEqual([
         { kind: "company", total: 2 },
+        { kind: "product", total: 0 },
+        { kind: "supply", total: 0 },
         { kind: "user", total: 1 },
       ]);
       const users = await searchPage({ q: "initech", type: "user" });
@@ -184,6 +186,8 @@ describe.runIf(url)("Search", () => {
         total: 0,
         kinds: [
           { kind: "company", total: 0 },
+          { kind: "product", total: 0 },
+          { kind: "supply", total: 0 },
           { kind: "user", total: 0 },
         ],
       });
@@ -200,6 +204,8 @@ describe.runIf(url)("Search", () => {
       expect(page.items.map((r) => r.title)).toEqual(["Initech Systems"]);
       expect(page.kinds).toEqual([
         { kind: "company", total: 1 },
+        { kind: "product", total: 0 },
+        { kind: "supply", total: 0 },
         { kind: "user", total: 0 },
       ]);
     });
@@ -273,10 +279,8 @@ describe.runIf(url)("Search", () => {
         ["Initech Systems", "archived"],
       ]);
       expect(page.total).toBe(4);
-      expect(page.kinds).toEqual([
-        { kind: "company", total: 4 },
-        { kind: "user", total: 0 },
-      ]);
+      // The tabs count archived records too.
+      expect(page.kinds).toContainEqual({ kind: "company", total: 4 });
     });
 
     it("pages through archived results after the active ones", async () => {
@@ -305,7 +309,7 @@ describe.runIf(url)("Search", () => {
       });
       const res = await call("GET", `/search?${params.toString()}`);
       expect(searchPageSchema.parse(res.json()).total).toBe(0);
-      expect(await search("initech")).toEqual({ groups: [] });
+      expect((await search("initech")).groups).toEqual([]);
     });
 
     describe("for a Member", () => {
@@ -434,7 +438,7 @@ describe.runIf(url)("Search", () => {
 
     it("finds nothing when it has no letters or digits", async () => {
       await createCompany("Initech");
-      expect(await search("--")).toEqual({ groups: [] });
+      expect(await search("--")).toEqual({ shortcuts: [], groups: [] });
     });
 
     it("may be used by every Member", async () => {
