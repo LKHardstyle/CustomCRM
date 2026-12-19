@@ -20,7 +20,7 @@ const FOUND = "44444444-4444-4444-8444-444444444444";
 const ARCHIVED = "55555555-5555-4555-8555-555555555555";
 const WITHOUT_SUMMARY = "66666666-6666-4666-8666-666666666666";
 
-/** Migration 0025 adds Interactions to Search (#98): those logged before it are found after it. */
+/** Migration 0028 adds Interactions to Search (#98): those logged before it are found after it. */
 describe.runIf(url)("Search for Interactions logged before #98", () => {
   let app: FastifyInstance;
   let db: Db;
@@ -29,10 +29,10 @@ describe.runIf(url)("Search for Interactions logged before #98", () => {
   beforeAll(async () => {
     ({ db, cleanup } = await createEmptySchema(url ?? ""));
 
-    // The database as it was before Interactions could be searched: migrations up to 0024.
+    // The database as it was before Interactions could be searched: migrations up to 0027.
     const before = await mkdtemp(join(tmpdir(), "migrations-"));
     for (const name of await readdir(MIGRATIONS_DIR)) {
-      if (name < "0025") await copyFile(join(MIGRATIONS_DIR, name), join(before, name));
+      if (name < "0028") await copyFile(join(MIGRATIONS_DIR, name), join(before, name));
     }
     await migrate(db, before);
     await rm(before, { recursive: true });

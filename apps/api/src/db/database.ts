@@ -331,7 +331,7 @@ export interface SearchEntriesTable {
   archived: ColumnType<boolean, never, never>;
   finished: ColumnType<boolean, never, never>;
   words: ColumnType<string, never, never>;
-  /** 0025_search_interactions.sql: an Interaction's sort key; null for every other kind. */
+  /** 0028_search_interactions.sql: an Interaction's sort key; null for every other kind. */
   happened_at: ColumnType<Date | null, never, never>;
 }
 
