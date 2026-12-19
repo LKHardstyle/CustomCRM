@@ -4,9 +4,12 @@ import {
   searchDropdownSchema,
   searchPageSchema,
   type Company,
+  type ContactPerson,
+  type Interaction,
   type SearchDropdown,
   type SearchPage,
 } from "@customcrm/shared";
+import { sql } from "kysely";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/db/database.ts";
@@ -54,6 +57,35 @@ describe.runIf(url)("Search", () => {
     const res = await call("POST", "/companies", { name, ...body });
     expect(res.statusCode).toBe(201);
     return res.json<Company>();
+  }
+
+  async function createPerson(
+    company: Company,
+    firstName: string,
+    lastName: string,
+  ): Promise<ContactPerson> {
+    const res = await call("POST", `/companies/${company.id}/contact-persons`, {
+      firstName,
+      lastName,
+    });
+    expect(res.statusCode).toBe(201);
+    return res.json<ContactPerson>();
+  }
+
+  /** Archives a Contact person on their own, their Company staying active. */
+  async function archivePerson(person: ContactPerson): Promise<void> {
+    const res = await call("POST", `/contact-persons/${person.id}/archive`, {
+      version: person.version,
+    });
+    expect(res.statusCode).toBe(204);
+  }
+
+  /** A record's search row as stored, with its physical place and the transaction that wrote it. */
+  async function searchRow(recordId: string): Promise<unknown> {
+    const { rows } = await sql`
+      select ctid::text, xmin::text, s.* from search_entries s where record_id = ${recordId}
+    `.execute(db);
+    return rows;
   }
 
   async function search(q: string): Promise<SearchDropdown> {
@@ -235,6 +267,7 @@ describe.runIf(url)("Search", () => {
     it.each([
       ["limit", { limit: "10" }],
       ["offset", { offset: "10" }],
+      ["includeArchived", { includeArchived: "true" }],
     ])("is a validation problem when %s comes without type", async (key, extra) => {
       const res = await call(
         "GET",
@@ -250,6 +283,11 @@ describe.runIf(url)("Search", () => {
       ["an unknown type", { type: "spaceship" }, "/type"],
       ["a limit over 100", { type: "company", limit: "101" }, "/limit"],
       ["a negative offset", { type: "company", offset: "-1" }, "/offset"],
+      [
+        "includeArchived other than true or false",
+        { type: "company", includeArchived: "yes" },
+        "/includeArchived",
+      ],
     ])("is a validation problem for %s", async (_, extra, path) => {
       const res = await call(
         "GET",
@@ -259,6 +297,194 @@ describe.runIf(url)("Search", () => {
       const problem = problemSchema.parse(res.json());
       if (!isProblem(problem, "invalid-request")) throw new Error(`Got ${problem.type}`);
       expect(problem.errors.map((e) => e.path)).toEqual([path]);
+    });
+  });
+
+  describe("include archived", () => {
+    /** The results page's titles and state markers for `q`, archived records included. */
+    async function withArchived(q: string, type = "company"): Promise<SearchPage> {
+      const params = new URLSearchParams({ q, type, includeArchived: "true" });
+      const res = await call("GET", `/search?${params.toString()}`);
+      expect(res.statusCode).toBe(200);
+      return searchPageSchema.parse(res.json());
+    }
+
+    const shown = (page: SearchPage) => page.items.map((r) => [r.title, r.state]);
+
+    async function archive(company: Company): Promise<void> {
+      const res = await call("POST", `/companies/${company.id}/archive`, {
+        version: company.version,
+      });
+      expect(res.statusCode).toBe(204);
+    }
+
+    it("gives an Admin every matching archived Company, marked Archived and ranked last", async () => {
+      await archive(await createCompany("Initech"));
+      await archive(await createCompany("Initech Systems"));
+      await createCompany("Initeck Corp");
+      await createCompany("Big Initech");
+      await archive(await createCompany("Globex"));
+
+      const page = await withArchived("initech");
+      expect(shown(page)).toEqual([
+        ["Big Initech", null],
+        ["Initeck Corp", null],
+        ["Initech", "archived"],
+        ["Initech Systems", "archived"],
+      ]);
+      expect(page.total).toBe(4);
+      // The tabs count archived records too.
+      expect(page.kinds).toContainEqual({ kind: "company", total: 4 });
+    });
+
+    it("pages through archived results after the active ones", async () => {
+      await archive(await createCompany("Initech"));
+      await createCompany("Big Initech");
+      await createCompany("Initech Systems");
+      const params = new URLSearchParams({
+        q: "initech",
+        type: "company",
+        includeArchived: "true",
+        limit: "1",
+        offset: "2",
+      });
+      const res = await call("GET", `/search?${params.toString()}`);
+      const page = searchPageSchema.parse(res.json());
+      expect(shown(page)).toEqual([["Initech", "archived"]]);
+      expect(page.total).toBe(3);
+    });
+
+    it("leaves archived records out when includeArchived is false, and always in the dropdown", async () => {
+      await archive(await createCompany("Initech"));
+      const params = new URLSearchParams({
+        q: "initech",
+        type: "company",
+        includeArchived: "false",
+      });
+      const res = await call("GET", `/search?${params.toString()}`);
+      expect(searchPageSchema.parse(res.json()).total).toBe(0);
+      expect((await search("initech")).groups).toEqual([]);
+    });
+
+    describe("for a Member", () => {
+      const BEN = {
+        entraObjectId: "6f1c2c1e-0000-4000-8000-0000000000b1",
+        displayName: "Ben Member",
+        email: "ben@example.com",
+        role: "member",
+      } as const;
+      let admin: Record<string, string>;
+      let ben: Record<string, string>;
+      let benId: string;
+
+      beforeEach(async () => {
+        admin = cookies;
+        ben = await signIn(app, BEN);
+        const me = await app.inject({ method: "GET", url: "/api/auth/me", cookies: ben });
+        benId = me.json<{ user: { id: string } }>().user.id;
+      });
+
+      /** What Ben finds of a kind with archived records included. */
+      async function benFinds(q: string, type = "company"): Promise<(string | null)[][]> {
+        cookies = ben;
+        try {
+          return shown(await withArchived(q, type));
+        } finally {
+          cookies = admin;
+        }
+      }
+
+      async function setOwners(company: Company, ownerIds: string[]): Promise<Company> {
+        const res = await call("PATCH", `/companies/${company.id}`, {
+          ownerIds,
+          version: company.version,
+        });
+        expect(res.statusCode).toBe(200);
+        return res.json<Company>();
+      }
+
+      async function restore(company: Company): Promise<Company> {
+        const res = await call("POST", `/companies/${company.id}/restore`, {
+          version: company.version + 1,
+        });
+        expect(res.statusCode).toBe(200);
+        return res.json<Company>();
+      }
+
+      it("gives a Member the archived Companies they Own, and no others", async () => {
+        await archive(await createCompany("Initech Owned", { ownerIds: [benId] }));
+        await archive(await createCompany("Initech Other"));
+        await createCompany("Initech Active");
+        expect(await benFinds("initech")).toEqual([
+          ["Initech Active", null],
+          ["Initech Owned", "archived"],
+        ]);
+      });
+
+      it("gives a Member who Owns no Company no archived records", async () => {
+        await archive(await createCompany("Initech"));
+        expect(await benFinds("initech")).toEqual([]);
+      });
+
+      it("follows Ownership as it is now: gained, then lost", async () => {
+        const company = await createCompany("Initech");
+        await archive(company);
+        expect(await benFinds("initech")).toEqual([]);
+
+        const owned = await setOwners(await restore(company), [benId]);
+        await archive(owned);
+        expect(await benFinds("initech")).toEqual([["Initech", "archived"]]);
+
+        const notOwned = await setOwners(await restore(owned), []);
+        await archive(notOwned);
+        expect(await benFinds("initech")).toEqual([]);
+      });
+
+      it("follows the Ownership of an active Company for a Contact person archived on their own, leaving the search row alone", async () => {
+        const company = await createCompany("Initech", { ownerIds: [benId] });
+        const peter = await createPerson(company, "Peter", "Gibbons");
+        await archivePerson(peter);
+        const before = await searchRow(peter.id);
+        expect(before).toHaveLength(1);
+        expect(await benFinds("gibbons", "contact-person")).toEqual([
+          ["Peter Gibbons", "archived"],
+        ]);
+
+        await setOwners(company, []);
+        expect(await benFinds("gibbons", "contact-person")).toEqual([]);
+        // Who Owns the Company is read when searching, never written to the search table.
+        expect(await searchRow(peter.id)).toEqual(before);
+      });
+    });
+
+    it("gives an Admin an archived Contact person and an archived Interaction, marked Archived", async () => {
+      const company = await createCompany("Initech");
+      const peter = await createPerson(company, "Peter", "Gibbons");
+      const me = await app.inject({ method: "GET", url: "/api/auth/me", cookies });
+      const adminId = me.json<{ user: { id: string } }>().user.id;
+      const logged = await call("POST", `/companies/${company.id}/interactions`, {
+        contactPersonIds: [peter.id],
+        userIds: [adminId],
+        kind: "call",
+        direction: "outgoing",
+        outcome: "reached",
+        happenedAt: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+        summary: "Gibbons asked for a quote.",
+      });
+      expect(logged.statusCode).toBe(201);
+      const interaction = logged.json<Interaction>();
+      const archivedInteraction = await call("POST", `/interactions/${interaction.id}/archive`, {
+        version: interaction.version,
+      });
+      expect(archivedInteraction.statusCode).toBe(204);
+      await archivePerson(peter);
+
+      expect(shown(await withArchived("gibbons", "contact-person"))).toEqual([
+        ["Peter Gibbons", "archived"],
+      ]);
+      expect(shown(await withArchived("gibbons", "interaction"))).toEqual([
+        ["Gibbons asked for a quote.", "archived"],
+      ]);
     });
   });
 

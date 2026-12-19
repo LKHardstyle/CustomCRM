@@ -197,11 +197,27 @@ function returnToSearch(search: Record<string, unknown>): { returnTo?: string } 
   return typeof search["returnTo"] === "string" ? { returnTo: search["returnTo"] } : {};
 }
 
+/**
+ * Where the Archived view opens: on the tab of a `kind` of record, its search box (where the tab
+ * has one) holding `search`. An archived search result opens it so.
+ */
+function archivedSearch(search: Record<string, unknown>): { kind?: SearchKind; search?: string } {
+  const kind = searchKindSchema.safeParse(search["kind"]);
+  return {
+    ...(kind.success ? { kind: kind.data } : {}),
+    ...(typeof search["search"] === "string" ? { search: search["search"] } : {}),
+  };
+}
+
 /** The Archived view, for Admins and Owners: archived records, their History, and restoring them. */
 const archivedRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/archived",
-  component: ArchivedPage,
+  validateSearch: archivedSearch,
+  component: function ArchivedRouteComponent() {
+    const { kind, search } = archivedRoute.useSearch();
+    return <ArchivedPage key={`${kind ?? ""}:${search ?? ""}`} kind={kind} search={search} />;
+  },
 });
 
 /** The Stage the pipeline is filtered to, as a Stage shortcut opens it (#103). */
@@ -221,11 +237,23 @@ const pipelineRoute = createRoute({
   },
 });
 
-/** The search results page's query and kind; a kind it doesn't know is left out. */
-function searchPageSearch(search: Record<string, unknown>): { q: string; type?: SearchKind } {
+/**
+ * The search results page's query, kind and whether archived records are included; a kind it
+ * doesn't know is left out, and so is `includeArchived` unless it is true.
+ */
+function searchPageSearch(search: Record<string, unknown>): {
+  q: string;
+  type?: SearchKind;
+  includeArchived?: true;
+} {
   const q = typeof search["q"] === "string" ? search["q"] : "";
   const type = searchKindSchema.safeParse(search["type"]);
-  return type.success ? { q, type: type.data } : { q };
+  const includeArchived = search["includeArchived"];
+  return {
+    q,
+    ...(type.success ? { type: type.data } : {}),
+    ...(includeArchived === true || includeArchived === "true" ? { includeArchived: true } : {}),
+  };
 }
 
 /** The search results page: every match of one kind, with a tab per kind. */
@@ -234,8 +262,8 @@ const searchRoute = createRoute({
   path: "/search",
   validateSearch: searchPageSearch,
   component: function SearchRouteComponent() {
-    const { q, type } = searchRoute.useSearch();
-    return <SearchPage q={q} type={type} />;
+    const { q, type, includeArchived } = searchRoute.useSearch();
+    return <SearchPage q={q} type={type} includeArchived={includeArchived === true} />;
   },
 });
 

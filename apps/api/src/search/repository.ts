@@ -11,6 +11,8 @@ import {
   type SearchResult,
 } from "@customcrm/shared";
 import { sql, type RawBuilder } from "kysely";
+import type { Actor } from "../auth/actor.ts";
+import { readerHasAdminPowersAt } from "../contacts/owners.ts";
 import type { Db } from "../db/database.ts";
 
 /**
@@ -181,12 +183,38 @@ interface Ranked {
 }
 
 /**
- * The query (`q`) and every record it matches (`matched`), optionally of one kind only, then each
- * match's position within its kind (`ranked`): by tier, open before finished, then Interactions
- * newest first, Follow-ups by due day, earliest first, and everything else by name. Each of
- * `happened_at` and `due_on` is null for every other kind, so neither reorders the others.
+ * The Company whose Owners may see a row once it is archived: a Company itself, or the Company the
+ * record belongs to (a Contact person's is the one they worked at). Null for kinds without one,
+ * which are never archived.
  */
-function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
+const visibilityCompany = sql<string>`case when s.kind = 'company' then s.record_id else s.company_id end`;
+
+/**
+ * Which rows count: active ones, and with `archivedFor` the archived ones that reader may see, by
+ * the Archived view's rule checked now (an Admin all of them, a Member those of the Companies they
+ * currently Own). Who Owns what is never stored in the search table.
+ */
+function shownRows(db: Db, archivedFor: Actor | undefined): RawBuilder<boolean> {
+  return archivedFor === undefined
+    ? sql<boolean>`not s.archived`
+    : sql<boolean>`(not s.archived or ${readerHasAdminPowersAt(db, archivedFor, visibilityCompany)})`;
+}
+
+/** Which matches to rank: of one kind or all, and with archived ones the reader may see or not. */
+interface Scope {
+  kind?: SearchKind;
+  archivedFor?: Actor;
+}
+
+/**
+ * The query (`q`) and every record it matches (`matched`), optionally of one kind only, then each
+ * match's position within its kind (`ranked`): active before archived, then by tier, open before
+ * finished, then Interactions newest first, Follow-ups by due day, earliest first, and everything
+ * else by name. Each of `happened_at` and `due_on` is null for every other kind, so neither
+ * reorders the others.
+ */
+function rankedMatches(db: Db, q: string, { kind, archivedFor }: Scope = {}): RawBuilder<unknown> {
+  const shown = shownRows(db, archivedFor);
   return sql`
     -- Read in several places, so inlined in each rather than materialized: its words then stay
     -- values the indexes can be searched with.
@@ -195,10 +223,10 @@ function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
       -- Records the query's words match themselves: Postgres finds those its first word matches
       -- from the search table's two GIN indexes before checking every word row by row.
       select
-        s.kind, s.record_id, s.finished, s.happened_at, s.due_on, s.name_text,
+        s.kind, s.record_id, s.archived, s.finished, s.happened_at, s.due_on, s.name_text,
         ${recordTier} as tier
       from search_entries s cross join q
-      where not s.archived
+      where ${shown}
         and cardinality(q.words) > 0
         and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
         and ${everyWordMatchesRecord}
@@ -206,29 +234,30 @@ function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
       union
       -- Records a phone number matches: only read for a query that may be one.
       select
-        s.kind, s.record_id, s.finished, s.happened_at, s.due_on, s.name_text,
+        s.kind, s.record_id, s.archived, s.finished, s.happened_at, s.due_on, s.name_text,
         ${recordTier} as tier
       from search_entries s cross join q
-      where q.phone <> '' and not s.archived and ${phoneMatches}
+      where q.phone <> '' and ${shown} and ${phoneMatches}
         ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
       union
       -- Deals and Contracts it matches only through a line.
       select
-        s.kind, s.record_id, s.finished, s.happened_at, s.due_on, s.name_text,
+        s.kind, s.record_id, s.archived, s.finished, s.happened_at, s.due_on, s.name_text,
         ${recordTier} as tier
       from (${lineHits}) as h
       join search_entries s on s.kind = h.kind and s.record_id = h.record_id
       cross join q
-      where not s.archived and ${everyWordMatchesRecord}
+      where ${shown} and ${everyWordMatchesRecord}
         ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
     ),
     ranked as (
       select
         kind,
         record_id,
+        archived,
         row_number() over (
           partition by kind
-          order by tier, finished, happened_at desc nulls last, due_on, name_text, record_id
+          order by archived, tier, finished, happened_at desc nulls last, due_on, name_text, record_id
         ) as position,
         count(*) over (partition by kind) as total
       from matched
@@ -239,7 +268,7 @@ function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
 /** Each kind's best matches, ranked. */
 async function bestMatches(db: Db, q: string, perKind: number): Promise<Ranked[]> {
   const { rows } = await sql<Ranked>`
-    ${rankedMatches(q)}
+    ${rankedMatches(db, q)}
     select kind, record_id as id, total::int as total
     from ranked
     where position <= ${perKind}
@@ -248,39 +277,62 @@ async function bestMatches(db: Db, q: string, perKind: number): Promise<Ranked[]
   return rows;
 }
 
+/** A match to show: its id, and whether it is archived. */
+interface Match {
+  id: string;
+  archived: boolean;
+}
+
 /** One kind's matches from `offset` on, at most `limit` of them, ranked. */
 async function pageOfMatches(
   db: Db,
   q: string,
-  kind: SearchKind,
+  scope: Scope & { kind: SearchKind },
   limit: number,
   offset: number,
-): Promise<string[]> {
-  const { rows } = await sql<{ id: string }>`
-    ${rankedMatches(q, kind)}
-    select record_id as id
+): Promise<Match[]> {
+  const { rows } = await sql<Match>`
+    ${rankedMatches(db, q, scope)}
+    select record_id as id, archived
     from ranked
     where position > ${offset}
     order by position
     limit ${limit}
   `.execute(db);
-  return rows.map((row) => row.id);
+  return rows;
 }
 
 /** How many matches each kind has; a kind without any is left out. */
-async function totalsByKind(db: Db, q: string): Promise<Map<SearchKind, number>> {
+async function totalsByKind(db: Db, q: string, scope: Scope): Promise<Map<SearchKind, number>> {
   const { rows } = await sql<{ kind: SearchKind; total: number }>`
-    ${rankedMatches(q)}
+    ${rankedMatches(db, q, scope)}
     select kind, count(*)::int as total from ranked group by kind
   `.execute(db);
   return new Map(rows.map((row) => [row.kind, row.total]));
 }
 
-/** The results of one kind for these ids, in the order of the ids. */
-async function load(db: Db, kind: SearchKind, ids: string[], q: string): Promise<SearchResult[]> {
-  if (ids.length === 0) return [];
-  const results = new Map((await loaders[kind](db, ids, q)).map((r) => [r.id, r]));
-  return ids.flatMap((id) => results.get(id) ?? []);
+/**
+ * The results of one kind for these matches, in their order. An archived one is marked Archived,
+ * whatever its kind.
+ */
+async function load(
+  db: Db,
+  kind: SearchKind,
+  matches: Match[],
+  q: string,
+): Promise<SearchResult[]> {
+  if (matches.length === 0) return [];
+  const loaded = await loaders[kind](
+    db,
+    matches.map((match) => match.id),
+    q,
+  );
+  const results = new Map(loaded.map((r) => [r.id, r]));
+  return matches.flatMap(({ id, archived }) => {
+    const result = results.get(id);
+    if (result === undefined) return [];
+    return archived ? [{ ...result, state: "archived" as const }] : [result];
+  });
 }
 
 /** A Contract has no name: "Ongoing sales Contract", "One-time supplier Contract", "Partnership Contract". */
@@ -565,7 +617,7 @@ export async function searchDropdown(db: Db, q: string): Promise<Pick<SearchDrop
       results: await load(
         db,
         kind,
-        best.map((match) => match.id),
+        best.map((match) => ({ id: match.id, archived: false })),
         q,
       ),
     });
@@ -575,15 +627,28 @@ export async function searchDropdown(db: Db, q: string): Promise<Pick<SearchDrop
 
 /**
  * The results page: one page of a kind's matches, ranked as in the dropdown, its total, and every
- * kind's total for the tabs, in the fixed kind order.
+ * kind's total for the tabs, in the fixed kind order. With `archivedFor`, the archived records
+ * that reader may see count too, after every active one.
  */
 export async function searchPage(
   db: Db,
-  { q, type, limit, offset }: { q: string; type: SearchKind; limit: number; offset: number },
+  {
+    q,
+    type,
+    limit,
+    offset,
+    archivedFor,
+  }: { q: string; type: SearchKind; limit: number; offset: number; archivedFor?: Actor },
 ): Promise<SearchPage> {
-  const totals = await totalsByKind(db, q);
+  const scope: Scope = archivedFor === undefined ? {} : { archivedFor };
+  const totals = await totalsByKind(db, q, scope);
   return {
-    items: await load(db, type, await pageOfMatches(db, q, type, limit, offset), q),
+    items: await load(
+      db,
+      type,
+      await pageOfMatches(db, q, { ...scope, kind: type }, limit, offset),
+      q,
+    ),
     total: totals.get(type) ?? 0,
     kinds: SEARCH_KINDS.map((kind) => ({ kind, total: totals.get(kind) ?? 0 })),
   };

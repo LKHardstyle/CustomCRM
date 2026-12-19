@@ -6427,6 +6427,126 @@ describe("search results page", () => {
     expect(await screen.findByText("Type at least 2 characters to search.")).toBeDefined();
     expect(pageCalls()).toEqual([]);
   });
+
+  describe("include archived", () => {
+    it("is ticked into the URL and the search, and kept across tabs", async () => {
+      const router = renderAt("/search?q=ini&type=company");
+      const user = userEvent.setup();
+      const toggle = await screen.findByRole("checkbox", { name: "Include archived" });
+      expect((toggle as HTMLInputElement).checked).toBe(false);
+
+      await user.click(toggle);
+      await vi.waitFor(() => {
+        expect(router.state.location.search).toEqual({
+          q: "ini",
+          type: "company",
+          includeArchived: true,
+        });
+      });
+      expect(pageCalls()).toContainEqual({
+        q: "ini",
+        type: "company",
+        limit: "50",
+        offset: "0",
+        includeArchived: "true",
+      });
+
+      await user.click(screen.getByRole("tab", { name: "Users 1" }));
+      await vi.waitFor(() => {
+        expect(router.state.location.search).toEqual({
+          q: "ini",
+          type: "user",
+          includeArchived: true,
+        });
+      });
+
+      await user.click(screen.getByRole("checkbox", { name: "Include archived" }));
+      await vi.waitFor(() => {
+        expect(router.state.location.search).toEqual({ q: "ini", type: "user" });
+      });
+    });
+
+    it("is restored from the URL", async () => {
+      renderAt("/search?q=ini&type=company&includeArchived=true");
+      const toggle = await screen.findByRole("checkbox", { name: "Include archived" });
+      expect((toggle as HTMLInputElement).checked).toBe(true);
+      await screen.findByRole("tab", { name: "Companies 3" });
+      expect(pageCalls()).toEqual([
+        { q: "ini", type: "company", limit: "50", offset: "0", includeArchived: "true" },
+      ]);
+    });
+
+    it("is not offered to a Member who Owns no Company", async () => {
+      mockApi({
+        "GET /api/auth/me": () => Response.json(session({ ...ADA, role: "member" })),
+        "GET /api/search": () =>
+          Response.json({ items: [], total: 0, kinds: [{ kind: "company", total: 0 }] }),
+      });
+      renderAt("/search?q=ini&type=company");
+      await screen.findByText("No Companies match “ini”.");
+      expect(screen.queryByRole("checkbox", { name: "Include archived" })).toBeNull();
+    });
+
+    it("is offered to a Member who Owns a Company", async () => {
+      mockApi({
+        "GET /api/auth/me": () =>
+          Response.json(session({ ...ADA, role: "member" }, 3600, [COMPANY.id])),
+        "GET /api/search": () =>
+          Response.json({ items: [], total: 0, kinds: [{ kind: "company", total: 0 }] }),
+      });
+      renderAt("/search?q=ini&type=company");
+      expect(await screen.findByRole("checkbox", { name: "Include archived" })).toBeDefined();
+    });
+
+    it("opens an archived result in the Archived view, on its kind's tab, found by its title", async () => {
+      mockApi({
+        "GET /api/search": () =>
+          Response.json({
+            items: [result(2)],
+            total: 1,
+            kinds: [{ kind: "company", total: 1 }],
+          }),
+        "GET /api/archived/companies": () => Response.json({ items: [], total: 0 }),
+      });
+      renderAt("/search?q=ini&type=company&includeArchived=true");
+      const user = userEvent.setup();
+      const link = await screen.findByRole("link", { name: /^Initech 2/ });
+      const href = new URL(link.getAttribute("href") ?? "", "http://localhost");
+      expect(href.pathname).toBe("/archived");
+      expect(Object.fromEntries(href.searchParams)).toEqual({
+        kind: "company",
+        search: "Initech 2",
+      });
+
+      await user.click(link);
+      expect(await screen.findByRole("heading", { name: "Archived" })).toBeDefined();
+      expect(screen.getByRole("tab", { name: "Companies" }).getAttribute("aria-selected")).toBe(
+        "true",
+      );
+      const box = screen.getByRole("searchbox", { name: "Search archived companies" });
+      expect((box as HTMLInputElement).value).toBe("Initech 2");
+      await vi.waitFor(() => {
+        expect(
+          calls.some(
+            (c) =>
+              c.path === "/api/archived/companies" &&
+              new URLSearchParams(c.search).get("search") === "Initech 2",
+          ),
+        ).toBe(true);
+      });
+    });
+
+    it("never reaches the dropdown", async () => {
+      renderAt("/search?q=ini&type=company&includeArchived=true");
+      const user = userEvent.setup();
+      await screen.findByRole("tab", { name: "Companies 3" });
+      await user.type(screen.getByRole("combobox", { name: "Search" }), "glo");
+      await vi.waitFor(() => {
+        expect(pageCalls()).toContainEqual({ q: "glo" });
+      });
+      expect(pageCalls().filter((c) => c["type"] === undefined)).toEqual([{ q: "glo" }]);
+    });
+  });
 });
 
 describe("header search for Contact persons", () => {
