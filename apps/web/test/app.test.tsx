@@ -111,6 +111,8 @@ function problem(
 
 let calls: { method: string; path: string; search: string; body: unknown; headers: Headers }[];
 let leave: ReturnType<typeof vi.fn<(url: string) => void>>;
+/** The elements the app scrolled into view, in order. jsdom doesn't scroll, so this stands in. */
+let scrolled: Element[];
 
 /**
  * Unless a test says otherwise, there are no Follow-ups: every list of them is empty, and so is
@@ -161,6 +163,10 @@ function renderAt(path: string): void {
 beforeEach(() => {
   calls = [];
   leave = vi.fn<(url: string) => void>();
+  scrolled = [];
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolled.push(this);
+  };
 });
 afterEach(() => {
   cleanup();
@@ -3730,6 +3736,42 @@ describe("Follow-ups", () => {
       const item = await shown();
       expect(within(item).getByRole("button", { name: "Edit" })).toBeDefined();
       expect(within(item).queryByRole("button", { name: "Archive" })).toBeNull();
+    });
+  });
+
+  describe("shown by a link", () => {
+    it("opens the Follow-ups tab, loads pages until it is there, and scrolls to it, Done or not", async () => {
+      const others = Array.from({ length: 50 }, (_, index) =>
+        followUp({ description: `Other call ${String(index)}` }),
+      );
+      const target = followUp({
+        description: "Send the Angebot",
+        done: { by: { ...BEN, deactivated: false }, at: "2026-12-02T10:00:00.000Z" },
+      });
+      mockApi({
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/follow-ups`]: (url) =>
+          Response.json(
+            url.searchParams.get("includeDone") !== "true"
+              ? page([])
+              : url.searchParams.get("offset") === "0"
+                ? { items: others, total: 51 }
+                : { items: [target], total: 51 },
+          ),
+      });
+      renderAt(`/companies/${COMPANY.id}?followUp=${target.id}`);
+
+      expect(await screen.findByRole("tab", { name: "Follow-ups", selected: true })).toBeDefined();
+      const item = await listed("Send the Angebot");
+      expect(item.getAttribute("aria-current")).toBe("true");
+      expect((await listed("Other call 0")).getAttribute("aria-current")).toBe(null);
+      expect(screen.getByRole("checkbox", { name: "Show Done ones" })).toHaveProperty(
+        "checked",
+        true,
+      );
+      await vi.waitFor(() => {
+        expect(scrolled).toEqual([item]);
+      });
     });
   });
 });
