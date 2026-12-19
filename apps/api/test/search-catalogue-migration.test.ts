@@ -19,7 +19,7 @@ const OLD_LICENCE = "33333333-3333-4333-8333-333333333333";
 const PAPER = "44444444-4444-4444-8444-444444444444";
 const MERGED = "55555555-5555-4555-8555-555555555555";
 
-/** Migration 0025 adds Products and Supplies to Search (#100): those that exist are found. */
+/** Migration 0026 adds Products and Supplies to Search (#100): those that exist are found. */
 describe.runIf(url)("Search for Products and Supplies created before #100", () => {
   let app: FastifyInstance;
   let db: Db;
@@ -31,7 +31,7 @@ describe.runIf(url)("Search for Products and Supplies created before #100", () =
     // The database as it was before: migrations up to 0024.
     const before = await mkdtemp(join(tmpdir(), "migrations-"));
     for (const name of await readdir(MIGRATIONS_DIR)) {
-      if (name < "0025") await copyFile(join(MIGRATIONS_DIR, name), join(before, name));
+      if (name < "0026") await copyFile(join(MIGRATIONS_DIR, name), join(before, name));
     }
     await migrate(db, before);
     await rm(before, { recursive: true });
