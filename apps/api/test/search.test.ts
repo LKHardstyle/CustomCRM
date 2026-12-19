@@ -1,4 +1,5 @@
 import {
+  isProblem,
   problemSchema,
   searchDropdownSchema,
   type Company,
@@ -158,9 +159,9 @@ describe.runIf(url)("Search", () => {
     ])("is a validation problem when %s", async (_, q) => {
       const res = await call("GET", `/search?${new URLSearchParams({ q }).toString()}`);
       expect(res.statusCode).toBe(400);
-      expect(problemSchema.parse(res.json()).errors).toEqual([
-        expect.objectContaining({ path: "/q" }),
-      ]);
+      const problem = problemSchema.parse(res.json());
+      if (!isProblem(problem, "invalid-request")) throw new Error(`Got ${problem.type}`);
+      expect(problem.errors.map((e) => e.path)).toEqual(["/q"]);
     });
 
     it("is a validation problem when missing", async () => {
