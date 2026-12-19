@@ -62,7 +62,9 @@ describe.runIf(url)("Search for Users who existed before #102", () => {
       {
         kind: "user",
         total: 1,
-        results: [{ kind: "user", id: GIBBONS, title: "Peter Gibbons", company: null, state: null }],
+        results: [
+          { kind: "user", id: GIBBONS, title: "Peter Gibbons", company: null, state: null },
+        ],
       },
     ]);
     expect(await found("bolton")).toEqual([
@@ -70,7 +72,13 @@ describe.runIf(url)("Search for Users who existed before #102", () => {
         kind: "user",
         total: 1,
         results: [
-          { kind: "user", id: BOLTON, title: "Michael Bolton", company: null, state: "deactivated" },
+          {
+            kind: "user",
+            id: BOLTON,
+            title: "Michael Bolton",
+            company: null,
+            state: "deactivated",
+          },
         ],
       },
     ]);
