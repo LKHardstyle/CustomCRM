@@ -223,12 +223,13 @@ describe.runIf(url)("Search for Contact persons", () => {
     });
 
     it("never finds an archived Contact person, and finds them again once restored", async () => {
-      const peter = await createPerson("Peter", "Gibbons");
+      const peter = await createPerson("Peter", "Gibbons", { phone: "+49 (30) 12-34" });
       const archived = await call("POST", `/contact-persons/${peter.id}/archive`, {
         version: peter.version,
       });
       expect(archived.statusCode).toBe(204);
       expect(await peopleFound("peter")).toEqual([]);
+      expect(await peopleFound("+49 30 1234")).toEqual([]);
 
       const restored = await call("POST", `/contact-persons/${peter.id}/restore`, {
         version: peter.version + 1,

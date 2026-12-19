@@ -72,13 +72,19 @@ function wordMatches(word: RawBuilder<unknown>): RawBuilder<boolean> {
 /**
  * Every query word matches, or the query is a phone number that does. The first word is also
  * checked on its own: the same condition, but one Postgres answers from the search table's two GIN
- * indexes before checking every word row by row.
+ * indexes before checking every word row by row. Parenthesised whole, as callers add conditions
+ * with `and`.
  */
-const matches = sql<boolean>`(cardinality(q.words) > 0
-  and ${wordMatches(sql`q.words[1]`)}
-  and not exists (
-    select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`)}
-  )) or ${phoneMatches}`;
+const matches = sql<boolean>`(
+  (
+    cardinality(q.words) > 0
+    and ${wordMatches(sql`q.words[1]`)}
+    and not exists (
+      select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`)}
+    )
+  )
+  or ${phoneMatches}
+)`;
 
 /**
  * A record's names: a record with several (a Supply) keeps them in its name text apart, joined by
