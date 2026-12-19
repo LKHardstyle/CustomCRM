@@ -113,6 +113,8 @@ function problem(
 
 let calls: { method: string; path: string; search: string; body: unknown; headers: Headers }[];
 let leave: ReturnType<typeof vi.fn<(url: string) => void>>;
+/** The elements the app scrolled into view, in order. jsdom doesn't scroll, so this stands in. */
+let scrolled: Element[];
 
 /**
  * Unless a test says otherwise, there are no Follow-ups: every list of them is empty, and so is
@@ -164,6 +166,10 @@ function renderAt(path: string): ReturnType<typeof createAppRouter> {
 beforeEach(() => {
   calls = [];
   leave = vi.fn<(url: string) => void>();
+  scrolled = [];
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolled.push(this);
+  };
 });
 afterEach(() => {
   cleanup();
@@ -3735,6 +3741,42 @@ describe("Follow-ups", () => {
       expect(within(item).queryByRole("button", { name: "Archive" })).toBeNull();
     });
   });
+
+  describe("shown by a link", () => {
+    it("opens the Follow-ups tab, loads pages until it is there, and scrolls to it, Done or not", async () => {
+      const others = Array.from({ length: 50 }, (_, index) =>
+        followUp({ description: `Other call ${String(index)}` }),
+      );
+      const target = followUp({
+        description: "Send the Angebot",
+        done: { by: { ...BEN, deactivated: false }, at: "2026-12-02T10:00:00.000Z" },
+      });
+      mockApi({
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/follow-ups`]: (url) =>
+          Response.json(
+            url.searchParams.get("includeDone") !== "true"
+              ? page([])
+              : url.searchParams.get("offset") === "0"
+                ? { items: others, total: 51 }
+                : { items: [target], total: 51 },
+          ),
+      });
+      renderAt(`/companies/${COMPANY.id}?followUp=${target.id}`);
+
+      expect(await screen.findByRole("tab", { name: "Follow-ups", selected: true })).toBeDefined();
+      const item = await listed("Send the Angebot");
+      expect(item.getAttribute("aria-current")).toBe("true");
+      expect((await listed("Other call 0")).getAttribute("aria-current")).toBe(null);
+      expect(screen.getByRole("checkbox", { name: "Show Done ones" })).toHaveProperty(
+        "checked",
+        true,
+      );
+      await vi.waitFor(() => {
+        expect(scrolled).toEqual([item]);
+      });
+    });
+  });
 });
 
 describe("Deals", () => {
@@ -5583,6 +5625,91 @@ describe("header search", () => {
     await user.click(option);
     expect(await screen.findByRole("heading", { name: "Ben Bauer's Interactions" })).toBeDefined();
     expect(calls.some((c) => c.path === `/api/users/${BEN.id}/interactions`)).toBe(true);
+  });
+
+  describe("Follow-ups", () => {
+    const followUp = (overrides: Partial<FollowUp>): FollowUp => ({
+      id: crypto.randomUUID(),
+      company: { id: COMPANY.id, name: COMPANY.name },
+      contactPersons: [],
+      users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+      description: "Send the Angebot",
+      dueDate: "2026-12-10",
+      interaction: null,
+      createdBy: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+      done: null,
+      createdAt: "2026-12-02T09:05:00.000Z",
+      updatedAt: "2026-12-02T09:05:00.000Z",
+      version: 1,
+      ...overrides,
+    });
+    const OPEN = followUp({ description: "Send the Angebot" });
+    const DONE = followUp({
+      description: "Call about the Angebot",
+      dueDate: "2026-12-01",
+      done: {
+        by: { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+        at: "2026-12-02T10:00:00.000Z",
+      },
+    });
+    const asResult = (f: FollowUp): SearchResult => ({
+      kind: "follow-up",
+      id: f.id,
+      title: f.description,
+      company: f.company,
+      state: f.done === null ? null : "done",
+      dueDate: f.dueDate,
+    });
+
+    beforeEach(() => {
+      mockApi({
+        "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+        "GET /api/search": () =>
+          Response.json({
+            shortcuts: [],
+            groups: [{ kind: "follow-up", total: 2, results: [asResult(OPEN), asResult(DONE)] }],
+          } satisfies SearchDropdown),
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/follow-ups`]: (url) =>
+          Response.json({
+            items: url.searchParams.get("includeDone") === "true" ? [DONE, OPEN] : [OPEN],
+            total: url.searchParams.get("includeDone") === "true" ? 2 : 1,
+          }),
+      });
+    });
+
+    it("shows each with its Company and due day, Done ones marked", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "angebot");
+      const group = await screen.findByRole("group", { name: "Follow-ups" });
+      const [open, done] = within(group).getAllByRole("option");
+      expect(open?.textContent).toContain("Send the Angebot");
+      expect(open?.textContent).toContain("Acme GmbH");
+      expect(open?.textContent).toContain("10 Dec 2026");
+      expect(open?.textContent).not.toContain("Done");
+      expect(done?.textContent).toContain("Call about the Angebot");
+      expect(done?.textContent).toContain("Done");
+      expect(within(group).getByText("See all 2")).toBeDefined();
+    });
+
+    it("opens one on its Company's page, scrolled to and marked", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "angebot");
+      const group = await screen.findByRole("group", { name: "Follow-ups" });
+      const done = within(group).getAllByRole("option")[1];
+      if (done === undefined) throw new Error("The Done one is not listed");
+      await user.click(done);
+
+      expect(await screen.findByRole("tab", { name: "Follow-ups", selected: true })).toBeDefined();
+      const heading = await screen.findByRole("heading", { name: "Call about the Angebot" });
+      const item = heading.closest("li");
+      expect(item?.getAttribute("aria-current")).toBe("true");
+      await vi.waitFor(() => {
+        expect(scrolled).toEqual([item]);
+      });
+    });
   });
 
   it("says when nothing matches", async () => {

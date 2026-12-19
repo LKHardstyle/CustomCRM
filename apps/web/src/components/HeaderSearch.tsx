@@ -10,6 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { api } from "../api.ts";
+import { formatDueDate } from "../follow-ups.ts";
 import { useDebounced } from "../useDebounced.ts";
 import { useOpenSearchResult } from "./SearchResultLink.tsx";
 
@@ -233,13 +234,7 @@ export function HeaderSearch(): ReactElement {
                           openResult(result);
                         }}
                       >
-                        {result.title}
-                        {result.state === null ? null : (
-                          <>
-                            {" "}
-                            <span className="muted">{searchStateLabels[result.state]}</span>
-                          </>
-                        )}
+                        <ResultRow result={result} />
                       </div>
                     );
                   })}
@@ -264,4 +259,35 @@ export function HeaderSearch(): ReactElement {
       ) : null}
     </div>
   );
+}
+
+/** What a result shows: its title, then what tells it apart from others of the same title. */
+function ResultRow({ result }: { result: SearchResult }): ReactElement {
+  switch (result.kind) {
+    case "follow-up":
+      return (
+        <>
+          <div>{result.title}</div>
+          <div className="muted search-option-details">
+            {result.company.name} · Due {formatDueDate(result.dueDate)}
+            {result.state === "done" ? <span className="badge">Done</span> : null}
+          </div>
+        </>
+      );
+    case "company":
+    case "product":
+    case "supply":
+    case "user":
+      return (
+        <>
+          {result.title}
+          {result.state === null ? null : (
+            <>
+              {" "}
+              <span className="muted">{searchStateLabels[result.state]}</span>
+            </>
+          )}
+        </>
+      );
+  }
 }

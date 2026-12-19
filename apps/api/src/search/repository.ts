@@ -85,13 +85,14 @@ interface Ranked {
 
 /**
  * The query (`q`) and every record it matches (`matched`), optionally of one kind only, then each
- * match's position within its kind (`ranked`): by tier, open before finished, then by name.
+ * match's position within its kind (`ranked`): by tier, open before finished, then Follow-ups by
+ * due day, earliest first, and everything else by name.
  */
 function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
   return sql`
     with q as (${foldedQuery(q)}),
     matched as (
-      select s.kind, s.record_id, s.finished, s.name_text, ${tier} as tier
+      select s.kind, s.record_id, s.finished, s.due_on, s.name_text, ${tier} as tier
       from search_entries s cross join q
       where not s.archived and ${matches}
         ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
@@ -101,7 +102,7 @@ function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
         kind,
         record_id,
         row_number() over (
-          partition by kind order by tier, finished, name_text, record_id
+          partition by kind order by tier, finished, due_on, name_text, record_id
         ) as position,
         count(*) over (partition by kind) as total
       from matched
@@ -173,6 +174,30 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
       title: row.name,
       company: null,
       state: row.archived_at === null ? null : "archived",
+    }));
+  },
+  "follow-up": async (db, ids) => {
+    const rows = await db
+      .selectFrom("follow_ups as f")
+      .innerJoin("companies as c", "c.id", "f.company_id")
+      .select([
+        "f.id",
+        "f.description",
+        sql<string>`to_char(f.due_on, 'YYYY-MM-DD')`.as("due_date"),
+        "f.done_at",
+        "f.archived_at",
+        "c.id as company_id",
+        "c.name as company_name",
+      ])
+      .where("f.id", "in", ids)
+      .execute();
+    return rows.map((row) => ({
+      kind: "follow-up",
+      id: row.id,
+      title: row.description,
+      company: { id: row.company_id, name: row.company_name },
+      state: row.archived_at !== null ? "archived" : row.done_at !== null ? "done" : null,
+      dueDate: row.due_date,
     }));
   },
   product: async (db, ids) => {
