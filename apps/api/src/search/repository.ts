@@ -40,14 +40,23 @@ function everyWordStarts(words: RawBuilder<unknown>): RawBuilder<boolean> {
   )`;
 }
 
-/** Every query word starts a word of the record, or is close enough to a word of its name. */
-const matches = sql<boolean>`cardinality(q.words) > 0 and not exists (
-  select 1 from unnest(q.words) as word
-  where not (
-    s.words @@ (quote_literal(word) || ':*')::tsquery
-    or (char_length(word) >= ${TYPO_MIN_LENGTH} and word operator(public.<%) s.name_text)
-  )
-)`;
+/** This query word starts a word of the record, or is close enough to a word of its name. */
+function wordMatches(word: RawBuilder<unknown>): RawBuilder<boolean> {
+  return sql<boolean>`(
+    s.words @@ (quote_literal(${word}) || ':*')::tsquery
+    or (char_length(${word}) >= ${TYPO_MIN_LENGTH} and ${word} operator(public.<%) s.name_text)
+  )`;
+}
+
+/**
+ * Every query word matches. The first word is also checked on its own: the same condition, but one
+ * Postgres answers from the search table's two GIN indexes before checking every word row by row.
+ */
+const matches = sql<boolean>`cardinality(q.words) > 0
+  and ${wordMatches(sql`q.words[1]`)}
+  and not exists (
+    select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`)}
+  )`;
 
 /**
  * How well a match matches, best first: 1 its name is the query, 2 its name starts with the query,
