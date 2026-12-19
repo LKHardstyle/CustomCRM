@@ -1,13 +1,10 @@
 import {
   SEARCH_DROPDOWN_LIMIT,
   SEARCH_KINDS,
-  SEARCH_PAGE_LIMIT,
   type SearchDropdown,
   type SearchGroup,
   type SearchKind,
   type SearchPage,
-  type SearchQueryData,
-  type SearchResponse,
   type SearchResult,
 } from "@customcrm/shared";
 import { sql, type RawBuilder } from "kysely";
@@ -27,7 +24,7 @@ const TYPO_MIN_LENGTH = 4;
  * The query, folded, its words, and its digits if it has no letters and so may be a phone number.
  * One row; every match condition reads it.
  */
-function foldedQuery(q: string): RawBuilder<unknown> {
+export function foldedQuery(q: string): RawBuilder<unknown> {
   return sql`
     select
       search_fold(${q}) as folded,
@@ -75,7 +72,7 @@ function wordMatches(word: RawBuilder<unknown>): RawBuilder<boolean> {
  * indexes before checking every word row by row. Parenthesised whole, as callers add conditions
  * with `and`.
  */
-const matches = sql<boolean>`(
+export const matches = sql<boolean>`(
   (
     cardinality(q.words) > 0
     and ${wordMatches(sql`q.words[1]`)}
@@ -97,7 +94,7 @@ const names = sql`string_to_array(s.name_text, chr(31))`;
  * the query, 3 every query word starts a word of its names, 4 the other text matches too (a
  * phone number included), 5 only by typo.
  */
-const tier = sql<number>`case
+export const tier = sql<number>`case
   when q.folded = any(${names}) then 1
   when exists (select 1 from unnest(${names}) as name where starts_with(name, q.folded)) then 2
   when ${everyWordStarts(sql`search_words(s.name_text)`)} then 3
@@ -270,8 +267,11 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
   },
 };
 
-/** The dropdown: for each kind with matches, its total and its best few, in the fixed kind order. */
-export async function searchDropdown(db: Db, q: string): Promise<SearchDropdown> {
+/**
+ * The dropdown's groups: for each kind with matches, its total and its best few, in the fixed kind
+ * order. Its shortcuts come from `searchShortcuts`.
+ */
+export async function searchDropdown(db: Db, q: string): Promise<Pick<SearchDropdown, "groups">> {
   const ranked = new Map<SearchKind, Ranked[]>();
   for (const match of await bestMatches(db, q, SEARCH_DROPDOWN_LIMIT)) {
     ranked.set(match.kind, [...(ranked.get(match.kind) ?? []), match]);
@@ -308,16 +308,4 @@ export async function searchPage(
     total: totals.get(type) ?? 0,
     kinds: SEARCH_KINDS.map((kind) => ({ kind, total: totals.get(kind) ?? 0 })),
   };
-}
-
-/** The dropdown without `type`; the results page with it. */
-export function search(db: Db, query: SearchQueryData): Promise<SearchResponse> {
-  return query.type === undefined
-    ? searchDropdown(db, query.q)
-    : searchPage(db, {
-        q: query.q,
-        type: query.type,
-        limit: query.limit ?? SEARCH_PAGE_LIMIT,
-        offset: query.offset ?? 0,
-      });
 }

@@ -18,16 +18,21 @@ const PIPELINE_PAGE_SIZE = 100;
  * The Team's sales picture: the open Deals in a column per Stage, in the Stages' order, each with
  * its count and total; "My Deals" narrows it to the signed-in User's. Below, the won and lost
  * Deals, most recently decided first.
+ *
+ * With `stageId`, as a Stage shortcut opens it (#103), only that Stage's column: won and lost Deals
+ * stand in no Stage, so they aren't shown.
  */
-export function PipelinePage(): ReactElement {
+export function PipelinePage({ stageId }: { stageId?: string | undefined }): ReactElement {
   const me = useSignedInUser();
   const [mine, setMine] = useState(false);
   const mineId = useId();
   const userId = mine ? { userId: me.id } : {};
-  const open = useDeals({ ...userId });
-  const decided = useDeals({ state: ["won", "lost"], ...userId });
+  const open = useDeals({ ...userId, ...(stageId === undefined ? {} : { stageId }) });
+  const decided = useDeals({ state: ["won", "lost"], ...userId }, stageId === undefined);
 
-  const stages = open.data?.pages.at(-1)?.stages;
+  const stages = open.data?.pages
+    .at(-1)
+    ?.stages.filter(({ stage }) => stageId === undefined || stage.id === stageId);
   const openDeals = open.data?.pages.flatMap((page) => page.items) ?? [];
   const currency = open.data?.pages[0]?.currency;
 
@@ -46,6 +51,7 @@ export function PipelinePage(): ReactElement {
           />
           My Deals
         </label>
+        {stageId === undefined ? null : <Link to="/pipeline">Show every Stage</Link>}
       </header>
       {open.isPending ? <p>Loading…</p> : null}
       <ErrorMessage message={open.isError ? "Could not load the pipeline." : undefined} />
@@ -75,37 +81,43 @@ export function PipelinePage(): ReactElement {
         </button>
       ) : null}
 
-      <section>
-        <h2>Won and lost</h2>
-        <ErrorMessage
-          message={decided.isError ? "Could not load won and lost Deals." : undefined}
-        />
-        {decided.data?.pages[0]?.total === 0 ? (
-          <p className="muted">No won or lost Deals yet.</p>
-        ) : (
-          <DealCards deals={decided.data?.pages.flatMap((page) => page.items) ?? []} />
-        )}
-        {decided.hasNextPage ? (
-          <button
-            type="button"
-            className="secondary"
-            disabled={decided.isFetchingNextPage}
-            onClick={() => {
-              void decided.fetchNextPage();
-            }}
-          >
-            Show more
-          </button>
-        ) : null}
-      </section>
+      {stageId === undefined ? <WonAndLost decided={decided} /> : null}
     </>
   );
 }
 
-/** The Deals asked for, in pages. */
-function useDeals(params: Omit<DealPipelineQuery, "limit" | "offset">) {
+/** The won and lost Deals, most recently decided first. */
+function WonAndLost({ decided }: { decided: ReturnType<typeof useDeals> }): ReactElement {
+  return (
+    <section>
+      <h2>Won and lost</h2>
+      <ErrorMessage message={decided.isError ? "Could not load won and lost Deals." : undefined} />
+      {decided.data?.pages[0]?.total === 0 ? (
+        <p className="muted">No won or lost Deals yet.</p>
+      ) : (
+        <DealCards deals={decided.data?.pages.flatMap((page) => page.items) ?? []} />
+      )}
+      {decided.hasNextPage ? (
+        <button
+          type="button"
+          className="secondary"
+          disabled={decided.isFetchingNextPage}
+          onClick={() => {
+            void decided.fetchNextPage();
+          }}
+        >
+          Show more
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+/** The Deals asked for, in pages; none while not `enabled`. */
+function useDeals(params: Omit<DealPipelineQuery, "limit" | "offset">, enabled = true) {
   return useInfiniteQuery({
     queryKey: ["deals", "pipeline", params],
+    enabled,
     queryFn: ({ pageParam, signal }) =>
       api.dealPipeline({ ...params, limit: PIPELINE_PAGE_SIZE, offset: pageParam }, signal),
     initialPageParam: 0,

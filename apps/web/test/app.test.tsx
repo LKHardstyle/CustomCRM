@@ -5433,6 +5433,7 @@ describe("header search", () => {
   });
   const INITECH = companyResult(COMPANY.id, "Initech");
   const DROPDOWN: SearchDropdown = {
+    shortcuts: [],
     groups: [
       {
         kind: "company",
@@ -5547,6 +5548,7 @@ describe("header search", () => {
       "GET /api/companies": () => Response.json({ items: [], total: 0 }),
       "GET /api/search": () =>
         Response.json({
+          shortcuts: [],
           groups: [
             {
               kind: "user",
@@ -5586,7 +5588,7 @@ describe("header search", () => {
   it("says when nothing matches", async () => {
     mockApi({
       "GET /api/companies": () => Response.json({ items: [], total: 0 }),
-      "GET /api/search": () => Response.json({ groups: [] }),
+      "GET /api/search": () => Response.json({ shortcuts: [], groups: [] }),
     });
     renderAt("/");
     const user = userEvent.setup();
@@ -5651,6 +5653,7 @@ describe("header search", () => {
       version: 4,
     };
     const CATALOGUE: SearchDropdown = {
+      shortcuts: [],
       groups: [
         {
           kind: "product",
@@ -5799,6 +5802,138 @@ describe("header search", () => {
       expect((await screen.findByRole("alert")).textContent).toBe("This Product doesn't exist.");
     });
   });
+
+  describe("shortcuts", () => {
+    const STAGES = [
+      { id: "88888888-8888-4888-8888-888888888881", name: "Qualified", position: 1 },
+      { id: "88888888-8888-4888-8888-888888888882", name: "Proposal", position: 2 },
+      { id: "88888888-8888-4888-8888-888888888883", name: "Negotiation", position: 3 },
+    ];
+    const [, PROPOSAL, NEGOTIATION] = STAGES;
+    const WITH_SHORTCUTS: SearchDropdown = {
+      ...DROPDOWN,
+      shortcuts: [
+        { kind: "stage", id: PROPOSAL?.id ?? "", name: "Proposal", count: 12 },
+        { kind: "stage", id: NEGOTIATION?.id ?? "", name: "Negotiation", count: 1 },
+        { kind: "relationship", relationship: "prospect", name: "Prospect", count: 40 },
+        { kind: "relationship", relationship: "partner", name: "Partner", count: 1 },
+      ],
+    };
+
+    beforeEach(() => {
+      mockApi({
+        "GET /api/companies": (url) =>
+          Response.json(
+            url.searchParams.get("relationship") === "prospect"
+              ? { items: [{ ...COMPANY, name: "Globex", relationships: ["prospect"] }], total: 1 }
+              : { items: [COMPANY], total: 1 },
+          ),
+        "GET /api/search": () => Response.json(WITH_SHORTCUTS),
+        "GET /api/deals": (url) => {
+          const stageId = url.searchParams.get("stageId");
+          const pipeline: DealPipeline = {
+            currency: "EUR",
+            stages: STAGES.map((stage) => ({
+              stage,
+              count: stageId === null || stageId === stage.id ? 12 : 0,
+              total: 0,
+            })),
+            items: [],
+            total: 0,
+          };
+          return Response.json(pipeline);
+        },
+      });
+    });
+
+    it("offers Stages and Relationships above every group, with their counts", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "pro");
+
+      const groups = within(await screen.findByRole("listbox")).getAllByRole("group");
+      expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual([
+        "Shortcuts",
+        "Companies",
+      ]);
+      expect(
+        within(groups[0] ?? document.body)
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual([
+        "Stage: Proposal · 12 open Deals",
+        "Stage: Negotiation · 1 open Deal",
+        "Relationship: Prospect · 40 Companies",
+        "Relationship: Partner · 1 Company",
+      ]);
+
+      // The arrow keys start at the first shortcut.
+      await user.keyboard("{ArrowDown}");
+      expect(
+        screen
+          .getByRole("option", { name: "Stage: Proposal · 12 open Deals" })
+          .getAttribute("aria-selected"),
+      ).toBe("true");
+    });
+
+    it("says nothing matches only when there are neither shortcuts nor results", async () => {
+      mockApi({
+        "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+        "GET /api/search": () => Response.json({ ...WITH_SHORTCUTS, groups: [] }),
+      });
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "pro");
+      expect(await screen.findByRole("group", { name: "Shortcuts" })).toBeDefined();
+      expect(screen.queryByText("Nothing matches “pro”.")).toBeNull();
+    });
+
+    it("opens the pipeline filtered to a Stage", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "pro");
+      await screen.findByRole("group", { name: "Shortcuts" });
+      await user.keyboard("{ArrowDown}{Enter}");
+
+      expect(await screen.findByRole("heading", { name: "Proposal" })).toBeDefined();
+      expect(screen.queryByRole("heading", { name: "Qualified" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Won and lost" })).toBeNull();
+      const deals = calls.filter((c) => c.path === "/api/deals");
+      expect(deals.length).toBeGreaterThan(0);
+      for (const call of deals) {
+        expect(new URLSearchParams(call.search).get("stageId")).toBe(PROPOSAL?.id);
+      }
+
+      await user.click(screen.getByRole("link", { name: "Show every Stage" }));
+      expect(await screen.findByRole("heading", { name: "Qualified" })).toBeDefined();
+      expect(await screen.findByRole("heading", { name: "Won and lost" })).toBeDefined();
+    });
+
+    it("opens the Companies list filtered to a Relationship, from the list itself too", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await screen.findByRole("link", { name: COMPANY.name });
+      await user.type(await searchBox(), "pro");
+      await user.click(
+        await screen.findByRole("option", { name: "Relationship: Prospect · 40 Companies" }),
+      );
+
+      expect(await screen.findByRole("link", { name: "Globex" })).toBeDefined();
+      const filter = screen.getByRole("group", { name: "Relationship" });
+      expect(
+        within(filter).getByRole<HTMLInputElement>("checkbox", { name: "Prospect" }).checked,
+      ).toBe(true);
+      expect(
+        new URLSearchParams(calls.filter((c) => c.path === "/api/companies").at(-1)?.search).getAll(
+          "relationship",
+        ),
+      ).toEqual(["prospect"]);
+
+      // Unticking it lists every Company again.
+      await user.click(within(filter).getByRole("checkbox", { name: "Prospect" }));
+      expect(await screen.findByRole("link", { name: COMPANY.name })).toBeDefined();
+    });
+  });
 });
 
 describe("search results page", () => {
@@ -5941,6 +6076,7 @@ describe("header search for Contact persons", () => {
     state: null,
   });
   const DROPDOWN: SearchDropdown = {
+    shortcuts: [],
     groups: [
       {
         kind: "company",
