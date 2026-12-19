@@ -333,6 +333,8 @@ export interface SearchEntriesTable {
   words: ColumnType<string, never, never>;
   /** A Follow-up's due day (0027_search_follow_ups.sql); null for every other kind. */
   due_on: ColumnType<string | null, never, never>;
+  /** 0028_search_interactions.sql: an Interaction's sort key; null for every other kind. */
+  happened_at: ColumnType<Date | null, never, never>;
 }
 
 export interface Database {

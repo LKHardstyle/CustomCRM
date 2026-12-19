@@ -1,6 +1,9 @@
 import {
   SEARCH_DROPDOWN_LIMIT,
   SEARCH_KINDS,
+  SEARCH_SNIPPET_MAX,
+  type InteractionDirection,
+  type InteractionKind,
   type SearchDropdown,
   type SearchGroup,
   type SearchKind,
@@ -85,14 +88,16 @@ interface Ranked {
 
 /**
  * The query (`q`) and every record it matches (`matched`), optionally of one kind only, then each
- * match's position within its kind (`ranked`): by tier, open before finished, then Follow-ups by
- * due day, earliest first, and everything else by name.
+ * match's position within its kind (`ranked`): by tier, open before finished, then Interactions
+ * newest first, Follow-ups by due day, earliest first, and everything else by name. Each of
+ * `happened_at` and `due_on` is null for every other kind, so neither reorders the others.
  */
 function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
   return sql`
     with q as (${foldedQuery(q)}),
     matched as (
-      select s.kind, s.record_id, s.finished, s.due_on, s.name_text, ${tier} as tier
+      select
+        s.kind, s.record_id, s.finished, s.happened_at, s.due_on, s.name_text, ${tier} as tier
       from search_entries s cross join q
       where not s.archived and ${matches}
         ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
@@ -102,7 +107,8 @@ function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
         kind,
         record_id,
         row_number() over (
-          partition by kind order by tier, finished, due_on, name_text, record_id
+          partition by kind
+          order by tier, finished, happened_at desc nulls last, due_on, name_text, record_id
         ) as position,
         count(*) over (partition by kind) as total
       from matched
@@ -151,9 +157,9 @@ async function totalsByKind(db: Db, q: string): Promise<Map<SearchKind, number>>
 }
 
 /** The results of one kind for these ids, in the order of the ids. */
-async function load(db: Db, kind: SearchKind, ids: string[]): Promise<SearchResult[]> {
+async function load(db: Db, kind: SearchKind, ids: string[], q: string): Promise<SearchResult[]> {
   if (ids.length === 0) return [];
-  const results = new Map((await loaders[kind](db, ids)).map((r) => [r.id, r]));
+  const results = new Map((await loaders[kind](db, ids, q)).map((r) => [r.id, r]));
   return ids.flatMap((id) => results.get(id) ?? []);
 }
 
@@ -161,7 +167,7 @@ async function load(db: Db, kind: SearchKind, ids: string[]): Promise<SearchResu
  * What each kind's results show, read from the records themselves for the given ids. The search
  * table holds only folded text, never what is shown.
  */
-const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResult[]>> = {
+const loaders: Record<SearchKind, (db: Db, ids: string[], q: string) => Promise<SearchResult[]>> = {
   company: async (db, ids) => {
     const rows = await db
       .selectFrom("companies")
@@ -198,6 +204,41 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
       company: { id: row.company_id, name: row.company_name },
       state: row.archived_at !== null ? "archived" : row.done_at !== null ? "done" : null,
       dueDate: row.due_date,
+    }));
+  },
+  interaction: async (db, ids, q) => {
+    const { rows } = await sql<InteractionRow>`
+      with q as (${foldedQuery(q)})
+      select
+        i.id, i.kind, i.direction, i.happened_at, i.summary, i.archived_at,
+        c.id as company_id, c.name as company_name,
+        ${firstMatchedWord(sql`i.summary`)} as matched_word
+      from interactions i
+      join companies c on c.id = i.company_id
+      cross join q
+      where i.id = any(${ids}::uuid[])
+    `.execute(db);
+    const contactPersons = await db
+      .selectFrom("interaction_contact_persons as icp")
+      .innerJoin("contact_persons as cp", "cp.id", "icp.contact_person_id")
+      .select(["icp.interaction_id", "cp.id", "cp.first_name", "cp.last_name"])
+      .where("icp.interaction_id", "in", ids)
+      .orderBy(sql`lower(cp.last_name)`)
+      .orderBy(sql`lower(cp.first_name)`)
+      .orderBy("cp.id")
+      .execute();
+    return rows.map((row) => ({
+      kind: "interaction",
+      id: row.id,
+      title: snippet(row.summary ?? "", row.matched_word ?? 1),
+      company: { id: row.company_id, name: row.company_name },
+      state: row.archived_at === null ? null : "archived",
+      interactionKind: row.kind,
+      direction: row.direction,
+      happenedAt: row.happened_at.toISOString(),
+      contactPersons: contactPersons
+        .filter((cp) => cp.interaction_id === row.id)
+        .map((cp) => ({ id: cp.id, firstName: cp.first_name, lastName: cp.last_name })),
     }));
   },
   product: async (db, ids) => {
@@ -245,6 +286,72 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
   },
 };
 
+interface InteractionRow {
+  id: string;
+  kind: InteractionKind;
+  direction: InteractionDirection;
+  happened_at: Date;
+  summary: string | null;
+  archived_at: Date | null;
+  company_id: string;
+  company_name: string;
+  /** Where the first word the query matched starts, counted in characters from 1. */
+  matched_word: number | null;
+}
+
+/** A word of the text, as Search splits text into words: a run of letters and digits. */
+const WORD = "[[:alnum:]]+";
+
+/**
+ * Where in this text the first word starts that a query word starts, counted in characters from 1;
+ * null if none does. Each word of the text is folded as the search table folds it.
+ */
+function firstMatchedWord(text: RawBuilder<unknown>): RawBuilder<number | null> {
+  return sql<number | null>`(
+    select regexp_instr(${text}, ${WORD}, 1, w.position::int)
+    from regexp_matches(${text}, ${WORD}, 'g') with ordinality as w(word, position)
+    where exists (
+      select 1 from unnest(q.words) as query_word
+      where starts_with(search_fold(w.word[1]), query_word)
+    )
+    order by w.position
+    limit 1
+  )`;
+}
+
+/** How much of the text before the matched word a snippet keeps, in characters. */
+const SNIPPET_LEAD = 40;
+
+/**
+ * The part of a text around the word starting at `at` (in characters, from 1), at most
+ * `SEARCH_SNIPPET_MAX` characters, cut between words where it can, with "…" where it is cut, and
+ * with line breaks and runs of spaces shown as one space.
+ */
+function snippet(text: string, at: number): string {
+  // Postgres counts characters; JavaScript strings count UTF-16 code units.
+  const chars = Array.from(text);
+  const word = Math.min(Math.max(at - 1, 0), chars.length);
+  const isSpace = (index: number): boolean => /\s/.test(chars[index] ?? " ");
+
+  let start = Math.max(0, word - SNIPPET_LEAD);
+  if (start > 0) {
+    // Start at a word, not inside one.
+    while (start < word && !isSpace(start - 1)) start++;
+  }
+  const lead = start > 0 ? 1 : 0;
+  let end = start + SEARCH_SNIPPET_MAX - lead;
+  if (end < chars.length) {
+    end -= 1; // room for the trailing "…"
+    let cut = end;
+    while (cut > word && !isSpace(cut)) cut--;
+    if (cut > word) end = cut;
+  } else {
+    end = chars.length;
+  }
+  const body = chars.slice(start, end).join("").replace(/\s+/g, " ").trim();
+  return `${lead === 1 ? "…" : ""}${body}${end < chars.length ? "…" : ""}`;
+}
+
 /**
  * The dropdown's groups: for each kind with matches, its total and its best few, in the fixed kind
  * order. Its shortcuts come from `searchShortcuts`.
@@ -266,6 +373,7 @@ export async function searchDropdown(db: Db, q: string): Promise<Pick<SearchDrop
         db,
         kind,
         best.map((match) => match.id),
+        q,
       ),
     });
   }
@@ -282,7 +390,7 @@ export async function searchPage(
 ): Promise<SearchPage> {
   const totals = await totalsByKind(db, q);
   return {
-    items: await load(db, type, await pageOfMatches(db, q, type, limit, offset)),
+    items: await load(db, type, await pageOfMatches(db, q, type, limit, offset), q),
     total: totals.get(type) ?? 0,
     kinds: SEARCH_KINDS.map((kind) => ({ kind, total: totals.get(kind) ?? 0 })),
   };

@@ -5,8 +5,8 @@ import { useSignedInUser } from "../signedInUser.ts";
 
 /**
  * Where each kind of search result opens (docs/domain/search.md): a Company and a Supply their
- * pages, a Follow-up its Company's page scrolled to it and highlighted, a User their Interactions
- * list. A Product opens the Catalogue in Admin settings for an
+ * pages, a Follow-up or an Interaction its Company's page scrolled to it and highlighted, a User
+ * their Interactions list. A Product opens the Catalogue in Admin settings for an
  * Admin, who keeps Products there, and its read-only page for anyone else.
  */
 function resultLocation(result: SearchResult, isAdmin: boolean) {
@@ -18,6 +18,12 @@ function resultLocation(result: SearchResult, isAdmin: boolean) {
         to: "/companies/$companyId",
         params: { companyId: result.company.id },
         search: { followUp: result.id },
+      });
+    case "interaction":
+      return linkOptions({
+        to: "/companies/$companyId",
+        params: { companyId: result.company.id },
+        search: { interaction: result.id },
       });
     case "product":
       return isAdmin

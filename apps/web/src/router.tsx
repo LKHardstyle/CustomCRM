@@ -105,20 +105,24 @@ const companiesRoute = createRoute({
 });
 
 /**
- * The Deal, Contract or Follow-up a Company's page shows, opening its tab: as a link from the
- * Company's History names the cause of a Relationship change, or a search result opens one.
+ * The Deal, Contract, Follow-up or Interaction a Company's page shows, opening its tab: as a link
+ * from the Company's History names the cause of a Relationship change, or a search result its
+ * record.
  */
 function shownSearch(search: Record<string, unknown>): {
   deal?: string;
   contract?: string;
   followUp?: string;
+  interaction?: string;
 } {
   const deal = idSchema.safeParse(search["deal"]);
   if (deal.success) return { deal: deal.data };
   const followUp = idSchema.safeParse(search["followUp"]);
   if (followUp.success) return { followUp: followUp.data };
   const contract = idSchema.safeParse(search["contract"]);
-  return contract.success ? { contract: contract.data } : {};
+  if (contract.success) return { contract: contract.data };
+  const interaction = idSchema.safeParse(search["interaction"]);
+  return interaction.success ? { interaction: interaction.data } : {};
 }
 
 const companyRoute = createRoute({

@@ -2,7 +2,7 @@
 
 **Search** finds records from one box in the app header, wherever the User is. The design is ADR 0008: one search table with a row per searchable record, holding its text already folded, kept current by triggers on the source tables. See `GLOSSARY.md` for the terms.
 
-Search finds **Companies**, **Follow-ups**, **Products**, **Supplies** and **Users**. Further kinds of record follow (#64). It also offers **shortcuts** to a **Stage** or a **Relationship** (#103).
+Search finds **Companies**, **Follow-ups**, **Interactions**, **Products**, **Supplies** and **Users**. Further kinds of record follow (#64). It also offers **shortcuts** to a **Stage** or a **Relationship** (#103).
 
 ## Matching
 
@@ -18,6 +18,7 @@ Search finds **Companies**, **Follow-ups**, **Products**, **Supplies** and **Use
   | Website, without its scheme, `www.` and final slash | word prefix only |
 
 - What a **Follow-up** matches on: its description, by word prefix only. It has no name, so it never matches by typo, and it is never found by its Company's name.
+- What an **Interaction** matches on: its **summary**, by word prefix only, never by typo, as it has no name or title. An Interaction without a summary is never found. Its Company, Contact persons and Users are not its text: searching a Company's name doesn't return its Interactions.
 - A **Product** matches on its name, by prefix and typo. A retired one is found too, marked **Retired**.
 - A **Supply** matches on every one of its names, primary or other, each by prefix and typo; the result shows its primary name. A merged Supply has no names of its own any more: its names find the Supply it was merged into, and it is never found itself.
 - What a **User** matches on: their display name, by prefix and typo. Never their email.
@@ -36,7 +37,7 @@ Results come in tiers, best first:
 
 For a record with several names (a Supply), tiers 1 and 2 hold when any one of its names is, or starts with, the query, and tier 3 when every query word starts a word of its names, in any of them.
 
-Within a tier, records in use come before finished ones (a **Done** Follow-up, marked Done; a retired Product; a Deactivated User). Then Follow-ups come by due day, earliest first, and other records by name, ignoring case and accents.
+Within a tier, records in use come before finished ones (a **Done** Follow-up, marked Done; a retired Product; a Deactivated User). Then Interactions come newest first, by when they happened, Follow-ups by due day, earliest first, and other records by name, ignoring case and accents. An Interaction always matches in tier 4, as its summary is "another field".
 
 ## Shortcuts
 
@@ -48,9 +49,10 @@ Within a tier, records in use come before finished ones (a **Done** Follow-up, m
 ## The dropdown
 
 - The header box opens with `/` (when the User isn't typing elsewhere) or Ctrl+K. It searches 250 ms after the User stops typing, from 2 characters.
-- The dropdown shows the shortcuts first, above every group, then each kind with matches as a group, in a fixed order (Companies, Follow-ups, Products, Supplies, Users): its best 3 results and "See all N". It says when nothing matches, neither a shortcut nor a record.
+- The dropdown shows the shortcuts first, above every group, then each kind with matches as a group, in a fixed order (Companies, Follow-ups, Interactions, Products, Supplies, Users): its best 3 results and "See all N". It says when nothing matches, neither a shortcut nor a record.
 - A result shows its state when it has one, such as **Done**, **Retired** or **Deactivated**. A Follow-up result shows its description, its Company and its due day.
-- The arrow keys move through the shortcuts and results, Enter opens the selected one, and Esc closes the dropdown. A Company and a Supply open their pages; a Follow-up opens its Company's page with `?followUp=`, scrolled to it and highlighted (see [follow-ups.md](follow-ups.md#web-app)); a User opens their Interactions list. A Product opens the Catalogue in **Admin settings** for an Admin, and for a Member a read-only **Product** page (`/products/<id>`) with its name, price and whether it is retired, read from the Products list. A Stage shortcut opens the pipeline filtered to that Stage (`/pipeline?stage=`); a Relationship shortcut opens the Companies list filtered to that Relationship.
+- An Interaction shows the **snippet** of its summary around the first word the query matched (at most 160 characters, cut between words, with "…" where it is cut), and under it its kind, direction, date, Company and Contact persons.
+- The arrow keys move through the shortcuts and results, Enter opens the selected one, and Esc closes the dropdown. A Company and a Supply open their pages; a Follow-up opens its Company's page with `?followUp=`, scrolled to it and highlighted (see [follow-ups.md](follow-ups.md#web-app)); an Interaction opens its Company's page at `?interaction=<id>`: the Interactions tab, loading older pages until the Interaction is listed, scrolled to it and marked; a User opens their Interactions list. A Product opens the Catalogue in **Admin settings** for an Admin, and for a Member a read-only **Product** page (`/products/<id>`) with its name, price and whether it is retired, read from the Products list. A Stage shortcut opens the pipeline filtered to that Stage (`/pipeline?stage=`); a Relationship shortcut opens the Companies list filtered to that Relationship.
 - "See all N" opens the results page on that kind. Enter with nothing selected opens it on the first kind with results; pressed before the dropdown has answered, the page finds that kind itself.
 
 ## The results page
