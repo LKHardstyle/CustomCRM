@@ -267,11 +267,21 @@ const searchRoute = createRoute({
   },
 });
 
+/** The Product the Catalogue shows, retired or not: as an Admin opens it from Search. */
+function productSearch(search: Record<string, unknown>): { product?: string } {
+  const product = idSchema.safeParse(search["product"]);
+  return product.success ? { product: product.data } : {};
+}
+
 /** Admin settings, for Admins only: the Catalogue that Deals and Contracts draw on. */
 const adminRoute = createRoute({
   getParentRoute: () => signedInRoute,
   path: "/admin",
-  component: AdminSettingsPage,
+  validateSearch: productSearch,
+  component: function AdminRouteComponent() {
+    const { product } = adminRoute.useSearch();
+    return <AdminSettingsPage key={product} shownProduct={product} />;
+  },
 });
 
 /** A Product, read-only: as a Member opens it from Search. Admins keep it in Admin settings. */

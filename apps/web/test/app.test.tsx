@@ -5979,13 +5979,25 @@ describe("header search", () => {
       expect(await screen.findByRole("heading", { name: "Printer paper" })).toBeDefined();
     });
 
-    it("opens the Catalogue in Admin settings for an Admin's Product", async () => {
+    it("opens the Catalogue in Admin settings for an Admin's Product, showing it", async () => {
       mockCatalogue("admin");
-      renderAt("/");
+      const router = renderAt("/");
       await typed("lic");
-      await userEvent.setup().click(await screen.findByRole("option", { name: "Licence" }));
+      await userEvent
+        .setup()
+        .click(await screen.findByRole("option", { name: /^Licence Classic/ }));
       expect(await screen.findByRole("heading", { name: "Admin settings" })).toBeDefined();
-      expect(screen.getByRole("region", { name: "Products" })).toBeDefined();
+      expect(router.state.location.search).toEqual({ product: OLD_LICENCE.id });
+      // Retired Products are hidden by default, so the Catalogue shows them to show this one.
+      const products = screen.getByRole("region", { name: "Products" });
+      expect(
+        within(products).getByRole<HTMLInputElement>("checkbox", { name: "Show retired" }).checked,
+      ).toBe(true);
+      const row = (await within(products).findByText("Licence Classic")).closest("tr");
+      expect(row?.getAttribute("aria-current")).toBe("true");
+      expect(scrolled).toEqual([row]);
+      const licence = within(products).getByText("Licence").closest("tr");
+      expect(licence?.getAttribute("aria-current")).toBeNull();
     });
 
     it("shows a Member the Product read-only: its name, price and whether it is retired", async () => {
@@ -6010,7 +6022,7 @@ describe("header search", () => {
 
     it.each([
       ["a Member", "member", `/products/${LICENCE.id}`],
-      ["an Admin", "admin", "/admin"],
+      ["an Admin", "admin", `/admin?product=${LICENCE.id}`],
     ] as const)(
       "opens them from the results page as from the dropdown, for %s",
       async (_who, role, productHref) => {

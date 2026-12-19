@@ -12,7 +12,7 @@ import {
 } from "@customcrm/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useId, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { api } from "../api.ts";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
 import { Field } from "../components/Field.tsx";
@@ -42,9 +42,15 @@ function Section({ title, children }: { title: string; children: ReactNode }): R
 
 /**
  * Admin settings: the Catalogue that Deals and Contracts draw on. Admins only: a Member is told so,
- * and nothing is asked of the API (it would refuse them every change anyway).
+ * and nothing is asked of the API (it would refuse them every change anyway). `shownProduct` is a
+ * Product a link pointed to, as a search result does: the Products include retired ones, and it is
+ * scrolled into view and marked.
  */
-export function AdminSettingsPage(): ReactElement {
+export function AdminSettingsPage({
+  shownProduct,
+}: {
+  shownProduct?: string | undefined;
+}): ReactElement {
   const user = useSignedInUser();
   if (!hasAdminPowersEverywhere(user.role)) {
     return (
@@ -60,7 +66,7 @@ export function AdminSettingsPage(): ReactElement {
       <header className="page-header">
         <h1>Admin settings</h1>
       </header>
-      <ProductsSection />
+      <ProductsSection shown={shownProduct} />
       <StagesSection />
       <PeriodSection />
       <SuppliesSection />
@@ -70,9 +76,9 @@ export function AdminSettingsPage(): ReactElement {
 
 // ---------- Products ----------
 
-function ProductsSection(): ReactElement {
+function ProductsSection({ shown }: { shown: string | undefined }): ReactElement {
   const queryClient = useQueryClient();
-  const [includeRetired, setIncludeRetired] = useState(false);
+  const [includeRetired, setIncludeRetired] = useState(shown !== undefined);
   const products = useQuery({
     queryKey: [...PRODUCTS, { includeRetired }],
     queryFn: ({ signal }) => api.listProducts({ includeRetired }, signal),
@@ -114,6 +120,7 @@ function ProductsSection(): ReactElement {
                   product={product}
                   currency={currency}
                   onChanged={refresh}
+                  shown={product.id === shown}
                 />
               ))}
           {products.data?.items.length === 0 ? (
@@ -132,11 +139,18 @@ function ProductRow({
   product,
   currency,
   onChanged,
+  shown,
 }: {
   product: Product;
   currency: string;
   onChanged: () => Promise<void>;
+  /** A link pointed to it: it is scrolled into view and marked. */
+  shown: boolean;
 }): ReactElement {
+  const row = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (shown) row.current?.scrollIntoView({ block: "center" });
+  }, [shown]);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(product.name);
   const [price, setPrice] = useState(priceInput(product.price, currency));
@@ -154,7 +168,7 @@ function ProductRow({
 
   if (!editing) {
     return (
-      <tr>
+      <tr ref={row} aria-current={shown ? "true" : undefined}>
         <td>{product.name}</td>
         <td className="num">{formatPrice(product.price, currency)}</td>
         <td className="actions">
