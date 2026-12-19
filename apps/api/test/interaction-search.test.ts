@@ -158,4 +158,61 @@ describe.runIf(url)("Searching Interactions", () => {
       expect(await idsFound("quote")).toEqual([newest.id, middle.id, older.id]);
     });
   });
+
+  describe("staying current", () => {
+    async function edited(id: string, body: object): Promise<void> {
+      expect((await call("PATCH", `/interactions/${id}`, body)).statusCode).toBe(200);
+    }
+
+    async function asAdmin(path: string, body: object, status: number): Promise<void> {
+      expect((await t.asAdmin(path, body)).statusCode).toBe(status);
+    }
+
+    it("finds an Interaction by its edited summary, and not by its old one", async () => {
+      const { id } = await withSummary("Asked for a quote.");
+      await edited(id, { version: 1, summary: "Asked for a demo." });
+      expect(await idsFound("quote")).toEqual([]);
+      expect(await idsFound("demo")).toEqual([id]);
+    });
+
+    it("no longer finds one whose summary is removed, and finds one given a summary", async () => {
+      const { globexId, maria, id } = await withSummary("Asked for a quote.");
+      const without = await logged(globexId, logBody(maria));
+
+      await edited(id, { version: 1, summary: null });
+      await edited(without.id, { version: 1, summary: "Now with a quote." });
+
+      expect(await idsFound("quote")).toEqual([without.id]);
+    });
+
+    it("orders by the edited moment", async () => {
+      const { globexId, maria, id } = await withSummary("Quote one", { happenedAt: ago(10) });
+      const other = await logged(
+        globexId,
+        logBody(maria, { happenedAt: ago(20), summary: "Quote two" }),
+      );
+      expect(await idsFound("quote")).toEqual([id, other.id]);
+
+      await edited(id, { version: 1, happenedAt: ago(30) });
+      expect(await idsFound("quote")).toEqual([other.id, id]);
+    });
+
+    it("drops an archived Interaction from the dropdown, and finds it again once restored", async () => {
+      const { id } = await withSummary("Asked for a quote.");
+      await asAdmin(`/interactions/${id}/archive`, { version: 1 }, 204);
+      expect(await idsFound("quote")).toEqual([]);
+
+      await asAdmin(`/interactions/${id}/restore`, { version: 2 }, 200);
+      expect(await idsFound("quote")).toEqual([id]);
+    });
+
+    it("drops it along with its Company, and finds it again once the Company is restored", async () => {
+      const { globexId, id } = await withSummary("Asked for a quote.");
+      await asAdmin(`/companies/${globexId}/archive`, { version: 1 }, 204);
+      expect(await idsFound("quote")).toEqual([]);
+
+      await asAdmin(`/companies/${globexId}/restore`, { version: 2 }, 200);
+      expect(await idsFound("quote")).toEqual([id]);
+    });
+  });
 });
