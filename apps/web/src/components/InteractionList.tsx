@@ -1,6 +1,6 @@
 import type { Interaction, InteractionPage } from "@customcrm/shared";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { api, isApiProblem } from "../api.ts";
 import { toFailure } from "../forms.ts";
 import { interactionHeading, summaryParts } from "../interactions.ts";
@@ -22,7 +22,8 @@ import { noteBody } from "./NoteField.tsx";
  * shows its History on request, and offers to edit it, or mark it answered, to the Users who took
  * part, and to archive it to an Admin or an Owner of its Company. Under each are the Follow-ups
  * planned after it, and anyone may plan one from it. After logging one, the User is offered
- * Mark done on their Follow-ups at that Company.
+ * Mark done on their Follow-ups at that Company. On a Company's page, `shown` is the Interaction a
+ * link pointed to: older pages are loaded until it is listed, and it is scrolled to and marked.
  */
 export function InteractionList(props: ListOf): ReactElement {
   const [logging, setLogging] = useState(false);
@@ -37,6 +38,15 @@ export function InteractionList(props: ListOf): ReactElement {
     getNextPageParam: nextOffset,
   });
   const ofCompany = props.of === "company" || props.of === "contact-person";
+  const shown = props.of === "company" ? props.shown : undefined;
+  const items = interactions.data?.pages.flatMap((page) => page.items) ?? [];
+  const listed = shown !== undefined && items.some((interaction) => interaction.id === shown);
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = interactions;
+  useEffect(() => {
+    if (shown !== undefined && !listed && hasNextPage && !isFetchingNextPage) {
+      void fetchNextPage();
+    }
+  }, [shown, listed, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   return (
     <section>
@@ -81,11 +91,13 @@ export function InteractionList(props: ListOf): ReactElement {
             <p className="muted">{empty}</p>
           ) : (
             <ol className="interactions">
-              {interactions.data.pages
-                .flatMap((page) => page.items)
-                .map((interaction) => (
-                  <InteractionItem key={interaction.id} interaction={interaction} />
-                ))}
+              {items.map((interaction) => (
+                <InteractionItem
+                  key={interaction.id}
+                  interaction={interaction}
+                  shown={interaction.id === shown}
+                />
+              ))}
             </ol>
           )}
           {interactions.hasNextPage ? (
@@ -108,7 +120,12 @@ export function InteractionList(props: ListOf): ReactElement {
 
 /** Which Interactions a list shows. */
 type ListOf =
-  | { of: "company"; company: { id: string; name: string | undefined } }
+  | {
+      of: "company";
+      company: { id: string; name: string | undefined };
+      /** The Interaction a link pointed to. */
+      shown?: string | undefined;
+    }
   | {
       of: "contact-person";
       company: { id: string; name: string | undefined };
@@ -155,7 +172,18 @@ function sourceOf(list: ListOf): {
   }
 }
 
-function InteractionItem({ interaction }: { interaction: Interaction }): ReactElement {
+function InteractionItem({
+  interaction,
+  shown = false,
+}: {
+  interaction: Interaction;
+  /** Whether a link pointed to it: it is scrolled to and marked. */
+  shown?: boolean;
+}): ReactElement {
+  const item = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (shown) item.current?.scrollIntoView({ block: "center" });
+  }, [shown]);
   const me = useSignedInUser();
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
@@ -197,7 +225,7 @@ function InteractionItem({ interaction }: { interaction: Interaction }): ReactEl
     },
   });
   return (
-    <li className="card">
+    <li ref={item} className="card" aria-current={shown ? "true" : undefined}>
       <h3>
         {heading.lead} · <time dateTime={interaction.happenedAt}>{heading.moment}</time>
         {heading.tail}

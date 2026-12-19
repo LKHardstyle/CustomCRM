@@ -8,6 +8,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { api } from "../api.ts";
+import { DIRECTION_LABELS, formatMoment, KIND_LABELS } from "../interactions.ts";
 import { useDebounced } from "../useDebounced.ts";
 
 /** Whether a key press lands in a field where the User is typing text. */
@@ -61,10 +62,19 @@ export function HeaderSearch(): ReactElement {
     setOpen(false);
     setSelected(undefined);
     input.current?.blur();
-    // Companies are the only kind yet: this stops compiling once there are others, which then
-    // need a `switch (result.kind)` with a place to open each.
-    result.kind satisfies "company";
-    void navigate({ to: "/companies/$companyId", params: { companyId: result.id } });
+    switch (result.kind) {
+      case "company":
+        void navigate({ to: "/companies/$companyId", params: { companyId: result.id } });
+        return;
+      case "interaction":
+        // Its Company's page, scrolled to it and marked.
+        void navigate({
+          to: "/companies/$companyId",
+          params: { companyId: result.company.id },
+          search: { interaction: result.id },
+        });
+        return;
+    }
   }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
@@ -154,7 +164,7 @@ export function HeaderSearch(): ReactElement {
                           openResult(result);
                         }}
                       >
-                        {result.title}
+                        <ResultRow result={result} />
                       </div>
                     );
                   })}
@@ -168,4 +178,27 @@ export function HeaderSearch(): ReactElement {
       ) : null}
     </div>
   );
+}
+
+/** What a result shows in the dropdown: its title, and for some kinds what tells it apart. */
+function ResultRow({ result }: { result: SearchResult }): ReactElement {
+  switch (result.kind) {
+    case "company":
+      return <>{result.title}</>;
+    case "interaction": {
+      const facts = [
+        KIND_LABELS[result.interactionKind],
+        DIRECTION_LABELS[result.direction],
+        formatMoment(result.happenedAt),
+        result.company.name,
+        result.contactPersons.map((cp) => `${cp.firstName} ${cp.lastName}`).join(", "),
+      ];
+      return (
+        <>
+          <div>{result.title}</div>
+          <div className="muted">{facts.filter((fact) => fact !== "").join(" · ")}</div>
+        </>
+      );
+    }
+  }
 }
