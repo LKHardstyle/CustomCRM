@@ -19,7 +19,7 @@ const OPEN = "33333333-3333-4333-8333-333333333333";
 const DONE = "44444444-4444-4444-8444-444444444444";
 const ARCHIVED = "55555555-5555-4555-8555-555555555555";
 
-/** Migration 0025 adds Follow-ups to Search (#99): those planned before it are found after it. */
+/** Migration 0027 adds Follow-ups to Search (#99): those planned before it are found after it. */
 describe.runIf(url)("Search for Follow-ups planned before #99", () => {
   let app: FastifyInstance;
   let db: Db;
@@ -28,10 +28,10 @@ describe.runIf(url)("Search for Follow-ups planned before #99", () => {
   beforeAll(async () => {
     ({ db, cleanup } = await createEmptySchema(url ?? ""));
 
-    // The database as it was before: migrations up to 0024.
+    // The database as it was before: migrations up to 0026.
     const before = await mkdtemp(join(tmpdir(), "migrations-"));
     for (const name of await readdir(MIGRATIONS_DIR)) {
-      if (name < "0025") await copyFile(join(MIGRATIONS_DIR, name), join(before, name));
+      if (name < "0027") await copyFile(join(MIGRATIONS_DIR, name), join(before, name));
     }
     await migrate(db, before);
     await rm(before, { recursive: true });

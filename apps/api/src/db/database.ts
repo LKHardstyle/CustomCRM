@@ -331,7 +331,7 @@ export interface SearchEntriesTable {
   archived: ColumnType<boolean, never, never>;
   finished: ColumnType<boolean, never, never>;
   words: ColumnType<string, never, never>;
-  /** A Follow-up's due day (0025_search_follow_ups.sql); null for every other kind. */
+  /** A Follow-up's due day (0027_search_follow_ups.sql); null for every other kind. */
   due_on: ColumnType<string | null, never, never>;
 }
 
