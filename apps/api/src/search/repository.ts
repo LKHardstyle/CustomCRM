@@ -21,7 +21,7 @@ import type { Db } from "../db/database.ts";
 const TYPO_MIN_LENGTH = 4;
 
 /** The query, folded, and its words. One row; every match condition reads it. */
-function foldedQuery(q: string): RawBuilder<unknown> {
+export function foldedQuery(q: string): RawBuilder<unknown> {
   return sql`
     select
       search_fold(${q}) as folded,
@@ -52,7 +52,7 @@ function wordMatches(word: RawBuilder<unknown>): RawBuilder<boolean> {
  * Every query word matches. The first word is also checked on its own: the same condition, but one
  * Postgres answers from the search table's two GIN indexes before checking every word row by row.
  */
-const matches = sql<boolean>`cardinality(q.words) > 0
+export const matches = sql<boolean>`cardinality(q.words) > 0
   and ${wordMatches(sql`q.words[1]`)}
   and not exists (
     select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`)}
@@ -62,7 +62,7 @@ const matches = sql<boolean>`cardinality(q.words) > 0
  * How well a match matches, best first: 1 its name is the query, 2 its name starts with the query,
  * 3 every query word starts a word of its name, 4 the other text matches too, 5 only by typo.
  */
-const tier = sql<number>`case
+export const tier = sql<number>`case
   when s.name_text = q.folded then 1
   when starts_with(s.name_text, q.folded) then 2
   when ${everyWordStarts(sql`search_words(s.name_text)`)} then 3
@@ -124,8 +124,14 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
   },
 };
 
-/** The dropdown: for each kind with matches, its total and its best few, in the fixed kind order. */
-export async function searchDropdown(db: Db, query: SearchQueryData): Promise<SearchDropdown> {
+/**
+ * The dropdown's groups: for each kind with matches, its total and its best few, in the fixed kind
+ * order. Its shortcuts come from `searchShortcuts`.
+ */
+export async function searchDropdown(
+  db: Db,
+  query: SearchQueryData,
+): Promise<Pick<SearchDropdown, "groups">> {
   const ranked = new Map<SearchKind, Ranked[]>();
   for (const match of await bestMatches(db, query.q, SEARCH_DROPDOWN_LIMIT)) {
     ranked.set(match.kind, [...(ranked.get(match.kind) ?? []), match]);
