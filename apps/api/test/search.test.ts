@@ -307,6 +307,81 @@ describe.runIf(url)("Search", () => {
       expect(searchPageSchema.parse(res.json()).total).toBe(0);
       expect(await search("initech")).toEqual({ groups: [] });
     });
+
+    describe("for a Member", () => {
+      const BEN = {
+        entraObjectId: "6f1c2c1e-0000-4000-8000-0000000000b1",
+        displayName: "Ben Member",
+        email: "ben@example.com",
+        role: "member",
+      } as const;
+      let admin: Record<string, string>;
+      let ben: Record<string, string>;
+      let benId: string;
+
+      beforeEach(async () => {
+        admin = cookies;
+        ben = await signIn(app, BEN);
+        const me = await app.inject({ method: "GET", url: "/api/auth/me", cookies: ben });
+        benId = me.json<{ user: { id: string } }>().user.id;
+      });
+
+      /** What Ben finds with archived records included. */
+      async function benFinds(q: string): Promise<(string | null)[][]> {
+        cookies = ben;
+        try {
+          return shown(await withArchived(q));
+        } finally {
+          cookies = admin;
+        }
+      }
+
+      async function setOwners(company: Company, ownerIds: string[]): Promise<Company> {
+        const res = await call("PATCH", `/companies/${company.id}`, {
+          ownerIds,
+          version: company.version,
+        });
+        expect(res.statusCode).toBe(200);
+        return res.json<Company>();
+      }
+
+      async function restore(company: Company): Promise<Company> {
+        const res = await call("POST", `/companies/${company.id}/restore`, {
+          version: company.version + 1,
+        });
+        expect(res.statusCode).toBe(200);
+        return res.json<Company>();
+      }
+
+      it("gives a Member the archived Companies they Own, and no others", async () => {
+        await archive(await createCompany("Initech Owned", { ownerIds: [benId] }));
+        await archive(await createCompany("Initech Other"));
+        await createCompany("Initech Active");
+        expect(await benFinds("initech")).toEqual([
+          ["Initech Active", null],
+          ["Initech Owned", "archived"],
+        ]);
+      });
+
+      it("gives a Member who Owns no Company no archived records", async () => {
+        await archive(await createCompany("Initech"));
+        expect(await benFinds("initech")).toEqual([]);
+      });
+
+      it("follows Ownership as it is now: gained, then lost", async () => {
+        const company = await createCompany("Initech");
+        await archive(company);
+        expect(await benFinds("initech")).toEqual([]);
+
+        const owned = await setOwners(await restore(company), [benId]);
+        await archive(owned);
+        expect(await benFinds("initech")).toEqual([["Initech", "archived"]]);
+
+        const notOwned = await setOwners(await restore(owned), []);
+        await archive(notOwned);
+        expect(await benFinds("initech")).toEqual([]);
+      });
+    });
   });
 
   describe("staying current", () => {
