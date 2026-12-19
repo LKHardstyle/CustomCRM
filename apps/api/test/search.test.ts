@@ -1,4 +1,9 @@
-import { searchDropdownSchema, type Company, type SearchDropdown } from "@customcrm/shared";
+import {
+  problemSchema,
+  searchDropdownSchema,
+  type Company,
+  type SearchDropdown,
+} from "@customcrm/shared";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../src/db/database.ts";
@@ -60,6 +65,120 @@ describe.runIf(url)("Search", () => {
     const byKind = new Map(groups.map((group) => [group.kind, group]));
     return byKind.get("company")?.results.map((r) => r.title) ?? [];
   }
+
+  describe("ranking Companies", () => {
+    it("puts an exact name first, then a name starting with the query, then a word of it", async () => {
+      await createCompany("Big Initech");
+      await createCompany("Initech Systems");
+      await createCompany("Initech");
+      expect(await companiesFound("initech")).toEqual([
+        "Initech",
+        "Initech Systems",
+        "Big Initech",
+      ]);
+    });
+
+    it("puts a match in the name before one in another field, and a typo last", async () => {
+      await createCompany("Initeck Corp");
+      await createCompany("Acme", { legalName: "Initech AG" });
+      await createCompany("Big Initech");
+      expect(await companiesFound("initech")).toEqual(["Big Initech", "Acme", "Initeck Corp"]);
+    });
+
+    it("orders equally good matches by name", async () => {
+      await createCompany("Zeta Initech");
+      await createCompany("Ärger Initech");
+      await createCompany("Beta Initech");
+      expect(await companiesFound("initech")).toEqual([
+        "Ärger Initech",
+        "Beta Initech",
+        "Zeta Initech",
+      ]);
+    });
+
+    it("shows the best 3 Companies with the number of all that match", async () => {
+      for (const name of ["Initech A", "Initech B", "Initech C", "Initech D"]) {
+        await createCompany(name);
+      }
+      const { groups } = await search("initech");
+      expect(groups).toEqual([
+        {
+          kind: "company",
+          total: 4,
+          results: [
+            expect.objectContaining({ kind: "company", title: "Initech A", company: null }),
+            expect.objectContaining({ title: "Initech B", state: null }),
+            expect.objectContaining({ title: "Initech C" }),
+          ],
+        },
+      ]);
+    });
+
+    it("shows no group when nothing matches", async () => {
+      await createCompany("Initech");
+      expect(await search("globex")).toEqual({ groups: [] });
+    });
+  });
+
+  describe("staying current", () => {
+    it("finds a renamed Company by its new name only", async () => {
+      const company = await createCompany("Initech");
+      const res = await call("PATCH", `/companies/${company.id}`, {
+        name: "Globex",
+        city: "Köln",
+        version: company.version,
+      });
+      expect(res.statusCode).toBe(200);
+      expect(await companiesFound("initech")).toEqual([]);
+      expect(await companiesFound("globex")).toEqual(["Globex"]);
+      expect(await companiesFound("koln")).toEqual(["Globex"]);
+    });
+
+    it("never finds an archived Company, and finds it again once restored", async () => {
+      const company = await createCompany("Initech");
+      const archived = await call("POST", `/companies/${company.id}/archive`, {
+        version: company.version,
+      });
+      expect(archived.statusCode).toBe(204);
+      expect(await companiesFound("initech")).toEqual([]);
+
+      const restored = await call("POST", `/companies/${company.id}/restore`, {
+        version: company.version + 1,
+      });
+      expect(restored.statusCode).toBe(200);
+      expect(await companiesFound("initech")).toEqual(["Initech"]);
+    });
+  });
+
+  describe("the query", () => {
+    it.each([
+      ["shorter than 2 characters", "a"],
+      ["shorter than 2 characters once trimmed", "  a  "],
+      ["longer than 200 characters", "a".repeat(201)],
+    ])("is a validation problem when %s", async (_, q) => {
+      const res = await call("GET", `/search?${new URLSearchParams({ q }).toString()}`);
+      expect(res.statusCode).toBe(400);
+      expect(problemSchema.parse(res.json()).errors).toEqual([
+        expect.objectContaining({ path: "/q" }),
+      ]);
+    });
+
+    it("is a validation problem when missing", async () => {
+      const res = await call("GET", "/search");
+      expect(res.statusCode).toBe(400);
+    });
+
+    it("finds nothing when it has no letters or digits", async () => {
+      await createCompany("Initech");
+      expect(await search("--")).toEqual({ groups: [] });
+    });
+
+    it("may be used by every Member", async () => {
+      await createCompany("Initech");
+      cookies = await signIn(app, ADA);
+      expect(await companiesFound("initech")).toEqual(["Initech"]);
+    });
+  });
 
   describe("matching Companies", () => {
     it("finds a Company when every query word starts a word of its name", async () => {
