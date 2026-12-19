@@ -636,10 +636,26 @@ function snippet(text: string, at: number): string {
 }
 
 /**
+ * Runs Search's queries in a transaction of their own with Postgres's JIT compilation off. The
+ * ranked query's estimated cost is high enough to have it compiled, which took 1.3 s per query on
+ * 58,000 search rows, where running it took 1 to 7 ms (EXPLAIN ANALYZE, jit on and off).
+ */
+function withoutJit<T>(db: Db, run: (trx: Db) => Promise<T>): Promise<T> {
+  return db.transaction().execute(async (trx) => {
+    await sql`set local jit = off`.execute(trx);
+    return run(trx);
+  });
+}
+
+/**
  * The dropdown's groups: for each kind with matches, its total and its best few, in the fixed kind
  * order. Its shortcuts come from `searchShortcuts`.
  */
-export async function searchDropdown(db: Db, q: string): Promise<Pick<SearchDropdown, "groups">> {
+export function searchDropdown(db: Db, q: string): Promise<Pick<SearchDropdown, "groups">> {
+  return withoutJit(db, (trx) => dropdownGroups(trx, q));
+}
+
+async function dropdownGroups(db: Db, q: string): Promise<Pick<SearchDropdown, "groups">> {
   const ranked = new Map<SearchKind, Ranked[]>();
   for (const match of await bestMatches(db, q, SEARCH_DROPDOWN_LIMIT)) {
     ranked.set(match.kind, [...(ranked.get(match.kind) ?? []), match]);
@@ -668,15 +684,21 @@ export async function searchDropdown(db: Db, q: string): Promise<Pick<SearchDrop
  * kind's total for the tabs, in the fixed kind order. With `archivedFor`, the archived records
  * that reader may see count too, after every active one.
  */
-export async function searchPage(
+export function searchPage(db: Db, request: PageRequest): Promise<SearchPage> {
+  return withoutJit(db, (trx) => resultsPage(trx, request));
+}
+
+interface PageRequest {
+  q: string;
+  type: SearchKind;
+  limit: number;
+  offset: number;
+  archivedFor?: Actor;
+}
+
+async function resultsPage(
   db: Db,
-  {
-    q,
-    type,
-    limit,
-    offset,
-    archivedFor,
-  }: { q: string; type: SearchKind; limit: number; offset: number; archivedFor?: Actor },
+  { q, type, limit, offset, archivedFor }: PageRequest,
 ): Promise<SearchPage> {
   const scope: Scope = archivedFor === undefined ? {} : { archivedFor };
   const totals = await totalsByKind(db, q, scope);
