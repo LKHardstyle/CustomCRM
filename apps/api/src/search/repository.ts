@@ -57,13 +57,13 @@ function wordMatches(word: RawBuilder<unknown>, words: RawBuilder<unknown>): Raw
 }
 
 /**
- * The words of the Products and Supplies on a Deal's or a Contract's lines (`l.words`), every name
- * of a Supply: read from their own rows of the search table when searching, never stored on the
- * Deal's or Contract's row (ADR 0008), so a renamed Product or a merged Supply is found by the
- * names it has now. Null for other kinds, and for a Contract without lines.
+ * The words of the Products and Supplies on a Deal's or a Contract's lines, every name of a Supply.
+ * They are read from those Products' and Supplies' own rows of the search table when searching,
+ * never stored on the Deal's or Contract's row (ADR 0008), so a renamed Product or a merged Supply
+ * is found by the names it has now. Empty for other kinds.
  */
-const lineNames = sql`left join lateral (
-  select search_words(string_agg(i.name_text, ' ')) as words
+const lineWords = sql`coalesce((
+  select search_words(string_agg(i.name_text, ' '))
   from (
     select 'product' as kind, dl.product_id as id
     from deal_lines dl
@@ -76,22 +76,17 @@ const lineNames = sql`left join lateral (
     where s.kind = 'contract' and cl.contract_id = s.record_id
   ) as line
   join search_entries i on i.kind = line.kind and i.record_id = line.id
-) as l on true`;
+), ''::tsvector)`;
 
 /** A record's words, with those of its lines' Products and Supplies. */
-const allWords = sql`(s.words || coalesce(l.words, ''::tsvector))`;
+const allWords = sql`(s.words || ${lineWords})`;
 
 /**
- * The records the query's first word matches, found from the search table's two GIN indexes: those
- * it matches themselves, and the Deals and Contracts with a line whose Product or Supply it starts
- * a name of. Each is then checked against every word.
+ * The Deals and Contracts with a line of a Product or Supply that the query's first word starts a
+ * name of, found from those Products' and Supplies' rows through the search table's index.
  */
-const candidates = sql`
-  select s.kind, s.record_id
-  from search_entries s cross join q
-  where cardinality(q.words) > 0 and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
-  union
-  select 'deal', dl.deal_id
+const lineHits = sql`
+  select 'deal' as kind, dl.deal_id as record_id
   from search_entries i cross join q
   join deal_lines dl on dl.product_id = i.record_id
   where i.kind = 'product' and ${wordStarts(sql`q.words[1]`, sql`i.words`)}
@@ -104,9 +99,16 @@ const candidates = sql`
   where i.kind in ('product', 'supply') and ${wordStarts(sql`q.words[1]`, sql`i.words`)}
 `;
 
-/** Every query word matches the record, or a Product or Supply on its lines. */
+/**
+ * Every query word matches the record, or a Product or Supply on its lines. The lines are read only
+ * for a Deal or a Contract that a word doesn't match by its own text.
+ */
 const matches = sql<boolean>`not exists (
-  select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`, allWords)}
+  select 1 from unnest(q.words) as word
+  where not (
+    ${wordMatches(sql`word`, sql`s.words`)}
+    or (s.kind in ('deal', 'contract') and ${wordStarts(sql`word`, lineWords)})
+  )
 )`;
 
 /**
@@ -140,14 +142,25 @@ interface Ranked {
  */
 function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
   return sql`
-    with q as (${foldedQuery(q)}),
-    candidates as (${candidates}),
+    -- Read in several places, so inlined in each rather than materialized: its words then stay
+    -- values the indexes can be searched with.
+    with q as not materialized (${foldedQuery(q)}),
     matched as (
+      -- Records the query's first word matches themselves: Postgres finds them from the search
+      -- table's two GIN indexes before checking every word row by row.
       select s.kind, s.record_id, s.finished, s.name_text, ${tier} as tier
-      from candidates c
-      join search_entries s on s.kind = c.kind and s.record_id = c.record_id
+      from search_entries s cross join q
+      where not s.archived
+        and cardinality(q.words) > 0
+        and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
+        and ${matches}
+        ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
+      union
+      -- Deals and Contracts it matches only through a line.
+      select s.kind, s.record_id, s.finished, s.name_text, ${tier} as tier
+      from (${lineHits}) as h
+      join search_entries s on s.kind = h.kind and s.record_id = h.record_id
       cross join q
-      ${lineNames}
       where not s.archived and ${matches}
         ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
     ),
