@@ -69,6 +69,17 @@ export const SEARCH_STATES = [
 export const searchStateSchema = z.enum(SEARCH_STATES);
 export type SearchState = z.infer<typeof searchStateSchema>;
 
+/** How a result shows its state. */
+export const searchStateLabels: Record<SearchState, string> = {
+  done: "Done",
+  won: "Won",
+  lost: "Lost",
+  ended: "Ended",
+  retired: "Retired",
+  deactivated: "Deactivated",
+  archived: "Archived",
+};
+
 /** The Company a result belongs to. */
 export const searchCompanySchema = z.object({ id: idSchema, name: z.string() });
 

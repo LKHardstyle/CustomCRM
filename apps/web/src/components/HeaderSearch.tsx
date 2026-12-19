@@ -5,10 +5,11 @@ import {
   type SearchResult,
 } from "@customcrm/shared";
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { api } from "../api.ts";
 import { useDebounced } from "../useDebounced.ts";
+import { useOpenSearchResult } from "./SearchResultLink.tsx";
 
 /** Whether a key press lands in a field where the User is typing text. */
 function isTyping(target: EventTarget | null): boolean {
@@ -25,6 +26,7 @@ function isTyping(target: EventTarget | null): boolean {
  */
 export function HeaderSearch(): ReactElement {
   const navigate = useNavigate();
+  const openSearchResult = useOpenSearchResult();
   const listboxId = useId();
   const optionId = useId();
   const input = useRef<HTMLInputElement>(null);
@@ -57,20 +59,41 @@ export function HeaderSearch(): ReactElement {
     };
   }, []);
 
-  function openResult(result: SearchResult): void {
+  function close(): void {
     setOpen(false);
     setSelected(undefined);
     input.current?.blur();
-    // Companies are the only kind yet: this stops compiling once there are others, which then
-    // need a `switch (result.kind)` with a place to open each.
-    result.kind satisfies "company";
-    void navigate({ to: "/companies/$companyId", params: { companyId: result.id } });
+  }
+
+  function openResult(result: SearchResult): void {
+    close();
+    openSearchResult(result);
+  }
+
+  /**
+   * The results page on the first kind with results. Before the dropdown has answered for what
+   * was typed, the page picks that kind itself.
+   */
+  function openResultsPage(): void {
+    const typed = text.trim();
+    if (typed.length < SEARCH_QUERY_MIN) return;
+    const first = typed === q ? results.data?.groups[0]?.kind : undefined;
+    close();
+    void navigate({
+      to: "/search",
+      search: { q: typed, ...(first === undefined ? {} : { type: first }) },
+    });
   }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
     if (event.key === "Escape") {
       setOpen(false);
       setSelected(undefined);
+      return;
+    }
+    if (event.key === "Enter" && selected === undefined) {
+      event.preventDefault();
+      openResultsPage();
       return;
     }
     if (options.length === 0) return;
@@ -158,8 +181,19 @@ export function HeaderSearch(): ReactElement {
                       </div>
                     );
                   })}
-                  {/* Opens the results page once it exists (#64). */}
-                  <div className="search-see-all muted">See all {group.total}</div>
+                  <Link
+                    to="/search"
+                    search={{ q, type: group.kind }}
+                    className="search-see-all"
+                    aria-label={`See all ${String(group.total)} ${searchKindLabels[group.kind]}`}
+                    // Before the box loses focus and closes the dropdown.
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                    }}
+                    onClick={close}
+                  >
+                    See all {group.total}
+                  </Link>
                 </div>
               ))}
             </div>

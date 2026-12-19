@@ -1,4 +1,4 @@
-import { idSchema } from "@customcrm/shared";
+import { idSchema, searchKindSchema, type SearchKind } from "@customcrm/shared";
 import {
   createRootRouteWithContext,
   createRoute,
@@ -17,6 +17,7 @@ import { FollowUpsPage } from "./pages/FollowUpsPage.tsx";
 import { InteractionsPage } from "./pages/InteractionsPage.tsx";
 import { NoAccessPage } from "./pages/NoAccessPage.tsx";
 import { PipelinePage } from "./pages/PipelinePage.tsx";
+import { SearchPage } from "./pages/SearchPage.tsx";
 import { SignedOutPage } from "./pages/SignedOutPage.tsx";
 import { SignInFailedPage } from "./pages/SignInFailedPage.tsx";
 import { SupplyPage } from "./pages/SupplyPage.tsx";
@@ -161,6 +162,24 @@ const pipelineRoute = createRoute({
   component: PipelinePage,
 });
 
+/** The search results page's query and kind; a kind it doesn't know is left out. */
+function searchPageSearch(search: Record<string, unknown>): { q: string; type?: SearchKind } {
+  const q = typeof search["q"] === "string" ? search["q"] : "";
+  const type = searchKindSchema.safeParse(search["type"]);
+  return type.success ? { q, type: type.data } : { q };
+}
+
+/** The search results page: every match of one kind, with a tab per kind. */
+const searchRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/search",
+  validateSearch: searchPageSearch,
+  component: function SearchRouteComponent() {
+    const { q, type } = searchRoute.useSearch();
+    return <SearchPage q={q} type={type} />;
+  },
+});
+
 /** Admin settings, for Admins only: the Catalogue that Deals and Contracts draw on. */
 const adminRoute = createRoute({
   getParentRoute: () => signedInRoute,
@@ -226,6 +245,7 @@ const routeTree = rootRoute.addChildren([
     archivedRoute,
     adminRoute,
     supplyRoute,
+    searchRoute,
   ]),
   devSignInRoute,
   signedOutRoute,
