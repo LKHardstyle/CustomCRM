@@ -245,4 +245,27 @@ describe.runIf(url)("Search", () => {
       expect(await companiesFound("Initek ham")).toEqual([]);
     });
   });
+  describe("Users", () => {
+    /** The titles of the Users a query finds, in the order the dropdown shows them. */
+    async function usersFound(q: string): Promise<string[]> {
+      const { groups } = await search(q);
+      return groups.find((group) => group.kind === "user")?.results.map((r) => r.title) ?? [];
+    }
+
+    /** Signs in a User for the first time, which is how a User comes to exist. */
+    async function addUser(displayName: string, key: string): Promise<void> {
+      await signIn(app, {
+        entraObjectId: `6f1c2c1e-0000-4000-8000-00000000${key}`,
+        displayName,
+        email: `${key}@example.com`,
+        role: "member",
+      });
+    }
+
+    it("finds a User by display name", async () => {
+      await addUser("Peter Gibbons", "0001");
+      expect(await usersFound("gib")).toEqual(["Peter Gibbons"]);
+      expect(await usersFound("peter gibbons")).toEqual(["Peter Gibbons"]);
+    });
+  });
 });
