@@ -2,7 +2,7 @@
 
 **Search** finds records from one box in the app header, wherever the User is. The design is ADR 0008: one search table with a row per searchable record, holding its text already folded, kept current by triggers on the source tables. See `GLOSSARY.md` for the terms.
 
-Search finds **Companies**. Further kinds of record follow (#64).
+Search finds **Companies** and **Interactions**. Further kinds of record follow (#64).
 
 ## Matching
 
@@ -17,6 +17,7 @@ Search finds **Companies**. Further kinds of record follow (#64).
   | Legal name, city, VAT ID                            | word prefix only |
   | Website, without its scheme, `www.` and final slash | word prefix only |
 
+- What an **Interaction** matches on: its **summary**, by word prefix only, never by typo, as it has no name or title. An Interaction without a summary is never found. Its Company, Contact persons and Users are not its text: searching a Company's name doesn't return its Interactions.
 - An **archived** record is never found. Results are always current: creating, editing, archiving and restoring a record is reflected in the next search, because the database updates the search table in the same transaction.
 
 ## Ranking
@@ -29,13 +30,14 @@ Results come in tiers, best first:
 4. the query matches another field;
 5. the query matches only with a typo.
 
-Within a tier, records come by name, ignoring case and accents.
+Within a tier, Interactions come newest first, by when they happened; other records come by name, ignoring case and accents. An Interaction always matches in tier 4, as its summary is "another field".
 
 ## The dropdown
 
 - The header box opens with `/` (when the User isn't typing elsewhere) or Ctrl+K. It searches 250 ms after the User stops typing, from 2 characters.
 - The dropdown shows each kind with matches as a group: its best 3 results and "See all N". It says when nothing matches.
-- The arrow keys move through the results, Enter opens the selected one (a Company opens its page), and Esc closes the dropdown.
+- An Interaction shows the **snippet** of its summary around the first word the query matched (at most 160 characters, cut between words, with "…" where it is cut), and under it its kind, direction, date, Company and Contact persons.
+- The arrow keys move through the results, Enter opens the selected one, and Esc closes the dropdown. A Company opens its page. An Interaction opens its Company's page at `?interaction=<id>`: the Interactions tab, loading older pages until the Interaction is listed, scrolled to it and marked.
 
 ## API
 
