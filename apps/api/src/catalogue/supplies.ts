@@ -409,10 +409,7 @@ export async function supplyHistory(
 
 /** Supplies by primary name, in pages; `search` keeps those any of whose names it matches, as Search does. */
 export async function listSupplies(db: Db, query: SupplyListQueryData): Promise<SupplyPage> {
-  const search = query.search ?? "";
-  const rows = supplyRows(db).$if(search !== "", (q) =>
-    q.where((eb) => searchFinds("supply", search, eb.ref("s.id"))),
-  );
+  const rows = supplyRows(db).where((eb) => searchFinds("supply", query.search, eb.ref("s.id")));
   const [items, count] = await Promise.all([
     rows
       .orderBy(sql`lower(primary_name.name)`)

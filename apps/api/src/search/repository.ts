@@ -200,16 +200,18 @@ function matchingRows(
 
 /**
  * Whether the record of this kind with this id matches the query as Search matches it, archived or
- * not: for the other search boxes (#106), which keep their own filters, order and paging. A record
- * without a row in the search table (a merged Supply) never matches. The rows come from the same
- * union as Search's, so the query's first word is looked up in the search table's indexes rather
- * than every row of the kind being checked word by word.
+ * not: for the other search boxes (#106), which keep their own filters, order and paging. An empty
+ * or missing query, an empty search box, keeps every record. A record without a row in the search
+ * table (a merged Supply) never matches a query. The rows come from the same union as Search's, so
+ * the query's first word is looked up in the search table's indexes rather than every row of the
+ * kind being checked word by word.
  */
 export function searchFinds(
   kind: SearchKind,
-  query: string,
+  query: string | undefined,
   id: Expression<string>,
 ): RawBuilder<boolean> {
+  if (query === undefined || query === "") return sql<boolean>`true`;
   return sql<boolean>`${id} in (
     with q as not materialized (${foldedQuery(query)})
     ${matchingRows(sql`s.record_id`, sql<boolean>`s.kind = ${kind}`, kind)}
