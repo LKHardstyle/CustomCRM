@@ -1,6 +1,6 @@
 import type { FollowUp, FollowUpPage } from "@customcrm/shared";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useState, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { api, isApiProblem } from "../api.ts";
 import { formatDueDate, isOverdue, localDate } from "../follow-ups.ts";
 import { failureMessage } from "../forms.ts";
@@ -57,9 +57,13 @@ function sourceOf(
  * The Follow-ups of a Company, of a Contact person, or for a User, oldest due first: those not
  * Done, or with the toggle all of them. Overdue ones are highlighted by the browser's date. On a
  * Company's or Contact person's page there is a button to plan one.
+ *
+ * `shown` is a Follow-up a link pointed to: the list includes Done ones, loads pages until it is
+ * there, then scrolls to it and marks it.
  */
-export function FollowUpList(props: ListOf): ReactElement {
-  const [includeDone, setIncludeDone] = useState(false);
+export function FollowUpList(props: ListOf & { shown?: string | undefined }): ReactElement {
+  const { shown } = props;
+  const [includeDone, setIncludeDone] = useState(shown !== undefined);
   const [planning, setPlanning] = useState(false);
   const toggleId = useId();
   const source = sourceOf(props, includeDone);
@@ -71,6 +75,14 @@ export function FollowUpList(props: ListOf): ReactElement {
     getNextPageParam: nextOffset,
   });
   const ofCompany = props.of === "company" || props.of === "contact-person";
+  const loaded = followUps.data?.pages.flatMap((page) => page.items) ?? [];
+  const shownLoaded = loaded.some((followUp) => followUp.id === shown);
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = followUps;
+
+  useEffect(() => {
+    if (shown === undefined || shownLoaded || !hasNextPage || isFetchingNextPage) return;
+    void fetchNextPage();
+  }, [shown, shownLoaded, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   return (
     <section>
@@ -115,11 +127,9 @@ export function FollowUpList(props: ListOf): ReactElement {
             <p className="muted">{includeDone ? "No Follow-ups yet." : "No Follow-ups to do."}</p>
           ) : (
             <ol className="follow-ups">
-              {followUps.data.pages
-                .flatMap((page) => page.items)
-                .map((followUp) => (
-                  <FollowUpItem key={followUp.id} followUp={followUp} />
-                ))}
+              {loaded.map((followUp) => (
+                <FollowUpItem key={followUp.id} followUp={followUp} shown={followUp.id === shown} />
+              ))}
             </ol>
           )}
           {followUps.hasNextPage ? (
@@ -227,11 +237,18 @@ function useArchive(followUp: FollowUp, onArchived: () => void) {
 export function FollowUpItem({
   followUp,
   onMarked = () => undefined,
+  shown = false,
 }: {
   followUp: FollowUp;
   /** Told of it as it is after being marked Done or undone here. */
   onMarked?: (marked: FollowUp) => void;
+  /** A link pointed to it: it is scrolled into view and marked. */
+  shown?: boolean;
 }): ReactElement {
+  const item = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (shown) item.current?.scrollIntoView({ block: "center" });
+  }, [shown]);
   const [editing, setEditing] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
@@ -246,7 +263,11 @@ export function FollowUpItem({
   const overdue = isOverdue(followUp, today);
 
   return (
-    <li className={overdue ? "card overdue" : "card"}>
+    <li
+      ref={item}
+      className={overdue ? "card overdue" : "card"}
+      aria-current={shown ? "true" : undefined}
+    >
       <h3>
         <Description description={followUp.description} />
       </h3>

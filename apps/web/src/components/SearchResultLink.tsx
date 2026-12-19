@@ -16,8 +16,9 @@ export function searchResultTitle(result: SearchResult): string {
 
 /**
  * Where each kind of search result opens (docs/domain/search.md): a Company and a Supply their
- * pages, a Deal or a Contract its Company's page with it open, a User their Interactions list. A Product opens the Catalogue in Admin settings for an
- * Admin, who keeps Products there, and its read-only page for anyone else.
+ * pages, a Deal or a Contract its Company's page with it open, a Follow-up its Company's page
+ * scrolled to it and highlighted, a User their Interactions list. A Product opens the Catalogue in
+ * Admin settings for an Admin, who keeps Products there, and its read-only page for anyone else.
  */
 function resultLocation(result: SearchResult, isAdmin: boolean) {
   switch (result.kind) {
@@ -34,6 +35,12 @@ function resultLocation(result: SearchResult, isAdmin: boolean) {
         to: "/companies/$companyId",
         params: { companyId: result.company.id },
         search: { contract: result.id },
+      });
+    case "follow-up":
+      return linkOptions({
+        to: "/companies/$companyId",
+        params: { companyId: result.company.id },
+        search: { followUp: result.id },
       });
     case "product":
       return isAdmin

@@ -119,7 +119,7 @@ describe.runIf(url)("Search", () => {
 
     it("shows no group when nothing matches", async () => {
       await createCompany("Initech");
-      expect(await search("globex")).toEqual({ groups: [] });
+      expect(await search("globex")).toEqual({ shortcuts: [], groups: [] });
     });
   });
 
@@ -174,6 +174,7 @@ describe.runIf(url)("Search", () => {
         { kind: "company", total: 2 },
         { kind: "deal", total: 0 },
         { kind: "contract", total: 0 },
+        { kind: "follow-up", total: 0 },
         { kind: "product", total: 0 },
         { kind: "supply", total: 0 },
         { kind: "user", total: 1 },
@@ -190,6 +191,7 @@ describe.runIf(url)("Search", () => {
           { kind: "company", total: 0 },
           { kind: "deal", total: 0 },
           { kind: "contract", total: 0 },
+          { kind: "follow-up", total: 0 },
           { kind: "product", total: 0 },
           { kind: "supply", total: 0 },
           { kind: "user", total: 0 },
@@ -210,6 +212,7 @@ describe.runIf(url)("Search", () => {
         { kind: "company", total: 1 },
         { kind: "deal", total: 0 },
         { kind: "contract", total: 0 },
+        { kind: "follow-up", total: 0 },
         { kind: "product", total: 0 },
         { kind: "supply", total: 0 },
         { kind: "user", total: 0 },
@@ -296,7 +299,7 @@ describe.runIf(url)("Search", () => {
 
     it("finds nothing when it has no letters or digits", async () => {
       await createCompany("Initech");
-      expect(await search("--")).toEqual({ groups: [] });
+      expect(await search("--")).toEqual({ shortcuts: [], groups: [] });
     });
 
     it("may be used by every Member", async () => {

@@ -4,11 +4,13 @@ import {
   searchKindLabels,
   searchStateLabels,
   type SearchResult,
+  type SearchShortcut,
 } from "@customcrm/shared";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { api } from "../api.ts";
+import { formatDueDate } from "../follow-ups.ts";
 import { useDebounced } from "../useDebounced.ts";
 import { searchResultTitle, useOpenSearchResult } from "./SearchResultLink.tsx";
 
@@ -18,6 +20,14 @@ function isTyping(target: EventTarget | null): boolean {
     target instanceof HTMLElement &&
     (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
   );
+}
+
+/** What a shortcut says (#103): "Stage: Proposal · 12 open Deals". */
+function shortcutLabel(shortcut: SearchShortcut): string {
+  const { count } = shortcut;
+  return shortcut.kind === "stage"
+    ? `Stage: ${shortcut.name} · ${String(count)} open ${count === 1 ? "Deal" : "Deals"}`
+    : `Relationship: ${shortcut.name} · ${String(count)} ${count === 1 ? "Company" : "Companies"}`;
 }
 
 /**
@@ -42,8 +52,19 @@ export function HeaderSearch(): ReactElement {
     queryFn: ({ signal }) => api.search({ q }, signal),
     enabled: searching,
   });
+  const shortcuts = searching ? (results.data?.shortcuts ?? []) : [];
   const groups = searching ? (results.data?.groups ?? []) : [];
-  const options = groups.flatMap((group) => group.results);
+  /** What each option opens, in the order shown: the shortcuts, then each group's results. */
+  const options: (() => void)[] = [
+    ...shortcuts.map((shortcut) => () => {
+      openShortcut(shortcut);
+    }),
+    ...groups.flatMap((group) =>
+      group.results.map((result) => () => {
+        openResult(result);
+      }),
+    ),
+  ];
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -64,6 +85,16 @@ export function HeaderSearch(): ReactElement {
     setOpen(false);
     setSelected(undefined);
     input.current?.blur();
+  }
+
+  /** A Stage opens the pipeline filtered to it; a Relationship, the Companies list filtered to it. */
+  function openShortcut(shortcut: SearchShortcut): void {
+    close();
+    if (shortcut.kind === "stage") {
+      void navigate({ to: "/pipeline", search: { stage: shortcut.id } });
+    } else {
+      void navigate({ to: "/", search: { relationship: [shortcut.relationship] } });
+    }
   }
 
   function openResult(result: SearchResult): void {
@@ -112,10 +143,10 @@ export function HeaderSearch(): ReactElement {
       return;
     }
     if (event.key === "Enter") {
-      const result = selected === undefined ? undefined : options[selected];
-      if (result === undefined) return;
+      const openSelected = selected === undefined ? undefined : options[selected];
+      if (openSelected === undefined) return;
       event.preventDefault();
-      openResult(result);
+      openSelected();
     }
   }
 
@@ -152,10 +183,35 @@ export function HeaderSearch(): ReactElement {
       />
       {showDropdown ? (
         <div className="search-dropdown card">
-          {groups.length === 0 ? (
+          {shortcuts.length === 0 && groups.length === 0 ? (
             <p className="muted">Nothing matches “{q}”.</p>
           ) : (
             <div role="listbox" id={listboxId} aria-label="Search results">
+              {shortcuts.length === 0 ? null : (
+                <div role="group" aria-label="Shortcuts">
+                  {shortcuts.map((shortcut) => {
+                    const position = index++;
+                    return (
+                      <div
+                        key={shortcut.kind === "stage" ? shortcut.id : shortcut.relationship}
+                        id={`${optionId}-${String(position)}`}
+                        role="option"
+                        aria-selected={position === selected}
+                        className="search-option search-shortcut"
+                        // Before the box loses focus and closes the dropdown.
+                        onMouseDown={(event) => {
+                          event.preventDefault();
+                        }}
+                        onClick={() => {
+                          openShortcut(shortcut);
+                        }}
+                      >
+                        {shortcutLabel(shortcut)}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
               {groups.map((group) => (
                 <div key={group.kind} role="group" aria-label={searchKindLabels[group.kind]}>
                   <div className="search-group-heading" aria-hidden="true">
@@ -178,19 +234,7 @@ export function HeaderSearch(): ReactElement {
                           openResult(result);
                         }}
                       >
-                        {searchResultTitle(result)}
-                        {result.company === null ? null : (
-                          <>
-                            {" "}
-                            <span className="muted">{result.company.name}</span>
-                          </>
-                        )}
-                        {result.state === null ? null : (
-                          <>
-                            {" "}
-                            <span className="muted">{searchStateLabels[result.state]}</span>
-                          </>
-                        )}
+                        <ResultRow result={result} />
                       </div>
                     );
                   })}
@@ -215,4 +259,48 @@ export function HeaderSearch(): ReactElement {
       ) : null}
     </div>
   );
+}
+
+/** What a result shows: its title, then what tells it apart from others of the same title. */
+function ResultRow({ result }: { result: SearchResult }): ReactElement {
+  switch (result.kind) {
+    case "follow-up":
+      return (
+        <>
+          <div>{result.title}</div>
+          <div className="muted search-option-details">
+            {result.company.name} · Due {formatDueDate(result.dueDate)}
+            {result.state === "done" ? <span className="badge">Done</span> : null}
+          </div>
+        </>
+      );
+    case "deal":
+    case "contract":
+      return (
+        <>
+          {searchResultTitle(result)} <span className="muted">{result.company.name}</span>
+          {result.state === null ? null : (
+            <>
+              {" "}
+              <span className="muted">{searchStateLabels[result.state]}</span>
+            </>
+          )}
+        </>
+      );
+    case "company":
+    case "product":
+    case "supply":
+    case "user":
+      return (
+        <>
+          {result.title}
+          {result.state === null ? null : (
+            <>
+              {" "}
+              <span className="muted">{searchStateLabels[result.state]}</span>
+            </>
+          )}
+        </>
+      );
+  }
 }

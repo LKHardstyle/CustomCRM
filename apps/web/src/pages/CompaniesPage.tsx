@@ -12,13 +12,29 @@ import { useDebounced } from "../useDebounced.ts";
 
 const PAGE_SIZE = 25;
 
-export function CompaniesPage(): ReactElement {
+/**
+ * The Companies list. Its Relationship filter lives in the page's URL, so that a Relationship
+ * shortcut (#103) can open the list filtered; changing it goes back to the first page.
+ */
+export function CompaniesPage({
+  relationship,
+  onRelationshipChange,
+}: {
+  relationship: readonly RelationshipFilterValue[];
+  onRelationshipChange: (value: RelationshipFilterValue[]) => void;
+}): ReactElement {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
-  const [relationship, setRelationship] = useState<RelationshipFilterValue[]>([]);
   const [setByHand, setSetByHand] = useState(false);
   const [offset, setOffset] = useState(0);
+  // Back to the first page when the filter changes, from the filter or from a shortcut.
+  const filterKey = relationship.join(",");
+  const [offsetFilterKey, setOffsetFilterKey] = useState(filterKey);
+  if (offsetFilterKey !== filterKey) {
+    setOffsetFilterKey(filterKey);
+    setOffset(0);
+  }
   const [creating, setCreating] = useState(false);
   const debouncedSearch = useDebounced(search);
 
@@ -28,7 +44,7 @@ export function CompaniesPage(): ReactElement {
       api.listCompanies(
         {
           search: debouncedSearch,
-          relationship,
+          relationship: [...relationship],
           // Sent only when ticked: left out, it filters nothing.
           ...(setByHand ? { setByHand } : {}),
           limit: PAGE_SIZE,
@@ -91,13 +107,7 @@ export function CompaniesPage(): ReactElement {
         />
       </label>
 
-      <RelationshipFilter
-        value={relationship}
-        onChange={(value) => {
-          setRelationship(value);
-          setOffset(0);
-        }}
-      />
+      <RelationshipFilter value={relationship} onChange={onRelationshipChange} />
 
       <label className="checkbox filter-toggle">
         <input

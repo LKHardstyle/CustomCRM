@@ -1,13 +1,10 @@
 import {
   SEARCH_DROPDOWN_LIMIT,
   SEARCH_KINDS,
-  SEARCH_PAGE_LIMIT,
   type SearchDropdown,
   type SearchGroup,
   type SearchKind,
   type SearchPage,
-  type SearchQueryData,
-  type SearchResponse,
   type SearchResult,
 } from "@customcrm/shared";
 import { sql, type RawBuilder } from "kysely";
@@ -24,7 +21,7 @@ import type { Db } from "../db/database.ts";
 const TYPO_MIN_LENGTH = 4;
 
 /** The query, folded, and its words. One row; every match condition reads it. */
-function foldedQuery(q: string): RawBuilder<unknown> {
+export function foldedQuery(q: string): RawBuilder<unknown> {
   return sql`
     select
       search_fold(${q}) as folded,
@@ -100,10 +97,22 @@ const lineHits = sql`
 `;
 
 /**
- * Every query word matches the record, or a Product or Supply on its lines. The lines are read only
- * for a Deal or a Contract that a word doesn't match by its own text.
+ * Every query word matches. The first word is also checked on its own: the same condition, but one
+ * Postgres answers from the search table's two GIN indexes before checking every word row by row.
+ * For anything with words and a name text, such as a shortcut; a row of the search table matches
+ * with `recordMatches`.
  */
-const matches = sql<boolean>`not exists (
+export const matches = sql<boolean>`cardinality(q.words) > 0
+  and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
+  and not exists (
+    select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`, sql`s.words`)}
+  )`;
+
+/**
+ * Every query word matches a row of the search table, or a Product or Supply on its lines. The
+ * lines are read only for a Deal or a Contract that a word doesn't match by its own text.
+ */
+const recordMatches = sql<boolean>`not exists (
   select 1 from unnest(q.words) as word
   where not (
     ${wordMatches(sql`word`, sql`s.words`)}
@@ -119,16 +128,24 @@ const names = sql`string_to_array(s.name_text, chr(31))`;
 
 /**
  * How well a match matches, best first: 1 a name of it is the query, 2 a name of it starts with
- * the query, 3 every query word starts a word of its names, 4 the other text or a line's Product
- * or Supply matches too, 5 only by typo.
+ * the query, 3 every query word starts a word of its names, 4 the other words (`words`) match too,
+ * 5 only by typo.
  */
-const tier = sql<number>`case
-  when q.folded = any(${names}) then 1
-  when exists (select 1 from unnest(${names}) as name where starts_with(name, q.folded)) then 2
-  when ${everyWordStarts(sql`search_words(s.name_text)`)} then 3
-  when ${everyWordStarts(allWords)} then 4
-  else 5
-end`;
+function tierBy(words: RawBuilder<unknown>): RawBuilder<number> {
+  return sql<number>`case
+    when q.folded = any(${names}) then 1
+    when exists (select 1 from unnest(${names}) as name where starts_with(name, q.folded)) then 2
+    when ${everyWordStarts(sql`search_words(s.name_text)`)} then 3
+    when ${everyWordStarts(words)} then 4
+    else 5
+  end`;
+}
+
+/** The tier of anything with words and a name text, such as a shortcut. */
+export const tier = tierBy(sql`s.words`);
+
+/** The tier of a row of the search table: a match through a line's Product or Supply is tier 4. */
+const recordTier = tierBy(allWords);
 
 interface Ranked {
   kind: SearchKind;
@@ -138,7 +155,8 @@ interface Ranked {
 
 /**
  * The query (`q`) and every record it matches (`matched`), optionally of one kind only, then each
- * match's position within its kind (`ranked`): by tier, open before finished, then by name.
+ * match's position within its kind (`ranked`): by tier, open before finished, then Follow-ups by
+ * due day, earliest first, and everything else by name.
  */
 function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
   return sql`
@@ -148,20 +166,20 @@ function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
     matched as (
       -- Records the query's first word matches themselves: Postgres finds them from the search
       -- table's two GIN indexes before checking every word row by row.
-      select s.kind, s.record_id, s.finished, s.name_text, ${tier} as tier
+      select s.kind, s.record_id, s.finished, s.due_on, s.name_text, ${recordTier} as tier
       from search_entries s cross join q
       where not s.archived
         and cardinality(q.words) > 0
         and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
-        and ${matches}
+        and ${recordMatches}
         ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
       union
       -- Deals and Contracts it matches only through a line.
-      select s.kind, s.record_id, s.finished, s.name_text, ${tier} as tier
+      select s.kind, s.record_id, s.finished, s.due_on, s.name_text, ${recordTier} as tier
       from (${lineHits}) as h
       join search_entries s on s.kind = h.kind and s.record_id = h.record_id
       cross join q
-      where not s.archived and ${matches}
+      where not s.archived and ${recordMatches}
         ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
     ),
     ranked as (
@@ -169,7 +187,7 @@ function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
         kind,
         record_id,
         row_number() over (
-          partition by kind order by tier, finished, name_text, record_id
+          partition by kind order by tier, finished, due_on, name_text, record_id
         ) as position,
         count(*) over (partition by kind) as total
       from matched
@@ -294,6 +312,30 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
       startDate: row.start_date,
     }));
   },
+  "follow-up": async (db, ids) => {
+    const rows = await db
+      .selectFrom("follow_ups as f")
+      .innerJoin("companies as c", "c.id", "f.company_id")
+      .select([
+        "f.id",
+        "f.description",
+        sql<string>`to_char(f.due_on, 'YYYY-MM-DD')`.as("due_date"),
+        "f.done_at",
+        "f.archived_at",
+        "c.id as company_id",
+        "c.name as company_name",
+      ])
+      .where("f.id", "in", ids)
+      .execute();
+    return rows.map((row) => ({
+      kind: "follow-up",
+      id: row.id,
+      title: row.description,
+      company: { id: row.company_id, name: row.company_name },
+      state: row.archived_at !== null ? "archived" : row.done_at !== null ? "done" : null,
+      dueDate: row.due_date,
+    }));
+  },
   product: async (db, ids) => {
     const rows = await db
       .selectFrom("products")
@@ -339,8 +381,11 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
   },
 };
 
-/** The dropdown: for each kind with matches, its total and its best few, in the fixed kind order. */
-export async function searchDropdown(db: Db, q: string): Promise<SearchDropdown> {
+/**
+ * The dropdown's groups: for each kind with matches, its total and its best few, in the fixed kind
+ * order. Its shortcuts come from `searchShortcuts`.
+ */
+export async function searchDropdown(db: Db, q: string): Promise<Pick<SearchDropdown, "groups">> {
   const ranked = new Map<SearchKind, Ranked[]>();
   for (const match of await bestMatches(db, q, SEARCH_DROPDOWN_LIMIT)) {
     ranked.set(match.kind, [...(ranked.get(match.kind) ?? []), match]);
@@ -377,16 +422,4 @@ export async function searchPage(
     total: totals.get(type) ?? 0,
     kinds: SEARCH_KINDS.map((kind) => ({ kind, total: totals.get(kind) ?? 0 })),
   };
-}
-
-/** The dropdown without `type`; the results page with it. */
-export function search(db: Db, query: SearchQueryData): Promise<SearchResponse> {
-  return query.type === undefined
-    ? searchDropdown(db, query.q)
-    : searchPage(db, {
-        q: query.q,
-        type: query.type,
-        limit: query.limit ?? SEARCH_PAGE_LIMIT,
-        offset: query.offset ?? 0,
-      });
 }
