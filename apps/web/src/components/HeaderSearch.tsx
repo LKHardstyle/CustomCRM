@@ -2,6 +2,7 @@ import {
   SEARCH_QUERY_MAX,
   SEARCH_QUERY_MIN,
   searchKindLabels,
+  searchStateLabels,
   type SearchResult,
   type SearchShortcut,
 } from "@customcrm/shared";
@@ -95,10 +96,14 @@ export function HeaderSearch(): ReactElement {
 
   function openResult(result: SearchResult): void {
     close();
-    // Companies are the only kind yet: this stops compiling once there are others, which then
-    // need a `switch (result.kind)` with a place to open each.
-    result.kind satisfies "company";
-    void navigate({ to: "/companies/$companyId", params: { companyId: result.id } });
+    switch (result.kind) {
+      case "company":
+        void navigate({ to: "/companies/$companyId", params: { companyId: result.id } });
+        return;
+      case "user":
+        void navigate({ to: "/interactions", search: { user: result.id } });
+        return;
+    }
   }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
@@ -214,6 +219,12 @@ export function HeaderSearch(): ReactElement {
                         }}
                       >
                         {result.title}
+                        {result.state === null ? null : (
+                          <>
+                            {" "}
+                            <span className="muted">{searchStateLabels[result.state]}</span>
+                          </>
+                        )}
                       </div>
                     );
                   })}

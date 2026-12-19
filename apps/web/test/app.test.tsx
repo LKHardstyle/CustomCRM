@@ -5533,6 +5533,48 @@ describe("header search", () => {
     expect(screen.queryByRole("listbox")).toBeNull();
   });
 
+  it("opens a User's Interactions, a Deactivated User marked", async () => {
+    const BEN = { id: "77777777-7777-4777-8777-777777777777", displayName: "Ben Bauer" };
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/search": () =>
+        Response.json({
+          groups: [
+            {
+              kind: "user",
+              total: 1,
+              results: [
+                {
+                  kind: "user",
+                  id: BEN.id,
+                  title: BEN.displayName,
+                  company: null,
+                  state: "deactivated",
+                },
+              ],
+            },
+          ],
+        } satisfies SearchDropdown),
+      "GET /api/users": () =>
+        Response.json({
+          items: [
+            { id: ADA.id, displayName: ADA.displayName, deactivated: false },
+            { ...BEN, deactivated: true },
+          ],
+        }),
+      [`GET /api/users/${BEN.id}/interactions`]: () => Response.json({ items: [], total: 0 }),
+    });
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await searchBox(), "ben");
+    const group = await screen.findByRole("group", { name: "Users" });
+    const option = within(group).getByRole("option", { name: "Ben Bauer Deactivated" });
+
+    await user.click(option);
+    expect(await screen.findByRole("heading", { name: "Ben Bauer's Interactions" })).toBeDefined();
+    expect(calls.some((c) => c.path === `/api/users/${BEN.id}/interactions`)).toBe(true);
+  });
+
   it("says when nothing matches", async () => {
     mockApi({
       "GET /api/companies": () => Response.json({ items: [], total: 0 }),
