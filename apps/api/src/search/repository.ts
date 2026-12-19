@@ -122,6 +122,20 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
       state: row.archived_at === null ? null : "archived",
     }));
   },
+  product: async (db, ids) => {
+    const rows = await db
+      .selectFrom("products")
+      .select(["id", "name", "retired_at"])
+      .where("id", "in", ids)
+      .execute();
+    return rows.map((row) => ({
+      kind: "product",
+      id: row.id,
+      title: row.name,
+      company: null,
+      state: row.retired_at === null ? null : "retired",
+    }));
+  },
 };
 
 /** The dropdown: for each kind with matches, its total and its best few, in the fixed kind order. */

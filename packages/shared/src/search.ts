@@ -5,13 +5,14 @@ import { idSchema } from "./contacts.ts";
  * The kinds of record Search finds (#64, ADR 0008), in the fixed order the dropdown groups them.
  * A new kind is added here, in its place in that order.
  */
-export const SEARCH_KINDS = ["company"] as const;
+export const SEARCH_KINDS = ["company", "product"] as const;
 export const searchKindSchema = z.enum(SEARCH_KINDS);
 export type SearchKind = z.infer<typeof searchKindSchema>;
 
 /** What the dropdown calls each kind's group. */
 export const searchKindLabels: Record<SearchKind, string> = {
   company: "Companies",
+  product: "Products",
 };
 
 /** How many results of each kind the dropdown shows. */
@@ -63,8 +64,24 @@ export const companySearchResultSchema = z.object({
   ...searchResultFields,
 });
 
+/** A Product: marked Retired once retired. It belongs to no Company. */
+export const productSearchResultSchema = z.object({
+  kind: z.literal("product"),
+  ...searchResultFields,
+});
+
+/** A Supply, titled by its primary name, whichever of its names matched. It belongs to no Company. */
+export const supplySearchResultSchema = z.object({
+  kind: z.literal("supply"),
+  ...searchResultFields,
+});
+
 /** One result: each kind adds what its row in the UI needs. */
-export const searchResultSchema = z.discriminatedUnion("kind", [companySearchResultSchema]);
+export const searchResultSchema = z.discriminatedUnion("kind", [
+  companySearchResultSchema,
+  productSearchResultSchema,
+  supplySearchResultSchema,
+]);
 export type SearchResult = z.infer<typeof searchResultSchema>;
 
 /** One kind's matches in the dropdown: how many there are, and the best few. */
