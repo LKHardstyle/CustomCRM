@@ -4,9 +4,13 @@ import type { ReactElement } from "react";
 
 /**
  * Where each kind of search result opens (docs/domain/search.md): a Company its page, a User their
- * Interactions list.
+ * Interactions list. An archived result of any kind opens in the Archived view, as archived
+ * records do: on its kind's tab, found there by its title.
  */
 function resultLocation(result: SearchResult) {
+  if (result.state === "archived") {
+    return linkOptions({ to: "/archived", search: { kind: result.kind, search: result.title } });
+  }
   switch (result.kind) {
     case "company":
       return linkOptions({ to: "/companies/$companyId", params: { companyId: result.id } });

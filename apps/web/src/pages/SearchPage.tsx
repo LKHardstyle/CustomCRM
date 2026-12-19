@@ -10,25 +10,42 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, type ReactElement } from "react";
 import { api } from "../api.ts";
 import { ErrorMessage } from "../components/ErrorMessage.tsx";
+import { useMayUseArchivedView } from "../signedInUser.ts";
 import { SearchResultLink } from "../components/SearchResultLink.tsx";
 import { nextOffset, PAGE_SIZE } from "../paging.ts";
 
 /**
  * The search results page (#64, docs/domain/search.md): one tab per kind with its count, and the
- * chosen kind's matches in rank order, a page at a time. The query and the kind are in the URL.
- * Without a kind, it opens on the first kind with results.
+ * chosen kind's matches in rank order, a page at a time. The query, the kind and whether archived
+ * records are included are in the URL. Without a kind, it opens on the first kind with results.
+ * "Include archived" is offered to those who get the Archived view; the API adds only what each
+ * of them may see there.
  */
-export function SearchPage({ q, type }: { q: string; type: SearchKind | undefined }): ReactElement {
+export function SearchPage({
+  q,
+  type,
+  includeArchived,
+}: {
+  q: string;
+  type: SearchKind | undefined;
+  includeArchived: boolean;
+}): ReactElement {
   const navigate = useNavigate();
   const id = useId();
+  const mayIncludeArchived = useMayUseArchivedView();
+  /** The URL parameter, present only when ticked. */
+  const archived = includeArchived ? { includeArchived: true as const } : {};
   const query = q.trim();
   const valid = query.length >= SEARCH_QUERY_MIN && query.length <= SEARCH_QUERY_MAX;
   const kind = type ?? SEARCH_KINDS[0];
 
   const results = useInfiniteQuery({
-    queryKey: ["search", "page", query, kind],
+    queryKey: ["search", "page", query, kind, includeArchived],
     queryFn: ({ pageParam, signal }) =>
-      api.searchPage({ q: query, type: kind, limit: PAGE_SIZE, offset: pageParam }, signal),
+      api.searchPage(
+        { q: query, type: kind, limit: PAGE_SIZE, offset: pageParam, ...archived },
+        signal,
+      ),
     initialPageParam: 0,
     getNextPageParam: nextOffset,
     enabled: valid,
@@ -40,8 +57,12 @@ export function SearchPage({ q, type }: { q: string; type: SearchKind | undefine
   useEffect(() => {
     if (type !== undefined || kinds === undefined) return;
     const first = kinds.find((k) => k.total > 0)?.kind ?? kind;
-    void navigate({ to: "/search", search: { q, type: first }, replace: true });
-  }, [type, kinds, kind, q, navigate]);
+    void navigate({
+      to: "/search",
+      search: { q, type: first, ...(includeArchived ? { includeArchived: true } : {}) },
+      replace: true,
+    });
+  }, [type, kinds, kind, q, includeArchived, navigate]);
 
   if (!valid) {
     return (
@@ -60,6 +81,25 @@ export function SearchPage({ q, type }: { q: string; type: SearchKind | undefine
       <header className="page-header">
         <h1>Search results for “{query}”</h1>
       </header>
+      {mayIncludeArchived ? (
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={includeArchived}
+            onChange={(event) => {
+              void navigate({
+                to: "/search",
+                search: {
+                  q,
+                  ...(type === undefined ? {} : { type }),
+                  ...(event.target.checked ? { includeArchived: true } : {}),
+                },
+              });
+            }}
+          />{" "}
+          Include archived
+        </label>
+      ) : null}
       <ErrorMessage message={results.isError ? "Could not search." : undefined} />
       {kinds === undefined ? null : (
         <>
@@ -68,7 +108,7 @@ export function SearchPage({ q, type }: { q: string; type: SearchKind | undefine
               <Link
                 key={tab.kind}
                 to="/search"
-                search={{ q, type: tab.kind }}
+                search={{ q, type: tab.kind, ...archived }}
                 role="tab"
                 id={`${id}-tab-${tab.kind}`}
                 aria-selected={tab.kind === kind}
