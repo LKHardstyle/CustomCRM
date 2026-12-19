@@ -10,7 +10,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { api } from "../api.ts";
 import { useDebounced } from "../useDebounced.ts";
-import { useOpenSearchResult } from "./SearchResultLink.tsx";
+import { searchResultTitle, useOpenSearchResult } from "./SearchResultLink.tsx";
 
 /** Whether a key press lands in a field where the User is typing text. */
 function isTyping(target: EventTarget | null): boolean {
@@ -178,7 +178,7 @@ export function HeaderSearch(): ReactElement {
                           openResult(result);
                         }}
                       >
-                        {result.title}
+                        {searchResultTitle(result)}
                         {result.company === null ? null : (
                           <>
                             {" "}

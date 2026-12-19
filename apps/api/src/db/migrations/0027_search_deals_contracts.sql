@@ -32,3 +32,52 @@ create trigger deals_search
   for each row execute function search_deals_trigger();
 
 select search_put_deal(d) from deals d;
+
+-- ---------- Contracts ----------
+
+-- No name. A partnership Contract's about and accomplishes: by prefix only. A sales or supplier
+-- Contract has no text of its own: it is found by its lines' Products and Supplies. One with an
+-- end date has ended (whether or not that day has come, as it can't be changed any more): it ranks
+-- after running ones.
+create function search_put_contract(k contracts) returns void
+  language sql volatile
+  begin atomic
+    select search_put(
+      'contract',
+      k.id,
+      k.company_id,
+      null,
+      concat_ws(' ', k.about, k.accomplishes),
+      k.archived_at is not null,
+      k.ends_on is not null
+    );
+  end;
+
+create function search_contracts_trigger() returns trigger
+  language plpgsql
+  as $$
+  begin
+    if tg_op = 'DELETE' then
+      delete from search_entries where kind = 'contract' and record_id = old.id;
+      return old;
+    end if;
+    perform search_put_contract(new);
+    return new;
+  end;
+  $$;
+
+create trigger contracts_search
+  after insert or update or delete on contracts
+  for each row execute function search_contracts_trigger();
+
+select search_put_contract(k) from contracts k;
+
+-- ---------- Lines ----------
+
+-- Search finds the Deals and Contracts with a line of a Product or Supply the query's first word
+-- matches, from that Product's or Supply's row: these find their lines.
+create index deal_lines_product_idx on deal_lines (product_id, deal_id);
+create index contract_lines_product_idx on contract_lines (product_id, contract_id)
+  where product_id is not null;
+create index contract_lines_supply_idx on contract_lines (supply_id, contract_id)
+  where supply_id is not null;

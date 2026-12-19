@@ -1,11 +1,13 @@
 import { z } from "zod";
 import { idSchema } from "./contacts.ts";
+import { contractTermSchema } from "./contracts.ts";
+import { calendarDateSchema } from "./follow-ups.ts";
 
 /**
  * The kinds of record Search finds (#64, ADR 0008), in the fixed order the dropdown groups them.
  * A new kind is added here, in its place in that order.
  */
-export const SEARCH_KINDS = ["company", "deal", "product", "supply", "user"] as const;
+export const SEARCH_KINDS = ["company", "deal", "contract", "product", "supply", "user"] as const;
 export const searchKindSchema = z.enum(SEARCH_KINDS);
 export type SearchKind = z.infer<typeof searchKindSchema>;
 
@@ -13,6 +15,7 @@ export type SearchKind = z.infer<typeof searchKindSchema>;
 export const searchKindLabels: Record<SearchKind, string> = {
   company: "Companies",
   deal: "Deals",
+  contract: "Contracts",
   product: "Products",
   supply: "Supplies",
   user: "Users",
@@ -109,6 +112,21 @@ export const dealSearchResultSchema = z.object({
   company: searchCompanySchema,
 });
 
+/**
+ * A Contract, which has no name: titled by its term and kind ("Ongoing sales Contract",
+ * "Partnership Contract"), with its kind, term and start date for the UI to tell it apart. Marked
+ * Ended once it has an end date.
+ */
+export const contractSearchResultSchema = z.object({
+  kind: z.literal("contract"),
+  ...searchResultFields,
+  company: searchCompanySchema,
+  contractKind: z.enum(["sales", "supplier", "partnership"]),
+  /** Null for a partnership Contract. */
+  term: contractTermSchema.nullable(),
+  startDate: calendarDateSchema,
+});
+
 /** A Product: marked Retired once retired. It belongs to no Company. */
 export const productSearchResultSchema = z.object({
   kind: z.literal("product"),
@@ -131,6 +149,7 @@ export const userSearchResultSchema = z.object({
 export const searchResultSchema = z.discriminatedUnion("kind", [
   companySearchResultSchema,
   dealSearchResultSchema,
+  contractSearchResultSchema,
   productSearchResultSchema,
   supplySearchResultSchema,
   userSearchResultSchema,

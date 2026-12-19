@@ -5802,6 +5802,7 @@ describe("header search", () => {
 
   describe("Deals and Contracts", () => {
     const RENEWAL = "88888888-8888-4888-8888-888888888881";
+    const FAIR = "88888888-8888-4888-8888-888888888883";
     const DEALS: SearchDropdown = {
       groups: [
         {
@@ -5821,6 +5822,22 @@ describe("header search", () => {
               title: "Licences",
               company: { id: COMPANY.id, name: "Acme GmbH" },
               state: "lost",
+            },
+          ],
+        },
+        {
+          kind: "contract",
+          total: 1,
+          results: [
+            {
+              kind: "contract",
+              id: FAIR,
+              title: "Partnership Contract",
+              company: { id: COMPANY.id, name: "Acme GmbH" },
+              state: "ended",
+              contractKind: "partnership",
+              term: null,
+              startDate: "2026-02-01",
             },
           ],
         },
@@ -5862,6 +5879,26 @@ describe("header search", () => {
       expect(await screen.findByRole("heading", { name: "Acme GmbH" })).toBeDefined();
       expect(router.state.location.pathname).toBe(`/companies/${COMPANY.id}`);
       expect(router.state.location.search).toEqual({ deal: RENEWAL });
+    });
+
+    it("shows a Contract by its kind and start date, with its Company, an ended one marked Ended", async () => {
+      renderAt("/");
+      await typed("fair");
+      const contracts = await screen.findByRole("group", { name: "Contracts" });
+      expect(within(contracts).getByRole("option").textContent).toBe(
+        "Partnership Contract from 1 Feb 2026 Acme GmbH Ended",
+      );
+    });
+
+    it("opens a Contract on its Company's page with the Contract open", async () => {
+      const router = renderAt("/");
+      await typed("fair");
+      await userEvent
+        .setup()
+        .click(await screen.findByRole("option", { name: /^Partnership Contract/ }));
+      expect(await screen.findByRole("heading", { name: "Acme GmbH" })).toBeDefined();
+      expect(router.state.location.pathname).toBe(`/companies/${COMPANY.id}`);
+      expect(router.state.location.search).toEqual({ contract: FAIR });
     });
   });
 });

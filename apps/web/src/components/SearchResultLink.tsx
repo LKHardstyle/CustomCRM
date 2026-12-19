@@ -1,11 +1,22 @@
 import { hasAdminPowersEverywhere, searchStateLabels, type SearchResult } from "@customcrm/shared";
 import { Link, linkOptions, useNavigate } from "@tanstack/react-router";
 import type { ReactElement } from "react";
+import { formatDueDate } from "../follow-ups.ts";
 import { useSignedInUser } from "../signedInUser.ts";
 
 /**
+ * A result's title as it is shown: a Contract, which has no name, by its kind and start date
+ * ("Partnership Contract from 1 Feb 2026"), as the Company page names it.
+ */
+export function searchResultTitle(result: SearchResult): string {
+  return result.kind === "contract"
+    ? `${result.title} from ${formatDueDate(result.startDate)}`
+    : result.title;
+}
+
+/**
  * Where each kind of search result opens (docs/domain/search.md): a Company and a Supply their
- * pages, a Deal its Company's page with the Deal open, a User their Interactions list. A Product opens the Catalogue in Admin settings for an
+ * pages, a Deal or a Contract its Company's page with it open, a User their Interactions list. A Product opens the Catalogue in Admin settings for an
  * Admin, who keeps Products there, and its read-only page for anyone else.
  */
 function resultLocation(result: SearchResult, isAdmin: boolean) {
@@ -17,6 +28,12 @@ function resultLocation(result: SearchResult, isAdmin: boolean) {
         to: "/companies/$companyId",
         params: { companyId: result.company.id },
         search: { deal: result.id },
+      });
+    case "contract":
+      return linkOptions({
+        to: "/companies/$companyId",
+        params: { companyId: result.company.id },
+        search: { contract: result.id },
       });
     case "product":
       return isAdmin
@@ -48,7 +65,7 @@ export function SearchResultLink({ result }: { result: SearchResult }): ReactEle
   const isAdmin = useIsAdmin();
   return (
     <Link {...resultLocation(result, isAdmin)} className="search-result">
-      <span>{result.title}</span>
+      <span>{searchResultTitle(result)}</span>
       {result.company === null ? null : <span className="muted">{result.company.name}</span>}
       {result.state === null ? null : (
         <span className="badge">{searchStateLabels[result.state]}</span>

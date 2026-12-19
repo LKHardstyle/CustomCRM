@@ -1,5 +1,7 @@
 import {
   searchDropdownSchema,
+  supplySchema,
+  type Supply,
   type Deal,
   type SearchDropdown,
   type SearchKind,
@@ -21,7 +23,7 @@ const url = testDatabaseUrl();
 describe.runIf(url)("Search for Deals and Contracts", () => {
   const t = interactionsBed(url ?? "");
   const { product, editProduct, opened, lost } = dealHelpers(t);
-  const { ownedCompany } = contractHelpers(t);
+  const { ownedCompany, entered, end } = contractHelpers(t);
 
   async function search(q: string): Promise<SearchDropdown> {
     const res = await t.call("GET", `/search?${new URLSearchParams({ q }).toString()}`);
@@ -40,6 +42,20 @@ describe.runIf(url)("Search for Deals and Contracts", () => {
   async function ok(path: string, body: object, status = 200): Promise<void> {
     const res = await t.call("POST", path, body);
     expect(res.statusCode, res.body).toBe(status);
+  }
+
+  async function supply(name: string, otherNames: string[] = []): Promise<Supply> {
+    const res = await t.asAdmin("/supplies", { name, unit: "box" });
+    expect(res.statusCode).toBe(201);
+    const made = supplySchema.parse(res.json());
+    if (otherNames.length === 0) return made;
+    const named = await t.asAdmin(
+      `/supplies/${made.id}`,
+      { version: made.version, addNames: otherNames },
+      "PATCH",
+    );
+    expect(named.statusCode).toBe(200);
+    return supplySchema.parse(named.json());
   }
 
   /** Opens a Deal at the Company selling these Products, one each. */
@@ -130,5 +146,81 @@ describe.runIf(url)("Search for Deals and Contracts", () => {
     });
   });
 
-  void titles;
+  describe("Contracts", () => {
+    const PARTNERSHIP = {
+      kind: "partnership",
+      startDate: "2026-02-01",
+      about: "Joint stand at the trade fair",
+      accomplishes: "More visitors for both",
+    };
+
+    it("a partnership one is found by what it is about and accomplishes, by word prefix only", async () => {
+      const globex = await ownedCompany("Globex");
+      const partnership = await entered(globex.id, PARTNERSHIP);
+      const asFound: SearchResult = {
+        kind: "contract",
+        id: partnership.id,
+        title: "Partnership Contract",
+        company: { id: globex.id, name: "Globex" },
+        state: null,
+        contractKind: "partnership",
+        term: null,
+        startDate: "2026-02-01",
+      };
+      for (const q of ["trade fair", "joint", "visit both"]) {
+        expect(await found("contract", q), q).toEqual([asFound]);
+      }
+      // No typo in these texts, and no match inside a word.
+      expect(await found("contract", "visitros")).toEqual([]);
+      expect(await found("contract", "air")).toEqual([]);
+    });
+
+    it("a sales one is found by its Products' names, a supplier one by every name of its Supplies", async () => {
+      const globex = await ownedCompany("Globex");
+      const licence = await product("Enterprise Licence", 100);
+      const paper = await supply("Printer paper", ["A4 paper"]);
+      const sales = await entered(globex.id, {
+        kind: "sales",
+        term: "ongoing",
+        startDate: "2026-03-01",
+        lines: [{ productId: licence.id, quantity: 1 }],
+      });
+      const supplier = await entered(globex.id, {
+        kind: "supplier",
+        term: "one-time",
+        startDate: "2026-04-01",
+        lines: [{ supplyId: paper.id, quantity: 10, price: 450 }],
+      });
+      expect(await found("contract", "enterprise lic")).toEqual([
+        {
+          kind: "contract",
+          id: sales.id,
+          title: "Ongoing sales Contract",
+          company: { id: globex.id, name: "Globex" },
+          state: null,
+          contractKind: "sales",
+          term: "ongoing",
+          startDate: "2026-03-01",
+        },
+      ]);
+      for (const q of ["printer", "a4"]) {
+        expect(
+          (await found("contract", q)).map((r) => [r.id, r.title]),
+          q,
+        ).toEqual([[supplier.id, "One-time supplier Contract"]]);
+      }
+      expect(await found("contract", "Enterprize")).toEqual([]);
+    });
+
+    it("are marked Ended once ended, after running ones of the same tier", async () => {
+      const globex = await ownedCompany("Globex");
+      const ended = await entered(globex.id, PARTNERSHIP);
+      const running = await entered(globex.id, { ...PARTNERSHIP, startDate: "2026-03-01" });
+      await end(ended.id, { version: 1, endDate: "2026-12-01" });
+      expect((await found("contract", "trade")).map((r) => [r.id, r.state])).toEqual([
+        [running.id, null],
+        [ended.id, "ended"],
+      ]);
+    });
+  });
 });

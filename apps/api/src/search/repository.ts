@@ -211,6 +211,15 @@ async function load(db: Db, kind: SearchKind, ids: string[]): Promise<SearchResu
   return ids.flatMap((id) => results.get(id) ?? []);
 }
 
+/** A Contract has no name: "Ongoing sales Contract", "One-time supplier Contract", "Partnership Contract". */
+function contractTitle(
+  kind: "sales" | "supplier" | "partnership",
+  term: "ongoing" | "one-time" | null,
+): string {
+  if (kind === "partnership") return "Partnership Contract";
+  return `${term === "one-time" ? "One-time" : "Ongoing"} ${kind} Contract`;
+}
+
 /**
  * What each kind's results show, read from the records themselves for the given ids. The search
  * table holds only folded text, never what is shown.
@@ -243,6 +252,33 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
       title: row.title,
       company: { id: row.company_id, name: row.name },
       state: row.archived_at !== null ? "archived" : row.state === "open" ? null : row.state,
+    }));
+  },
+  contract: async (db, ids) => {
+    const rows = await db
+      .selectFrom("contracts as k")
+      .innerJoin("companies as c", "c.id", "k.company_id")
+      .select([
+        "k.id",
+        "k.kind",
+        "k.term",
+        sql<string>`to_char(k.starts_on, 'YYYY-MM-DD')`.as("start_date"),
+        "k.ends_on",
+        "k.archived_at",
+        "c.id as company_id",
+        "c.name",
+      ])
+      .where("k.id", "in", ids)
+      .execute();
+    return rows.map((row) => ({
+      kind: "contract",
+      id: row.id,
+      title: contractTitle(row.kind, row.term),
+      company: { id: row.company_id, name: row.name },
+      state: row.archived_at !== null ? "archived" : row.ends_on === null ? null : "ended",
+      contractKind: row.kind,
+      term: row.term,
+      startDate: row.start_date,
     }));
   },
   product: async (db, ids) => {

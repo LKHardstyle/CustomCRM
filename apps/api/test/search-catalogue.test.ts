@@ -192,6 +192,7 @@ describe.runIf(url)("Search for Products and Supplies", () => {
       expect(first.kinds).toEqual([
         { kind: "company", total: 0 },
         { kind: "deal", total: 0 },
+        { kind: "contract", total: 0 },
         { kind: "product", total: 1 },
         { kind: "supply", total: 3 },
         { kind: "user", total: 0 },
