@@ -9,6 +9,11 @@ export const SEARCH_KINDS = ["company"] as const;
 export const searchKindSchema = z.enum(SEARCH_KINDS);
 export type SearchKind = z.infer<typeof searchKindSchema>;
 
+/** What the dropdown calls each kind's group. */
+export const searchKindLabels: Record<SearchKind, string> = {
+  company: "Companies",
+};
+
 /** How many results of each kind the dropdown shows. */
 export const SEARCH_DROPDOWN_LIMIT = 3;
 

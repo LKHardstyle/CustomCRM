@@ -7,6 +7,7 @@ import { localDate } from "../follow-ups.ts";
 import { mayUseArchivedView, OwnedCompaniesContext, SignedInUserContext } from "../signedInUser.ts";
 import { useSession } from "../useSession.ts";
 import { ErrorMessage } from "./ErrorMessage.tsx";
+import { HeaderSearch } from "./HeaderSearch.tsx";
 
 /** Where sign-in starts; the API brings the User back to `returnTo` afterwards. */
 export function signInUrl(returnTo: string): string {
@@ -111,6 +112,7 @@ export function SignedInLayout({ leave }: { leave: (url: string) => void }): Rea
         <Link to="/pipeline">Pipeline</Link>
         {mayUseArchivedView(user, ownedCompanyIds) ? <Link to="/archived">Archived</Link> : null}
         {hasAdminPowersEverywhere(user.role) ? <Link to="/admin">Admin settings</Link> : null}
+        <HeaderSearch />
         <span className="who">
           <span>{user.displayName}</span>
           <span className="role">{roleLabels[user.role]}</span>
