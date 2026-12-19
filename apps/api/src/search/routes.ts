@@ -43,7 +43,7 @@ async function search(db: Db, query: SearchQueryData, reader: Actor): Promise<Se
     return { shortcuts, groups };
   }
   return repo.searchPage(db, {
-    q: query.q,
+    query: query.q,
     type: query.type,
     limit: query.limit ?? SEARCH_PAGE_LIMIT,
     offset: query.offset ?? 0,

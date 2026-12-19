@@ -29,16 +29,21 @@ const TYPO_MIN_LENGTH = 4;
  * The query, folded, its words, and its digits if it has no letters and so may be a phone number.
  * One row; every match condition reads it.
  */
-export function foldedQuery(q: string): RawBuilder<unknown> {
+export function foldedQuery(query: string): RawBuilder<unknown> {
   return sql`
     select
-      search_fold(${q}) as folded,
+      search_fold(${query}) as folded,
       array(
-        select word from regexp_split_to_table(search_fold(${q}), '[^[:alnum:]]+') as word
+        select word from regexp_split_to_table(search_fold(${query}), '[^[:alnum:]]+') as word
         where word <> ''
       ) as words,
-      case when search_fold(${q}) ~ '[[:alpha:]]' then '' else search_phone(${q}) end as phone
+      case when search_fold(${query}) ~ '[[:alpha:]]' then '' else search_phone(${query}) end as phone
   `;
+}
+
+/** A kind as SQL writes it, checked against `SearchKind`. */
+function kindLiteral(kind: SearchKind): RawBuilder<SearchKind> {
+  return sql.lit(kind);
 }
 
 /**
@@ -101,19 +106,19 @@ const LINE_KINDS: readonly SearchKind[] = ["deal", "contract"];
  * is found by the names it has now. Empty for other kinds.
  */
 const lineWords = sql`coalesce((
-  select search_words(string_agg(i.name_text, ' '))
+  select search_words(string_agg(line_entry.name_text, ' '))
   from (
-    select 'product' as kind, dl.product_id as id
+    select ${kindLiteral("product")} as kind, dl.product_id as id
     from deal_lines dl
-    where s.kind = 'deal' and dl.deal_id = s.record_id
+    where s.kind = ${kindLiteral("deal")} and dl.deal_id = s.record_id
     union all
     select
-      case when cl.product_id is null then 'supply' else 'product' end,
+      case when cl.product_id is null then ${kindLiteral("supply")} else ${kindLiteral("product")} end,
       coalesce(cl.product_id, cl.supply_id)
     from contract_lines cl
-    where s.kind = 'contract' and cl.contract_id = s.record_id
+    where s.kind = ${kindLiteral("contract")} and cl.contract_id = s.record_id
   ) as line
-  join search_entries i on i.kind = line.kind and i.record_id = line.id
+  join search_entries line_entry on line_entry.kind = line.kind and line_entry.record_id = line.id
 ), ''::tsvector)`;
 
 /** A record's words, with those of its lines' Products and Supplies. */
@@ -124,17 +129,19 @@ const allWords = sql`(s.words || ${lineWords})`;
  * name of, found from those Products' and Supplies' rows through the search table's index.
  */
 const lineHits = sql`
-  select 'deal' as kind, dl.deal_id as record_id
-  from search_entries i cross join q
-  join deal_lines dl on dl.product_id = i.record_id
-  where i.kind = 'product' and ${wordStarts(sql`q.words[1]`, sql`i.words`)}
+  select ${kindLiteral("deal")} as kind, dl.deal_id as record_id
+  from search_entries line_entry cross join q
+  join deal_lines dl on dl.product_id = line_entry.record_id
+  where line_entry.kind = ${kindLiteral("product")}
+    and ${wordStarts(sql`q.words[1]`, sql`line_entry.words`)}
   union
-  select 'contract', cl.contract_id
-  from search_entries i cross join q
+  select ${kindLiteral("contract")}, cl.contract_id
+  from search_entries line_entry cross join q
   join contract_lines cl on
-    (i.kind = 'product' and cl.product_id = i.record_id)
-    or (i.kind = 'supply' and cl.supply_id = i.record_id)
-  where i.kind in ('product', 'supply') and ${wordStarts(sql`q.words[1]`, sql`i.words`)}
+    (line_entry.kind = ${kindLiteral("product")} and cl.product_id = line_entry.record_id)
+    or (line_entry.kind = ${kindLiteral("supply")} and cl.supply_id = line_entry.record_id)
+  where line_entry.kind in (${kindLiteral("product")}, ${kindLiteral("supply")})
+    and ${wordStarts(sql`q.words[1]`, sql`line_entry.words`)}
 `;
 
 /**
@@ -247,7 +254,9 @@ interface Ranked {
  * record belongs to (a Contact person's is the one they worked at). Null for kinds without one,
  * which are never archived.
  */
-const visibilityCompany = sql<string>`case when s.kind = 'company' then s.record_id else s.company_id end`;
+const visibilityCompany = sql<string>`
+  case when s.kind = ${kindLiteral("company")} then s.record_id else s.company_id end
+`;
 
 /**
  * Which rows count: active ones, and with `archivedFor` the archived ones that reader may see, by
@@ -273,13 +282,17 @@ interface Scope {
  * else by name. Each of `happened_at` and `due_on` is null for every other kind, so neither
  * reorders the others.
  */
-function rankedMatches(db: Db, q: string, { kind, archivedFor }: Scope = {}): RawBuilder<unknown> {
+function rankedMatches(
+  db: Db,
+  query: string,
+  { kind, archivedFor }: Scope = {},
+): RawBuilder<unknown> {
   const shown = shownRows(db, archivedFor);
   return sql`
     -- Inlined rather than materialized, though read in several places: EXPLAIN showed a
     -- materialized one leaves the indexes unused for one kind's page, and the phone branch
     -- reading every row.
-    with q as not materialized (${foldedQuery(q)}),
+    with q as not materialized (${foldedQuery(query)}),
     matched as (
       ${matchingRows(
         sql`s.kind, s.record_id, s.archived, s.finished, s.happened_at, s.due_on, s.name_text,
@@ -304,9 +317,9 @@ function rankedMatches(db: Db, q: string, { kind, archivedFor }: Scope = {}): Ra
 }
 
 /** Each kind's best matches, ranked. */
-async function bestMatches(db: Db, q: string, perKind: number): Promise<Ranked[]> {
+async function bestMatches(db: Db, query: string, perKind: number): Promise<Ranked[]> {
   const { rows } = await sql<Ranked>`
-    ${rankedMatches(db, q)}
+    ${rankedMatches(db, query)}
     select kind, record_id as id, total::int as total
     from ranked
     where position <= ${perKind}
@@ -324,13 +337,13 @@ interface Match {
 /** One kind's matches from `offset` on, at most `limit` of them, ranked. */
 async function pageOfMatches(
   db: Db,
-  q: string,
+  query: string,
   scope: Scope & { kind: SearchKind },
   limit: number,
   offset: number,
 ): Promise<Match[]> {
   const { rows } = await sql<Match>`
-    ${rankedMatches(db, q, scope)}
+    ${rankedMatches(db, query, scope)}
     select record_id as id, archived
     from ranked
     where position > ${offset}
@@ -341,31 +354,32 @@ async function pageOfMatches(
 }
 
 /** How many matches each kind has; a kind without any is left out. */
-async function totalsByKind(db: Db, q: string, scope: Scope): Promise<Map<SearchKind, number>> {
+async function totalsByKind(db: Db, query: string, scope: Scope): Promise<Map<SearchKind, number>> {
   const { rows } = await sql<{ kind: SearchKind; total: number }>`
-    ${rankedMatches(db, q, scope)}
+    ${rankedMatches(db, query, scope)}
     select kind, count(*)::int as total from ranked group by kind
   `.execute(db);
   return new Map(rows.map((row) => [row.kind, row.total]));
 }
 
 /**
- * The results of one kind for these matches, in their order. An archived one is marked Archived,
- * whatever its kind.
+ * The results of one kind for these matches, in their order. Their state is decided here: an
+ * archived match is marked Archived, whatever its kind; any other has the state its kind's loader
+ * gives it, such as Done or Won.
  */
-async function load(
+async function resultsOf(
   db: Db,
   kind: SearchKind,
   matches: Match[],
-  q: string,
+  query: string,
 ): Promise<SearchResult[]> {
   if (matches.length === 0) return [];
   const loaded = await loaders[kind](
     db,
     matches.map((match) => match.id),
-    q,
+    query,
   );
-  const results = new Map(loaded.map((r) => [r.id, r]));
+  const results = new Map(loaded.map((result) => [result.id, result]));
   return matches.flatMap(({ id, archived }) => {
     const result = results.get(id);
     if (result === undefined) return [];
@@ -384,13 +398,17 @@ function contractTitle(
 
 /**
  * What each kind's results show, read from the records themselves for the given ids. The search
- * table holds only folded text, never what is shown.
+ * table holds only folded text, never what is shown. The state a loader gives is the record's own
+ * (Done, Won, Lost, Ended, Retired, Deactivated); whether it is archived is `resultsOf`'s to say.
  */
-const loaders: Record<SearchKind, (db: Db, ids: string[], q: string) => Promise<SearchResult[]>> = {
+const loaders: Record<
+  SearchKind,
+  (db: Db, ids: string[], query: string) => Promise<SearchResult[]>
+> = {
   company: async (db, ids) => {
     const rows = await db
       .selectFrom("companies")
-      .select(["id", "name", "archived_at"])
+      .select(["id", "name"])
       .where("id", "in", ids)
       .execute();
     return rows.map((row) => ({
@@ -398,7 +416,7 @@ const loaders: Record<SearchKind, (db: Db, ids: string[], q: string) => Promise<
       id: row.id,
       title: row.name,
       company: null,
-      state: row.archived_at === null ? null : "archived",
+      state: null,
     }));
   },
   "contact-person": async (db, ids) => {
@@ -409,7 +427,6 @@ const loaders: Record<SearchKind, (db: Db, ids: string[], q: string) => Promise<
         "p.id",
         "p.first_name",
         "p.last_name",
-        "p.archived_at",
         "c.id as company_id",
         "c.name as company_name",
       ])
@@ -420,14 +437,14 @@ const loaders: Record<SearchKind, (db: Db, ids: string[], q: string) => Promise<
       id: row.id,
       title: `${row.first_name} ${row.last_name}`,
       company: { id: row.company_id, name: row.company_name },
-      state: row.archived_at === null ? null : "archived",
+      state: null,
     }));
   },
   deal: async (db, ids) => {
     const rows = await db
       .selectFrom("deals as d")
       .innerJoin("companies as c", "c.id", "d.company_id")
-      .select(["d.id", "d.title", "d.state", "d.archived_at", "c.id as company_id", "c.name"])
+      .select(["d.id", "d.title", "d.state", "c.id as company_id", "c.name"])
       .where("d.id", "in", ids)
       .execute();
     return rows.map((row) => ({
@@ -435,31 +452,30 @@ const loaders: Record<SearchKind, (db: Db, ids: string[], q: string) => Promise<
       id: row.id,
       title: row.title,
       company: { id: row.company_id, name: row.name },
-      state: row.archived_at !== null ? "archived" : row.state === "open" ? null : row.state,
+      state: row.state === "open" ? null : row.state,
     }));
   },
   contract: async (db, ids) => {
     const rows = await db
-      .selectFrom("contracts as k")
-      .innerJoin("companies as c", "c.id", "k.company_id")
+      .selectFrom("contracts as contract")
+      .innerJoin("companies as c", "c.id", "contract.company_id")
       .select([
-        "k.id",
-        "k.kind",
-        "k.term",
-        sql<string>`to_char(k.starts_on, 'YYYY-MM-DD')`.as("start_date"),
-        "k.ends_on",
-        "k.archived_at",
+        "contract.id",
+        "contract.kind",
+        "contract.term",
+        sql<string>`to_char(contract.starts_on, 'YYYY-MM-DD')`.as("start_date"),
+        "contract.ends_on",
         "c.id as company_id",
         "c.name",
       ])
-      .where("k.id", "in", ids)
+      .where("contract.id", "in", ids)
       .execute();
     return rows.map((row) => ({
       kind: "contract",
       id: row.id,
       title: contractTitle(row.kind, row.term),
       company: { id: row.company_id, name: row.name },
-      state: row.archived_at !== null ? "archived" : row.ends_on === null ? null : "ended",
+      state: row.ends_on === null ? null : "ended",
       contractKind: row.kind,
       term: row.term,
       startDate: row.start_date,
@@ -474,7 +490,6 @@ const loaders: Record<SearchKind, (db: Db, ids: string[], q: string) => Promise<
         "f.description",
         sql<string>`to_char(f.due_on, 'YYYY-MM-DD')`.as("due_date"),
         "f.done_at",
-        "f.archived_at",
         "c.id as company_id",
         "c.name as company_name",
       ])
@@ -485,21 +500,21 @@ const loaders: Record<SearchKind, (db: Db, ids: string[], q: string) => Promise<
       id: row.id,
       title: row.description,
       company: { id: row.company_id, name: row.company_name },
-      state: row.archived_at !== null ? "archived" : row.done_at !== null ? "done" : null,
+      state: row.done_at === null ? null : "done",
       dueDate: row.due_date,
     }));
   },
-  interaction: async (db, ids, q) => {
+  interaction: async (db, ids, query) => {
     const { rows } = await sql<InteractionRow>`
-      with q as (${foldedQuery(q)})
+      with q as (${foldedQuery(query)})
       select
-        i.id, i.kind, i.direction, i.happened_at, i.summary, i.archived_at,
-        c.id as company_id, c.name as company_name,
-        ${firstMatchedWord(sql`i.summary`)} as matched_word
-      from interactions i
-      join companies c on c.id = i.company_id
+        interaction.id, interaction.kind, interaction.direction, interaction.happened_at,
+        interaction.summary, c.id as company_id, c.name as company_name,
+        ${firstMatchedWord(sql`interaction.summary`)} as matched_word
+      from interactions interaction
+      join companies c on c.id = interaction.company_id
       cross join q
-      where i.id = any(${ids}::uuid[])
+      where interaction.id = any(${ids}::uuid[])
     `.execute(db);
     const contactPersons = await db
       .selectFrom("interaction_contact_persons as icp")
@@ -515,7 +530,7 @@ const loaders: Record<SearchKind, (db: Db, ids: string[], q: string) => Promise<
       id: row.id,
       title: snippet(row.summary ?? "", row.matched_word ?? 1),
       company: { id: row.company_id, name: row.company_name },
-      state: row.archived_at === null ? null : "archived",
+      state: null,
       interactionKind: row.kind,
       direction: row.direction,
       happenedAt: row.happened_at.toISOString(),
@@ -575,7 +590,6 @@ interface InteractionRow {
   direction: InteractionDirection;
   happened_at: Date;
   summary: string | null;
-  archived_at: Date | null;
   company_id: string;
   company_name: string;
   /** Where the first word the query matched starts, counted in characters from 1. */
@@ -651,13 +665,13 @@ function withoutJit<T>(db: Db, run: (trx: Db) => Promise<T>): Promise<T> {
  * The dropdown's groups: for each kind with matches, its total and its best few, in the fixed kind
  * order. Its shortcuts come from `searchShortcuts`.
  */
-export function searchDropdown(db: Db, q: string): Promise<Pick<SearchDropdown, "groups">> {
-  return withoutJit(db, (trx) => dropdownGroups(trx, q));
+export function searchDropdown(db: Db, query: string): Promise<Pick<SearchDropdown, "groups">> {
+  return withoutJit(db, (trx) => dropdownGroups(trx, query));
 }
 
-async function dropdownGroups(db: Db, q: string): Promise<Pick<SearchDropdown, "groups">> {
+async function dropdownGroups(db: Db, query: string): Promise<Pick<SearchDropdown, "groups">> {
   const ranked = new Map<SearchKind, Ranked[]>();
-  for (const match of await bestMatches(db, q, SEARCH_DROPDOWN_LIMIT)) {
+  for (const match of await bestMatches(db, query, SEARCH_DROPDOWN_LIMIT)) {
     ranked.set(match.kind, [...(ranked.get(match.kind) ?? []), match]);
   }
   const groups: SearchGroup[] = [];
@@ -668,11 +682,11 @@ async function dropdownGroups(db: Db, q: string): Promise<Pick<SearchDropdown, "
     groups.push({
       kind,
       total: first.total,
-      results: await load(
+      results: await resultsOf(
         db,
         kind,
         best.map((match) => ({ id: match.id, archived: false })),
-        q,
+        query,
       ),
     });
   }
@@ -689,7 +703,7 @@ export function searchPage(db: Db, request: PageRequest): Promise<SearchPage> {
 }
 
 interface PageRequest {
-  q: string;
+  query: string;
   type: SearchKind;
   limit: number;
   offset: number;
@@ -698,16 +712,16 @@ interface PageRequest {
 
 async function resultsPage(
   db: Db,
-  { q, type, limit, offset, archivedFor }: PageRequest,
+  { query, type, limit, offset, archivedFor }: PageRequest,
 ): Promise<SearchPage> {
   const scope: Scope = archivedFor === undefined ? {} : { archivedFor };
-  const totals = await totalsByKind(db, q, scope);
+  const totals = await totalsByKind(db, query, scope);
   return {
-    items: await load(
+    items: await resultsOf(
       db,
       type,
-      await pageOfMatches(db, q, { ...scope, kind: type }, limit, offset),
-      q,
+      await pageOfMatches(db, query, { ...scope, kind: type }, limit, offset),
+      query,
     ),
     total: totals.get(type) ?? 0,
     kinds: SEARCH_KINDS.map((kind) => ({ kind, total: totals.get(kind) ?? 0 })),
