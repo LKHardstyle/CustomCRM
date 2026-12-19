@@ -2,6 +2,7 @@ import { z } from "zod";
 import { idSchema, relationshipSchema } from "./contacts.ts";
 import { contractTermSchema } from "./contracts.ts";
 import { calendarDateSchema } from "./follow-ups.ts";
+import { interactionDirectionSchema, interactionKindSchema } from "./interactions.ts";
 
 /**
  * The kinds of record Search finds (#64, ADR 0008), in the fixed order the dropdown groups them.
@@ -9,9 +10,11 @@ import { calendarDateSchema } from "./follow-ups.ts";
  */
 export const SEARCH_KINDS = [
   "company",
+  "contact-person",
   "deal",
   "contract",
   "follow-up",
+  "interaction",
   "product",
   "supply",
   "user",
@@ -22,9 +25,11 @@ export type SearchKind = z.infer<typeof searchKindSchema>;
 /** What the dropdown calls each kind's group. */
 export const searchKindLabels: Record<SearchKind, string> = {
   company: "Companies",
+  "contact-person": "Contact persons",
   deal: "Deals",
   contract: "Contracts",
   "follow-up": "Follow-ups",
+  interaction: "Interactions",
   product: "Products",
   supply: "Supplies",
   user: "Users",
@@ -114,6 +119,13 @@ export const companySearchResultSchema = z.object({
   ...searchResultFields,
 });
 
+/** A Contact person: titled "First Last", with the Company they work at. */
+export const contactPersonSearchResultSchema = z.object({
+  kind: z.literal("contact-person"),
+  ...searchResultFields,
+  company: searchCompanySchema,
+});
+
 /** A Deal: its title and its Company, marked Won or Lost once decided. */
 export const dealSearchResultSchema = z.object({
   kind: z.literal("deal"),
@@ -144,6 +156,23 @@ export const followUpSearchResultSchema = z.object({
   dueDate: calendarDateSchema,
 });
 
+/** The longest snippet of a matched summary a result carries, ellipses included. */
+export const SEARCH_SNIPPET_MAX = 160;
+
+/**
+ * An Interaction, found by its summary. It has no title of its own: its `title` is the snippet,
+ * the part of its summary around the first word the query matched, with "…" where it is cut.
+ */
+export const interactionSearchResultSchema = z.object({
+  kind: z.literal("interaction"),
+  ...searchResultFields,
+  company: searchCompanySchema,
+  interactionKind: interactionKindSchema,
+  direction: interactionDirectionSchema,
+  happenedAt: z.iso.datetime({ offset: true }),
+  contactPersons: z.array(z.object({ id: idSchema, firstName: z.string(), lastName: z.string() })),
+});
+
 /** A Product: marked Retired once retired. It belongs to no Company. */
 export const productSearchResultSchema = z.object({
   kind: z.literal("product"),
@@ -165,9 +194,11 @@ export const userSearchResultSchema = z.object({
 /** One result: each kind adds what its row in the UI needs. */
 export const searchResultSchema = z.discriminatedUnion("kind", [
   companySearchResultSchema,
+  contactPersonSearchResultSchema,
   dealSearchResultSchema,
   contractSearchResultSchema,
   followUpSearchResultSchema,
+  interactionSearchResultSchema,
   productSearchResultSchema,
   supplySearchResultSchema,
   userSearchResultSchema,

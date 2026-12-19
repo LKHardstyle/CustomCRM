@@ -11,6 +11,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { api } from "../api.ts";
 import { formatDueDate } from "../follow-ups.ts";
+import { DIRECTION_LABELS, formatMoment, KIND_LABELS } from "../interactions.ts";
 import { useDebounced } from "../useDebounced.ts";
 import { searchResultTitle, useOpenSearchResult } from "./SearchResultLink.tsx";
 
@@ -279,6 +280,34 @@ function ResultRow({ result }: { result: SearchResult }): ReactElement {
       return (
         <>
           {searchResultTitle(result)} <span className="muted">{result.company.name}</span>
+          {result.state === null ? null : (
+            <>
+              {" "}
+              <span className="muted">{searchStateLabels[result.state]}</span>
+            </>
+          )}
+        </>
+      );
+    case "interaction": {
+      const facts = [
+        KIND_LABELS[result.interactionKind],
+        DIRECTION_LABELS[result.direction],
+        formatMoment(result.happenedAt),
+        result.company.name,
+        result.contactPersons.map((cp) => `${cp.firstName} ${cp.lastName}`).join(", "),
+      ];
+      return (
+        <>
+          <div>{result.title}</div>
+          <div className="muted">{facts.filter((fact) => fact !== "").join(" · ")}</div>
+        </>
+      );
+    }
+    case "contact-person":
+      return (
+        <>
+          {result.title}
+          <span className="muted"> · {result.company.name}</span>
           {result.state === null ? null : (
             <>
               {" "}

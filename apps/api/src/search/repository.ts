@@ -1,6 +1,9 @@
 import {
   SEARCH_DROPDOWN_LIMIT,
   SEARCH_KINDS,
+  SEARCH_SNIPPET_MAX,
+  type InteractionDirection,
+  type InteractionKind,
   type SearchDropdown,
   type SearchGroup,
   type SearchKind,
@@ -20,7 +23,10 @@ import type { Db } from "../db/database.ts";
  */
 const TYPO_MIN_LENGTH = 4;
 
-/** The query, folded, and its words. One row; every match condition reads it. */
+/**
+ * The query, folded, its words, and its digits if it has no letters and so may be a phone number.
+ * One row; every match condition reads it.
+ */
 export function foldedQuery(q: string): RawBuilder<unknown> {
   return sql`
     select
@@ -28,9 +34,24 @@ export function foldedQuery(q: string): RawBuilder<unknown> {
       array(
         select word from regexp_split_to_table(search_fold(${q}), '[^[:alnum:]]+') as word
         where word <> ''
-      ) as words
+      ) as words,
+      case when search_fold(${q}) ~ '[[:alpha:]]' then '' else search_phone(${q}) end as phone
   `;
 }
+
+/**
+ * The kinds whose other text holds a phone number, stored as its digits only (`search_phone`).
+ * A query without letters also matches them when its digits, joined, start a word: so
+ * "+49 30 1234" finds "+49 (30) 12-34", whatever separates the digits on either side. A query
+ * that is no phone number makes a null `tsquery`, which matches nothing: `and` would not stop an
+ * empty one from being parsed, which is an error.
+ */
+const PHONE_KINDS: readonly SearchKind[] = ["contact-person"];
+const phoneMatches = sql<boolean>`coalesce(
+  s.kind in (${sql.join(PHONE_KINDS)})
+    and s.words @@ (quote_literal(nullif(q.phone, '')) || ':*')::tsquery,
+  false
+)`;
 
 /** Every query word starts a word of these words (a `tsvector`). */
 function everyWordStarts(words: RawBuilder<unknown>): RawBuilder<boolean> {
@@ -52,6 +73,24 @@ function wordMatches(word: RawBuilder<unknown>, words: RawBuilder<unknown>): Raw
     or (char_length(${word}) >= ${TYPO_MIN_LENGTH} and ${word} operator(public.<%) s.name_text)
   )`;
 }
+
+/**
+ * Every query word matches, or the query is a phone number that does. The first word is also
+ * checked on its own: the same condition, but one Postgres answers from the search table's two GIN
+ * indexes before checking every word row by row. Parenthesised whole, as callers add conditions
+ * with `and`. For anything with words and a name text, such as a shortcut; a row of the search
+ * table matches with `recordMatches`.
+ */
+export const matches = sql<boolean>`(
+  (
+    cardinality(q.words) > 0
+    and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
+    and not exists (
+      select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`, sql`s.words`)}
+    )
+  )
+  or ${phoneMatches}
+)`;
 
 /**
  * The words of the Products and Supplies on a Deal's or a Contract's lines, every name of a Supply.
@@ -97,22 +136,10 @@ const lineHits = sql`
 `;
 
 /**
- * Every query word matches. The first word is also checked on its own: the same condition, but one
- * Postgres answers from the search table's two GIN indexes before checking every word row by row.
- * For anything with words and a name text, such as a shortcut; a row of the search table matches
- * with `recordMatches`.
- */
-export const matches = sql<boolean>`cardinality(q.words) > 0
-  and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
-  and not exists (
-    select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`, sql`s.words`)}
-  )`;
-
-/**
  * Every query word matches a row of the search table, or a Product or Supply on its lines. The
  * lines are read only for a Deal or a Contract that a word doesn't match by its own text.
  */
-const recordMatches = sql<boolean>`not exists (
+const everyWordMatchesRecord = sql<boolean>`not exists (
   select 1 from unnest(q.words) as word
   where not (
     ${wordMatches(sql`word`, sql`s.words`)}
@@ -128,15 +155,15 @@ const names = sql`string_to_array(s.name_text, chr(31))`;
 
 /**
  * How well a match matches, best first: 1 a name of it is the query, 2 a name of it starts with
- * the query, 3 every query word starts a word of its names, 4 the other words (`words`) match too,
- * 5 only by typo.
+ * the query, 3 every query word starts a word of its names, 4 the other words (`words`) match too
+ * (a phone number included), 5 only by typo.
  */
 function tierBy(words: RawBuilder<unknown>): RawBuilder<number> {
   return sql<number>`case
     when q.folded = any(${names}) then 1
     when exists (select 1 from unnest(${names}) as name where starts_with(name, q.folded)) then 2
     when ${everyWordStarts(sql`search_words(s.name_text)`)} then 3
-    when ${everyWordStarts(words)} then 4
+    when ${everyWordStarts(words)} or ${phoneMatches} then 4
     else 5
   end`;
 }
@@ -155,8 +182,9 @@ interface Ranked {
 
 /**
  * The query (`q`) and every record it matches (`matched`), optionally of one kind only, then each
- * match's position within its kind (`ranked`): by tier, open before finished, then Follow-ups by
- * due day, earliest first, and everything else by name.
+ * match's position within its kind (`ranked`): by tier, open before finished, then Interactions
+ * newest first, Follow-ups by due day, earliest first, and everything else by name. Each of
+ * `happened_at` and `due_on` is null for every other kind, so neither reorders the others.
  */
 function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
   return sql`
@@ -164,22 +192,34 @@ function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
     -- values the indexes can be searched with.
     with q as not materialized (${foldedQuery(q)}),
     matched as (
-      -- Records the query's first word matches themselves: Postgres finds them from the search
-      -- table's two GIN indexes before checking every word row by row.
-      select s.kind, s.record_id, s.finished, s.due_on, s.name_text, ${recordTier} as tier
+      -- Records the query's words match themselves: Postgres finds those its first word matches
+      -- from the search table's two GIN indexes before checking every word row by row.
+      select
+        s.kind, s.record_id, s.finished, s.happened_at, s.due_on, s.name_text,
+        ${recordTier} as tier
       from search_entries s cross join q
       where not s.archived
         and cardinality(q.words) > 0
         and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
-        and ${recordMatches}
+        and ${everyWordMatchesRecord}
+        ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
+      union
+      -- Records a phone number matches: only read for a query that may be one.
+      select
+        s.kind, s.record_id, s.finished, s.happened_at, s.due_on, s.name_text,
+        ${recordTier} as tier
+      from search_entries s cross join q
+      where q.phone <> '' and not s.archived and ${phoneMatches}
         ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
       union
       -- Deals and Contracts it matches only through a line.
-      select s.kind, s.record_id, s.finished, s.due_on, s.name_text, ${recordTier} as tier
+      select
+        s.kind, s.record_id, s.finished, s.happened_at, s.due_on, s.name_text,
+        ${recordTier} as tier
       from (${lineHits}) as h
       join search_entries s on s.kind = h.kind and s.record_id = h.record_id
       cross join q
-      where not s.archived and ${recordMatches}
+      where not s.archived and ${everyWordMatchesRecord}
         ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
     ),
     ranked as (
@@ -187,7 +227,8 @@ function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
         kind,
         record_id,
         row_number() over (
-          partition by kind order by tier, finished, due_on, name_text, record_id
+          partition by kind
+          order by tier, finished, happened_at desc nulls last, due_on, name_text, record_id
         ) as position,
         count(*) over (partition by kind) as total
       from matched
@@ -236,9 +277,9 @@ async function totalsByKind(db: Db, q: string): Promise<Map<SearchKind, number>>
 }
 
 /** The results of one kind for these ids, in the order of the ids. */
-async function load(db: Db, kind: SearchKind, ids: string[]): Promise<SearchResult[]> {
+async function load(db: Db, kind: SearchKind, ids: string[], q: string): Promise<SearchResult[]> {
   if (ids.length === 0) return [];
-  const results = new Map((await loaders[kind](db, ids)).map((r) => [r.id, r]));
+  const results = new Map((await loaders[kind](db, ids, q)).map((r) => [r.id, r]));
   return ids.flatMap((id) => results.get(id) ?? []);
 }
 
@@ -255,7 +296,7 @@ function contractTitle(
  * What each kind's results show, read from the records themselves for the given ids. The search
  * table holds only folded text, never what is shown.
  */
-const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResult[]>> = {
+const loaders: Record<SearchKind, (db: Db, ids: string[], q: string) => Promise<SearchResult[]>> = {
   company: async (db, ids) => {
     const rows = await db
       .selectFrom("companies")
@@ -267,6 +308,28 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
       id: row.id,
       title: row.name,
       company: null,
+      state: row.archived_at === null ? null : "archived",
+    }));
+  },
+  "contact-person": async (db, ids) => {
+    const rows = await db
+      .selectFrom("contact_persons as p")
+      .innerJoin("companies as c", "c.id", "p.company_id")
+      .select([
+        "p.id",
+        "p.first_name",
+        "p.last_name",
+        "p.archived_at",
+        "c.id as company_id",
+        "c.name as company_name",
+      ])
+      .where("p.id", "in", ids)
+      .execute();
+    return rows.map((row) => ({
+      kind: "contact-person",
+      id: row.id,
+      title: `${row.first_name} ${row.last_name}`,
+      company: { id: row.company_id, name: row.company_name },
       state: row.archived_at === null ? null : "archived",
     }));
   },
@@ -336,6 +399,41 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
       dueDate: row.due_date,
     }));
   },
+  interaction: async (db, ids, q) => {
+    const { rows } = await sql<InteractionRow>`
+      with q as (${foldedQuery(q)})
+      select
+        i.id, i.kind, i.direction, i.happened_at, i.summary, i.archived_at,
+        c.id as company_id, c.name as company_name,
+        ${firstMatchedWord(sql`i.summary`)} as matched_word
+      from interactions i
+      join companies c on c.id = i.company_id
+      cross join q
+      where i.id = any(${ids}::uuid[])
+    `.execute(db);
+    const contactPersons = await db
+      .selectFrom("interaction_contact_persons as icp")
+      .innerJoin("contact_persons as cp", "cp.id", "icp.contact_person_id")
+      .select(["icp.interaction_id", "cp.id", "cp.first_name", "cp.last_name"])
+      .where("icp.interaction_id", "in", ids)
+      .orderBy(sql`lower(cp.last_name)`)
+      .orderBy(sql`lower(cp.first_name)`)
+      .orderBy("cp.id")
+      .execute();
+    return rows.map((row) => ({
+      kind: "interaction",
+      id: row.id,
+      title: snippet(row.summary ?? "", row.matched_word ?? 1),
+      company: { id: row.company_id, name: row.company_name },
+      state: row.archived_at === null ? null : "archived",
+      interactionKind: row.kind,
+      direction: row.direction,
+      happenedAt: row.happened_at.toISOString(),
+      contactPersons: contactPersons
+        .filter((cp) => cp.interaction_id === row.id)
+        .map((cp) => ({ id: cp.id, firstName: cp.first_name, lastName: cp.last_name })),
+    }));
+  },
   product: async (db, ids) => {
     const rows = await db
       .selectFrom("products")
@@ -381,6 +479,72 @@ const loaders: Record<SearchKind, (db: Db, ids: string[]) => Promise<SearchResul
   },
 };
 
+interface InteractionRow {
+  id: string;
+  kind: InteractionKind;
+  direction: InteractionDirection;
+  happened_at: Date;
+  summary: string | null;
+  archived_at: Date | null;
+  company_id: string;
+  company_name: string;
+  /** Where the first word the query matched starts, counted in characters from 1. */
+  matched_word: number | null;
+}
+
+/** A word of the text, as Search splits text into words: a run of letters and digits. */
+const WORD = "[[:alnum:]]+";
+
+/**
+ * Where in this text the first word starts that a query word starts, counted in characters from 1;
+ * null if none does. Each word of the text is folded as the search table folds it.
+ */
+function firstMatchedWord(text: RawBuilder<unknown>): RawBuilder<number | null> {
+  return sql<number | null>`(
+    select regexp_instr(${text}, ${WORD}, 1, w.position::int)
+    from regexp_matches(${text}, ${WORD}, 'g') with ordinality as w(word, position)
+    where exists (
+      select 1 from unnest(q.words) as query_word
+      where starts_with(search_fold(w.word[1]), query_word)
+    )
+    order by w.position
+    limit 1
+  )`;
+}
+
+/** How much of the text before the matched word a snippet keeps, in characters. */
+const SNIPPET_LEAD = 40;
+
+/**
+ * The part of a text around the word starting at `at` (in characters, from 1), at most
+ * `SEARCH_SNIPPET_MAX` characters, cut between words where it can, with "…" where it is cut, and
+ * with line breaks and runs of spaces shown as one space.
+ */
+function snippet(text: string, at: number): string {
+  // Postgres counts characters; JavaScript strings count UTF-16 code units.
+  const chars = Array.from(text);
+  const word = Math.min(Math.max(at - 1, 0), chars.length);
+  const isSpace = (index: number): boolean => /\s/.test(chars[index] ?? " ");
+
+  let start = Math.max(0, word - SNIPPET_LEAD);
+  if (start > 0) {
+    // Start at a word, not inside one.
+    while (start < word && !isSpace(start - 1)) start++;
+  }
+  const lead = start > 0 ? 1 : 0;
+  let end = start + SEARCH_SNIPPET_MAX - lead;
+  if (end < chars.length) {
+    end -= 1; // room for the trailing "…"
+    let cut = end;
+    while (cut > word && !isSpace(cut)) cut--;
+    if (cut > word) end = cut;
+  } else {
+    end = chars.length;
+  }
+  const body = chars.slice(start, end).join("").replace(/\s+/g, " ").trim();
+  return `${lead === 1 ? "…" : ""}${body}${end < chars.length ? "…" : ""}`;
+}
+
 /**
  * The dropdown's groups: for each kind with matches, its total and its best few, in the fixed kind
  * order. Its shortcuts come from `searchShortcuts`.
@@ -402,6 +566,7 @@ export async function searchDropdown(db: Db, q: string): Promise<Pick<SearchDrop
         db,
         kind,
         best.map((match) => match.id),
+        q,
       ),
     });
   }
@@ -418,7 +583,7 @@ export async function searchPage(
 ): Promise<SearchPage> {
   const totals = await totalsByKind(db, q);
   return {
-    items: await load(db, type, await pageOfMatches(db, q, type, limit, offset)),
+    items: await load(db, type, await pageOfMatches(db, q, type, limit, offset), q),
     total: totals.get(type) ?? 0,
     kinds: SEARCH_KINDS.map((kind) => ({ kind, total: totals.get(kind) ?? 0 })),
   };

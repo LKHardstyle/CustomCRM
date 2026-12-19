@@ -5712,6 +5712,115 @@ describe("header search", () => {
     });
   });
 
+  describe("Interactions", () => {
+    const SOUGHT = "77777777-7777-4777-8777-777777777777";
+    const MISSING = "77777777-7777-4777-8777-999999999999";
+    const RESULT: SearchResult = {
+      kind: "interaction",
+      id: SOUGHT,
+      title: "…then agreed to send the updated Angebot by Friday…",
+      company: { id: COMPANY.id, name: "Acme GmbH" },
+      state: null,
+      interactionKind: "meeting",
+      direction: "incoming",
+      happenedAt: "2026-12-03T13:30:00.000Z",
+      contactPersons: [
+        { id: CONTACT_PERSON.id, firstName: "Ada", lastName: "Lovelace" },
+        { id: "88888888-8888-4888-8888-888888888888", firstName: "Tom", lastName: "Meier" },
+      ],
+    };
+    const listed = (id: string, summary: string): Interaction => ({
+      id,
+      company: { id: COMPANY.id, name: COMPANY.name },
+      contactPersons: [],
+      users: [{ id: ADA.id, displayName: ADA.displayName, deactivated: false }],
+      kind: "call",
+      direction: "outgoing",
+      outcome: "reached",
+      happenedAt: "2026-12-02T09:00:00.000Z",
+      summary,
+      unanswered: false,
+      markedAnswered: false,
+      createdAt: "2026-12-02T09:05:00.000Z",
+      updatedAt: "2026-12-02T09:05:00.000Z",
+      version: 1,
+    });
+    /** 50 newer Interactions on the first page; the one sought is on the second. */
+    const FIRST_PAGE = Array.from({ length: 50 }, (_, index) =>
+      listed(
+        `77777777-7777-4777-8777-${String(index).padStart(12, "0")}`,
+        `Newer ${String(index)}`,
+      ),
+    );
+
+    beforeEach(() => {
+      mockApi({
+        "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+        "GET /api/search": () =>
+          Response.json({
+            shortcuts: [],
+            groups: [{ kind: "interaction", total: 1, results: [RESULT] }],
+          }),
+        [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+        [`GET /api/companies/${COMPANY.id}/contact-persons`]: () =>
+          Response.json({ items: [], total: 0 }),
+        [`GET /api/companies/${COMPANY.id}/interactions`]: (url) =>
+          Response.json(
+            url.searchParams.get("offset") === "0"
+              ? { items: FIRST_PAGE, total: 52 }
+              : { items: [listed(SOUGHT, "The one sought"), listed(MISSING, "Older")], total: 52 },
+          ),
+      });
+    });
+
+    it("shows kind, direction, date, Company, Contact persons and the matched part", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "angebot");
+      const group = await screen.findByRole("group", { name: "Interactions" });
+      const option = within(group).getByRole("option");
+      expect(within(option).getByText(RESULT.title)).toBeDefined();
+      // Shown in the viewer's local time (the tests view from Berlin).
+      expect(
+        within(option).getByText(
+          "Meeting · Incoming · 3 Dec 2026, 14:30 · Acme GmbH · Ada Lovelace, Tom Meier",
+        ),
+      ).toBeDefined();
+    });
+
+    it("opens its Company's page scrolled to it and marked, loading older pages", async () => {
+      renderAt("/");
+      const user = userEvent.setup();
+      await user.type(await searchBox(), "angebot");
+      await user.click(await screen.findByRole("option"));
+
+      const panel = await screen.findByRole("tabpanel", { name: "Interactions" });
+      const sought = await within(panel).findByText("The one sought");
+      const item = sought.closest("li");
+      expect(item?.getAttribute("aria-current")).toBe("true");
+      expect(
+        calls
+          .filter((c) => c.path === `/api/companies/${COMPANY.id}/interactions`)
+          .map((c) => c.search),
+      ).toEqual(["?limit=50&offset=0", "?limit=50&offset=50"]);
+      await vi.waitFor(() => {
+        expect(scrolled.map((e) => e.querySelector(".summary")?.textContent)).toEqual([
+          "The one sought",
+        ]);
+      });
+      expect(within(panel).getByText("Newer 0").closest("li")?.getAttribute("aria-current")).toBe(
+        null,
+      );
+    });
+
+    it("marks the Interaction a link names on the Company's page", async () => {
+      renderAt(`/companies/${COMPANY.id}?interaction=${MISSING}`);
+      const panel = await screen.findByRole("tabpanel", { name: "Interactions" });
+      const older = await within(panel).findByText("Older");
+      expect(older.closest("li")?.getAttribute("aria-current")).toBe("true");
+    });
+  });
+
   it("says when nothing matches", async () => {
     mockApi({
       "GET /api/companies": () => Response.json({ items: [], total: 0 }),
@@ -6317,6 +6426,96 @@ describe("search results page", () => {
     renderAt("/search?q=i");
     expect(await screen.findByText("Type at least 2 characters to search.")).toBeDefined();
     expect(pageCalls()).toEqual([]);
+  });
+});
+
+describe("header search for Contact persons", () => {
+  const person = (id: string, title: string, company: string): SearchResult => ({
+    kind: "contact-person",
+    id,
+    title,
+    company: { id: COMPANY.id, name: company },
+    state: null,
+  });
+  const DROPDOWN: SearchDropdown = {
+    shortcuts: [],
+    groups: [
+      {
+        kind: "company",
+        total: 1,
+        results: [
+          { kind: "company", id: COMPANY.id, title: "Lovelace Labs", company: null, state: null },
+        ],
+      },
+      {
+        kind: "contact-person",
+        total: 4,
+        results: [
+          person(CONTACT_PERSON.id, "Ada Lovelace", "Acme GmbH"),
+          person("44444444-4444-4444-8444-444444444444", "Ada Byron", "Initech"),
+        ],
+      },
+    ],
+  };
+
+  beforeEach(() => {
+    mockApi({
+      "GET /api/companies": () => Response.json({ items: [], total: 0 }),
+      "GET /api/search": () => Response.json(DROPDOWN),
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}`]: () => Response.json(CONTACT_PERSON),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+    });
+  });
+
+  it("shows the Contact persons group after Companies, each with their Company", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("combobox", { name: "Search" }), "ada");
+    const group = await screen.findByRole("group", { name: "Contact persons" });
+    expect(
+      within(screen.getByRole("listbox"))
+        .getAllByRole("group")
+        .map((g) => g.getAttribute("aria-label")),
+    ).toEqual(["Companies", "Contact persons"]);
+    expect(
+      within(group)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Ada Lovelace · Acme GmbH", "Ada Byron · Initech"]);
+    expect(within(group).getByText("See all 4")).toBeDefined();
+  });
+
+  it("opens a Contact person's page", async () => {
+    renderAt("/");
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("combobox", { name: "Search" }), "ada");
+    await user.click(await screen.findByRole("option", { name: /^Ada Lovelace/ }));
+    expect(await screen.findByRole("heading", { name: "Ada Lovelace" })).toBeDefined();
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
+  it("lists Contact persons on the results page, each opening their page", async () => {
+    const page: SearchPage = {
+      items: [person(CONTACT_PERSON.id, "Ada Lovelace", "Acme GmbH")],
+      total: 1,
+      kinds: [
+        { kind: "company", total: 0 },
+        { kind: "contact-person", total: 1 },
+        { kind: "user", total: 0 },
+      ],
+    };
+    mockApi({
+      "GET /api/search": () => Response.json(page),
+      [`GET /api/contact-persons/${CONTACT_PERSON.id}`]: () => Response.json(CONTACT_PERSON),
+      [`GET /api/companies/${COMPANY.id}`]: () => Response.json(COMPANY),
+    });
+    renderAt("/search?q=ada&type=contact-person");
+    const panel = await screen.findByRole("tabpanel", { name: "Contact persons 1" });
+    const link = await within(panel).findByRole("link", { name: /^Ada Lovelace/ });
+    expect(link.textContent).toBe("Ada LovelaceAcme GmbH");
+    const user = userEvent.setup();
+    await user.click(link);
+    expect(await screen.findByRole("heading", { name: "Ada Lovelace" })).toBeDefined();
   });
 });
 

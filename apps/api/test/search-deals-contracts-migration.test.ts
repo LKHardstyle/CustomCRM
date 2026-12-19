@@ -30,10 +30,10 @@ describe.runIf(url)("Search for Deals and Contracts created before #101", () => 
   beforeAll(async () => {
     ({ db, cleanup } = await createEmptySchema(url ?? ""));
 
-    // The database as it was before: migrations up to 0027.
+    // The database as it was before: migrations up to 0029.
     const before = await mkdtemp(join(tmpdir(), "migrations-"));
     for (const name of await readdir(MIGRATIONS_DIR)) {
-      if (name < "0028") await copyFile(join(MIGRATIONS_DIR, name), join(before, name));
+      if (name < "0030") await copyFile(join(MIGRATIONS_DIR, name), join(before, name));
     }
     await migrate(db, before);
     await rm(before, { recursive: true });
