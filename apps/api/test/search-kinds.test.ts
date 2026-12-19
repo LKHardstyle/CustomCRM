@@ -71,4 +71,20 @@ describe.runIf(url)("Search across every kind", () => {
       "Zenith 3",
     ]);
   });
+
+  it("gives the results page no shortcuts, even for a query that offers some", async () => {
+    // "Proposal" is one of the Stages every database starts with.
+    const dropdown = await get({ q: "proposal" });
+    expect(dropdown.statusCode).toBe(200);
+    expect(searchDropdownSchema.parse(dropdown.json()).shortcuts).not.toEqual([]);
+
+    const page = await get({ q: "proposal", type: "deal" });
+    expect(page.statusCode).toBe(200);
+    // The body as sent, not parsed by a schema that would drop a key it doesn't know.
+    expect(Object.keys(page.json<Record<string, unknown>>()).sort()).toEqual([
+      "items",
+      "kinds",
+      "total",
+    ]);
+  });
 });
