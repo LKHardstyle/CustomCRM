@@ -32,7 +32,11 @@ describe.runIf(url)("Search for Products and Supplies", () => {
   }
 
   async function edited(made: Supply, body: object): Promise<Supply> {
-    const res = await t.asAdmin(`/supplies/${made.id}`, { version: made.version, ...body }, "PATCH");
+    const res = await t.asAdmin(
+      `/supplies/${made.id}`,
+      { version: made.version, ...body },
+      "PATCH",
+    );
     expect(res.statusCode).toBe(200);
     return supplySchema.parse(res.json());
   }

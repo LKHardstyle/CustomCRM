@@ -63,7 +63,12 @@ describe.runIf(url)("Search for Products and Supplies created before #100", () =
 
   async function search(q: string): Promise<SearchDropdown> {
     const cookies = await signIn(app, ADA);
-    const res = await app.inject({ method: "GET", url: `/api/search?q=${q}`, headers: CSRF, cookies });
+    const res = await app.inject({
+      method: "GET",
+      url: `/api/search?q=${q}`,
+      headers: CSRF,
+      cookies,
+    });
     expect(res.statusCode).toBe(200);
     return searchDropdownSchema.parse(res.json());
   }
@@ -93,7 +98,9 @@ describe.runIf(url)("Search for Products and Supplies created before #100", () =
         {
           kind: "supply",
           total: 1,
-          results: [{ kind: "supply", id: PAPER, title: "Printer paper", company: null, state: null }],
+          results: [
+            { kind: "supply", id: PAPER, title: "Printer paper", company: null, state: null },
+          ],
         },
       ]);
     }

@@ -2,6 +2,7 @@ import {
   SEARCH_QUERY_MAX,
   SEARCH_QUERY_MIN,
   searchKindLabels,
+  searchStateLabels,
   type SearchResult,
 } from "@customcrm/shared";
 import { useQuery } from "@tanstack/react-query";
@@ -23,7 +24,12 @@ function isTyping(target: EventTarget | null): boolean {
  * Ctrl+K open it. It searches a moment after the User stops typing, from 2 characters, and shows
  * the best matches of each kind in a dropdown, moved through with the arrow keys.
  */
-export function HeaderSearch(): ReactElement {
+export function HeaderSearch({
+  isAdmin,
+}: {
+  /** Whether the signed-in User is an Admin, who opens a Product in Admin settings. */
+  isAdmin: boolean;
+}): ReactElement {
   const navigate = useNavigate();
   const listboxId = useId();
   const optionId = useId();
@@ -61,10 +67,19 @@ export function HeaderSearch(): ReactElement {
     setOpen(false);
     setSelected(undefined);
     input.current?.blur();
-    // Companies are the only kind yet: this stops compiling once there are others, which then
-    // need a `switch (result.kind)` with a place to open each.
-    result.kind satisfies "company";
-    void navigate({ to: "/companies/$companyId", params: { companyId: result.id } });
+    switch (result.kind) {
+      case "company":
+        void navigate({ to: "/companies/$companyId", params: { companyId: result.id } });
+        return;
+      case "product":
+        // An Admin keeps Products in the Catalogue; anyone else reads one on its own.
+        if (isAdmin) void navigate({ to: "/admin" });
+        else void navigate({ to: "/products/$productId", params: { productId: result.id } });
+        return;
+      case "supply":
+        void navigate({ to: "/supplies/$supplyId", params: { supplyId: result.id } });
+        return;
+    }
   }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
@@ -155,6 +170,9 @@ export function HeaderSearch(): ReactElement {
                         }}
                       >
                         {result.title}
+                        {result.state === null ? null : (
+                          <span className="search-state">{searchStateLabels[result.state]}</span>
+                        )}
                       </div>
                     );
                   })}

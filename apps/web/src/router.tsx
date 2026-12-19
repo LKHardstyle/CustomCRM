@@ -17,6 +17,7 @@ import { FollowUpsPage } from "./pages/FollowUpsPage.tsx";
 import { InteractionsPage } from "./pages/InteractionsPage.tsx";
 import { NoAccessPage } from "./pages/NoAccessPage.tsx";
 import { PipelinePage } from "./pages/PipelinePage.tsx";
+import { ProductPage } from "./pages/ProductPage.tsx";
 import { SignedOutPage } from "./pages/SignedOutPage.tsx";
 import { SignInFailedPage } from "./pages/SignInFailedPage.tsx";
 import { SupplyPage } from "./pages/SupplyPage.tsx";
@@ -168,6 +169,20 @@ const adminRoute = createRoute({
   component: AdminSettingsPage,
 });
 
+/** A Product, read-only: as a Member opens it from Search. Admins keep it in Admin settings. */
+const productRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "/products/$productId",
+  params: {
+    parse: (raw) => ({ productId: idSchema.parse(raw.productId) }),
+    stringify: (params) => ({ productId: params.productId }),
+  },
+  component: function ProductRouteComponent() {
+    const { productId } = productRoute.useParams();
+    return <ProductPage key={productId} productId={productId} />;
+  },
+});
+
 /** A Supply: what the Team buys of it from each Supplier, and its History. */
 const supplyRoute = createRoute({
   getParentRoute: () => signedInRoute,
@@ -225,6 +240,7 @@ const routeTree = rootRoute.addChildren([
     pipelineRoute,
     archivedRoute,
     adminRoute,
+    productRoute,
     supplyRoute,
   ]),
   devSignInRoute,
