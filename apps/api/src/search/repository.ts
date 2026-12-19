@@ -10,7 +10,7 @@ import {
   type SearchPage,
   type SearchResult,
 } from "@customcrm/shared";
-import { sql, type RawBuilder } from "kysely";
+import { sql, type Expression, type RawBuilder } from "kysely";
 import type { Actor } from "../auth/actor.ts";
 import { readerHasAdminPowersAt } from "../contacts/owners.ts";
 import type { Db } from "../db/database.ts";
@@ -87,6 +87,23 @@ export const matches = sql<boolean>`(
   )
   or ${phoneMatches}
 )`;
+
+/**
+ * Whether the record of this kind with this id matches the query as Search matches it, archived or
+ * not: for the other search boxes (#106), which keep their own filters, order and paging. A record
+ * without a row in the search table (a merged Supply) never matches.
+ */
+export function searchFinds(
+  kind: SearchKind,
+  q: string,
+  id: Expression<string>,
+): RawBuilder<boolean> {
+  return sql<boolean>`${id} in (
+    select s.record_id
+    from search_entries s cross join (${foldedQuery(q)}) as q
+    where s.kind = ${kind} and ${matches}
+  )`;
+}
 
 /**
  * A record's names: a record with several (a Supply) keeps them in its name text apart, joined by

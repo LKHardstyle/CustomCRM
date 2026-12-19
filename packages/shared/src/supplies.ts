@@ -112,7 +112,7 @@ export const supplyPageSchema = z.object({
 });
 export type SupplyPage = z.infer<typeof supplyPageSchema>;
 
-/** Supplies by primary name; `search` keeps those with any name containing it, in any case. */
+/** Supplies by primary name; `search` keeps those any of whose names it matches, as Search does. */
 export const supplyListQuerySchema = listQuerySchema;
 /** What a client sends (as query-string parameters). */
 export type SupplyListQuery = ListQuery;
