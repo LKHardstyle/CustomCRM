@@ -2,7 +2,7 @@
 
 **Search** finds records from one box in the app header, wherever the User is. The design is ADR 0008: one search table with a row per searchable record, holding its text already folded, kept current by triggers on the source tables. See `GLOSSARY.md` for the terms.
 
-Search finds **Companies**. Further kinds of record follow (#64).
+Search finds **Companies**. Further kinds of record follow (#64). It also offers **shortcuts** to a **Stage** or a **Relationship** (#103).
 
 ## Matching
 
@@ -31,18 +31,25 @@ Results come in tiers, best first:
 
 Within a tier, records come by name, ignoring case and accents.
 
+## Shortcuts
+
+- Typing the name of a **Stage** or a **Relationship** offers a shortcut with a count: "Stage: Proposal · 12 open Deals", "Relationship: Prospect · 40 Companies". Stages and Relationships are never results, only shortcuts.
+- A shortcut matches its displayed name the same way a record's name matches: every query word starts a word of it, or, from 4 letters, is close to one with a typo. So "prop" offers Proposal, and also Prospect as a typo match, after it. Stages follow their renames, additions and order at once: they aren't in the search table, their names are folded with the query. Relationships are matched by the name the app shows for them; once the UI has a language (#94), by the name in the User's.
+- A Stage's count is its open Deals at active Companies, as the pipeline counts them; a Stage with none still offers a shortcut, with 0. A Relationship's count is its active Companies, as the Companies list's filter finds them.
+- Shortcuts come best match first, by the same tiers as records; equally good ones list Stages, in the Stages' order, before Relationships, in the app's order.
+
 ## The dropdown
 
 - The header box opens with `/` (when the User isn't typing elsewhere) or Ctrl+K. It searches 250 ms after the User stops typing, from 2 characters.
-- The dropdown shows each kind with matches as a group: its best 3 results and "See all N". It says when nothing matches.
-- The arrow keys move through the results, Enter opens the selected one (a Company opens its page), and Esc closes the dropdown.
+- The dropdown shows the shortcuts first, above every group, then each kind with matches as a group: its best 3 results and "See all N". It says when nothing matches, neither a shortcut nor a record.
+- The arrow keys move through the shortcuts and results, Enter opens the selected one, and Esc closes the dropdown. A Company opens its page; a Stage shortcut opens the pipeline filtered to that Stage (`/pipeline?stage=`); a Relationship shortcut opens the Companies list filtered to that Relationship.
 
 ## API
 
 Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/search/routes.ts`. Searches are reads, so they write no History.
 
-| Method | Path          | Role   | Purpose                                                                                        |
-| ------ | ------------- | ------ | ---------------------------------------------------------------------------------------------- |
-| GET    | `/api/search` | Member | The dropdown for `q` (2–200 characters, trimmed): each kind with matches, its total and best 3 |
+| Method | Path          | Role   | Purpose                                                                                                              |
+| ------ | ------------- | ------ | -------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/search` | Member | The dropdown for `q` (2–200 characters, trimmed): its `shortcuts`, then each kind with matches, its total and best 3 |
 
 A `q` shorter than 2 or longer than 200 characters after trimming is `400`, at `/q`. A query with no letters or digits finds nothing.
