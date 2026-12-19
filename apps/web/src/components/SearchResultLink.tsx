@@ -1,7 +1,7 @@
 import { hasAdminPowersEverywhere, searchStateLabels, type SearchResult } from "@customcrm/shared";
 import { Link, linkOptions, useNavigate } from "@tanstack/react-router";
 import type { ReactElement } from "react";
-import { formatDueDate } from "../follow-ups.ts";
+import { formatDueDate, localDate } from "../follow-ups.ts";
 import { useSignedInUser } from "../signedInUser.ts";
 
 /**
@@ -12,6 +12,20 @@ export function searchResultTitle(result: SearchResult): string {
   return result.kind === "contract"
     ? `${result.title} from ${formatDueDate(result.startDate)}`
     : result.title;
+}
+
+/**
+ * How a result shows its state, null for one in use. A Contract is Ended once it has an end date,
+ * even one still to come (#101), so it says when, as the Company page does: "Ends 31 Jan 2027"
+ * while that day is after the viewer's today, "Ended 30 Jun 2026" from that day on.
+ */
+export function searchResultStateLabel(result: SearchResult, today: string): string | null {
+  if (result.state === null) return null;
+  if (result.kind === "contract" && result.state === "ended" && result.endDate !== null) {
+    const day = formatDueDate(result.endDate);
+    return result.endDate > today ? `Ends ${day}` : `Ended ${day}`;
+  }
+  return searchStateLabels[result.state];
 }
 
 /**
@@ -87,13 +101,12 @@ export function useOpenSearchResult(): (result: SearchResult) => void {
 /** A search result as a link to where it opens: its title, its Company and its state marker. */
 export function SearchResultLink({ result }: { result: SearchResult }): ReactElement {
   const isAdmin = useIsAdmin();
+  const state = searchResultStateLabel(result, localDate(new Date()));
   return (
     <Link {...resultLocation(result, isAdmin)} className="search-result">
       <span>{searchResultTitle(result)}</span>
       {result.company === null ? null : <span className="muted">{result.company.name}</span>}
-      {result.state === null ? null : (
-        <span className="badge">{searchStateLabels[result.state]}</span>
-      )}
+      {state === null ? null : <span className="badge">{state}</span>}
     </Link>
   );
 }

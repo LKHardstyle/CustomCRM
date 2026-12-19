@@ -117,6 +117,7 @@ describe.runIf(url)("Search for Deals and Contracts created before #101", () => 
         contractKind: "sales",
         term: "ongoing",
         startDate: "2026-01-01",
+        endDate: null,
       },
     ]);
     const fair = await search("trade");
@@ -134,6 +135,7 @@ describe.runIf(url)("Search for Deals and Contracts created before #101", () => 
             contractKind: "partnership",
             term: null,
             startDate: "2026-02-01",
+            endDate: "2026-06-01",
           },
         ],
       },

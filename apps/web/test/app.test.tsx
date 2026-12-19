@@ -6079,7 +6079,7 @@ describe("header search", () => {
         },
         {
           kind: "contract",
-          total: 1,
+          total: 3,
           results: [
             {
               kind: "contract",
@@ -6090,6 +6090,29 @@ describe("header search", () => {
               contractKind: "partnership",
               term: null,
               startDate: "2026-02-01",
+              endDate: "2026-06-30",
+            },
+            {
+              kind: "contract",
+              id: "88888888-8888-4888-8888-888888888884",
+              title: "Partnership Contract",
+              company: { id: COMPANY.id, name: "Acme GmbH" },
+              state: "ended",
+              contractKind: "partnership",
+              term: null,
+              startDate: "2026-03-01",
+              endDate: "2026-12-09",
+            },
+            {
+              kind: "contract",
+              id: "88888888-8888-4888-8888-888888888885",
+              title: "Partnership Contract",
+              company: { id: COMPANY.id, name: "Acme GmbH" },
+              state: "ended",
+              contractKind: "partnership",
+              term: null,
+              startDate: "2026-04-01",
+              endDate: "2027-01-31",
             },
           ],
         },
@@ -6097,6 +6120,9 @@ describe("header search", () => {
     };
 
     beforeEach(() => {
+      // The viewer's today is 9 Dec 2026.
+      vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-09T10:00:00"));
       mockApi({
         "GET /api/companies": () => Response.json({ items: [], total: 0 }),
         "GET /api/search": (url) => {
@@ -6146,13 +6172,19 @@ describe("header search", () => {
       expect(router.state.location.search).toEqual({ deal: RENEWAL });
     });
 
-    it("shows a Contract by its kind and start date, with its Company, an ended one marked Ended", async () => {
+    it("shows a Contract by its kind and start date, with its Company and when it ends or ended", async () => {
       renderAt("/");
       await typed("fair");
       const contracts = await screen.findByRole("group", { name: "Contracts" });
-      expect(within(contracts).getByRole("option").textContent).toBe(
-        "Partnership Contract from 1 Feb 2026 Acme GmbH Ended",
-      );
+      expect(
+        within(contracts)
+          .getAllByRole("option")
+          .map((option) => option.textContent),
+      ).toEqual([
+        "Partnership Contract from 1 Feb 2026 Acme GmbH Ended 30 Jun 2026",
+        "Partnership Contract from 1 Mar 2026 Acme GmbH Ended 9 Dec 2026",
+        "Partnership Contract from 1 Apr 2026 Acme GmbH Ends 31 Jan 2027",
+      ]);
     });
 
     it("opens a Contract on its Company's page with the Contract open", async () => {
@@ -6160,7 +6192,7 @@ describe("header search", () => {
       await typed("fair");
       await userEvent
         .setup()
-        .click(await screen.findByRole("option", { name: /^Partnership Contract/ }));
+        .click(await screen.findByRole("option", { name: /^Partnership Contract from 1 Feb/ }));
       expect(await screen.findByRole("heading", { name: "Acme GmbH" })).toBeDefined();
       expect(router.state.location.pathname).toBe(`/companies/${COMPANY.id}`);
       expect(router.state.location.search).toEqual({ contract: FAIR });
@@ -6168,8 +6200,14 @@ describe("header search", () => {
 
     it("links Deals and Contracts on the results page to their Company's page", async () => {
       renderAt("/search?q=fair&type=contract");
-      const contract = await screen.findByRole("link", { name: /^Partnership Contract/ });
-      expect(contract.textContent).toBe("Partnership Contract from 1 Feb 2026Acme GmbHEnded");
+      const contracts = await screen.findAllByRole("link", { name: /^Partnership Contract/ });
+      expect(contracts.map((link) => link.textContent)).toEqual([
+        "Partnership Contract from 1 Feb 2026Acme GmbHEnded 30 Jun 2026",
+        "Partnership Contract from 1 Mar 2026Acme GmbHEnded 9 Dec 2026",
+        "Partnership Contract from 1 Apr 2026Acme GmbHEnds 31 Jan 2027",
+      ]);
+      const [contract] = contracts;
+      if (contract === undefined) throw new Error("No Contract listed");
       expect(contract.getAttribute("href")).toBe(`/companies/${COMPANY.id}?contract=${FAIR}`);
       await userEvent.setup().click(screen.getByRole("tab", { name: /^Deals/ }));
       const deal = await screen.findByRole("link", { name: /^Licence renewal/ });

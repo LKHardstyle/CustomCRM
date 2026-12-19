@@ -10,10 +10,14 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 import { api } from "../api.ts";
-import { formatDueDate } from "../follow-ups.ts";
+import { formatDueDate, localDate } from "../follow-ups.ts";
 import { DIRECTION_LABELS, formatMoment, KIND_LABELS } from "../interactions.ts";
 import { useDebounced } from "../useDebounced.ts";
-import { searchResultTitle, useOpenSearchResult } from "./SearchResultLink.tsx";
+import {
+  searchResultStateLabel,
+  searchResultTitle,
+  useOpenSearchResult,
+} from "./SearchResultLink.tsx";
 
 /** Whether a key press lands in a field where the User is typing text. */
 function isTyping(target: EventTarget | null): boolean {
@@ -276,18 +280,20 @@ function ResultRow({ result }: { result: SearchResult }): ReactElement {
         </>
       );
     case "deal":
-    case "contract":
+    case "contract": {
+      const state = searchResultStateLabel(result, localDate(new Date()));
       return (
         <>
           {searchResultTitle(result)} <span className="muted">{result.company.name}</span>
-          {result.state === null ? null : (
+          {state === null ? null : (
             <>
               {" "}
-              <span className="muted">{searchStateLabels[result.state]}</span>
+              <span className="muted">{state}</span>
             </>
           )}
         </>
       );
+    }
     case "interaction": {
       const facts = [
         KIND_LABELS[result.interactionKind],
