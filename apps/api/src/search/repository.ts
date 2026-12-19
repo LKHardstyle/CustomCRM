@@ -94,6 +94,9 @@ export const matches = sql<boolean>`(
   or ${phoneMatches}
 )`;
 
+/** The kinds with lines, which also match the names of their lines' Products and Supplies. */
+const LINE_KINDS: readonly SearchKind[] = ["deal", "contract"];
+
 /**
  * The words of the Products and Supplies on a Deal's or a Contract's lines, every name of a Supply.
  * They are read from those Products' and Supplies' own rows of the search table when searching,
@@ -145,7 +148,7 @@ const everyWordMatchesRecord = sql<boolean>`not exists (
   select 1 from unnest(q.words) as word
   where not (
     ${wordMatches(sql`word`, sql`s.words`)}
-    or (s.kind in ('deal', 'contract') and ${wordStarts(sql`word`, lineWords)})
+    or (s.kind in (${sql.join(LINE_KINDS)}) and ${wordStarts(sql`word`, lineWords)})
   )
 )`;
 
@@ -159,6 +162,46 @@ const recordMatches = sql<boolean>`(
   (cardinality(q.words) > 0 and ${everyWordMatchesRecord})
   or ${phoneMatches}
 )`;
+
+/**
+ * The rows of the search table the query (`q`, in scope) matches, of `kind` if given, among those
+ * `where` keeps, each selecting `columns`. A union of the records the query's words match
+ * themselves, those a phone number matches (only read for a query that may be one), and the Deals
+ * and Contracts it matches only through a line. A branch that can't find a row of `kind` is left out.
+ */
+function matchingRows(
+  columns: RawBuilder<unknown>,
+  where: RawBuilder<boolean>,
+  kind: SearchKind | undefined,
+): RawBuilder<unknown> {
+  const branches = [
+    sql`
+      select ${columns}
+      from search_entries s cross join q
+      where ${where}
+        and cardinality(q.words) > 0
+        and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
+        and ${everyWordMatchesRecord}
+    `,
+  ];
+  if (kind === undefined || PHONE_KINDS.includes(kind)) {
+    branches.push(sql`
+      select ${columns}
+      from search_entries s cross join q
+      where q.phone <> '' and ${where} and ${phoneMatches}
+    `);
+  }
+  if (kind === undefined || LINE_KINDS.includes(kind)) {
+    branches.push(sql`
+      select ${columns}
+      from (${lineHits}) as h
+      join search_entries s on s.kind = h.kind and s.record_id = h.record_id
+      cross join q
+      where ${where} and ${everyWordMatchesRecord}
+    `);
+  }
+  return sql.join(branches, sql` union `);
+}
 
 /**
  * Whether the record of this kind with this id matches the query as Search matches it, archived or
@@ -248,35 +291,12 @@ function rankedMatches(db: Db, q: string, { kind, archivedFor }: Scope = {}): Ra
     -- values the indexes can be searched with.
     with q as not materialized (${foldedQuery(q)}),
     matched as (
-      -- Records the query's words match themselves: Postgres finds those its first word matches
-      -- from the search table's two GIN indexes before checking every word row by row.
-      select
-        s.kind, s.record_id, s.archived, s.finished, s.happened_at, s.due_on, s.name_text,
-        ${recordTier} as tier
-      from search_entries s cross join q
-      where ${shown}
-        and cardinality(q.words) > 0
-        and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
-        and ${everyWordMatchesRecord}
-        ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
-      union
-      -- Records a phone number matches: only read for a query that may be one.
-      select
-        s.kind, s.record_id, s.archived, s.finished, s.happened_at, s.due_on, s.name_text,
-        ${recordTier} as tier
-      from search_entries s cross join q
-      where q.phone <> '' and ${shown} and ${phoneMatches}
-        ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
-      union
-      -- Deals and Contracts it matches only through a line.
-      select
-        s.kind, s.record_id, s.archived, s.finished, s.happened_at, s.due_on, s.name_text,
-        ${recordTier} as tier
-      from (${lineHits}) as h
-      join search_entries s on s.kind = h.kind and s.record_id = h.record_id
-      cross join q
-      where ${shown} and ${everyWordMatchesRecord}
-        ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
+      ${matchingRows(
+        sql`s.kind, s.record_id, s.archived, s.finished, s.happened_at, s.due_on, s.name_text,
+          ${recordTier} as tier`,
+        kind === undefined ? shown : sql<boolean>`${shown} and s.kind = ${kind}`,
+        kind,
+      )}
     ),
     ranked as (
       select
