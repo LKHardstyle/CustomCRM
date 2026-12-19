@@ -19,7 +19,7 @@ Search finds **Companies** and **Users**. Further kinds of record follow (#64).
 
 - What a **User** matches on: their display name, by prefix and typo. Never their email.
 - A **Deactivated** User is found too, marked Deactivated. Being Deactivated, and becoming active again on signing in, are reflected in the next search; so is a new User's first sign-in and a changed display name.
-- An **archived** record is never found. Results are always current: creating, editing, archiving and restoring a record is reflected in the next search, because the database updates the search table in the same transaction.
+- An **archived** record is never found, unless "include archived" is ticked on the results page (see below). Results are always current: creating, editing, archiving and restoring a record is reflected in the next search, because the database updates the search table in the same transaction.
 
 ## Ranking
 
@@ -45,6 +45,14 @@ Within a tier, records in use come before Deactivated Users, then by name, ignor
 - `/search?q=…&type=…` shows one tab per kind with its count, and the chosen kind's matches ranked as in the dropdown, 50 at a time with "Show more". The query and the kind are in the URL, so a search can be bookmarked, shared and reloaded.
 - Each result shows its title, its Company where it has one, and its state marker (Done, Won, Lost, Ended, Retired, Deactivated or Archived), and opens where the dropdown opens it.
 
+### Include archived
+
+- Ticking **include archived** adds archived records to the chosen kind's tab and to every tab's count, for those who may see them by the Archived view's rule (see [contacts.md](contacts.md#what-owners-may-do)): an Admin sees all of them; a Member sees those of Companies they currently Own, a record counting under its Company (a Contact person under the Company they worked at). A Member who Owns none gets none. The toggle is offered to those who get the Archived view, and sits in the URL as `includeArchived=true`.
+- The rule is checked at query time against the current Owners, never stored in the search table, so gaining or losing Ownership changes the next search.
+- Archived results are marked Archived and come after every active one, ranked among themselves as active ones are.
+- An archived result opens the Archived view, where archived records are read and restored: on its kind's tab, with that tab's search box (where it has one) holding the result's title, as `/archived?kind=…&search=…`.
+- The dropdown never shows archived records.
+
 ## API
 
 Every route needs a signed-in User. The Role column is the lowest Role allowed; each route declares it next to its definition in `apps/api/src/search/routes.ts`. Searches are reads, so they write no History.
@@ -53,6 +61,6 @@ Every route needs a signed-in User. The Role column is the lowest Role allowed; 
 | ------ | ------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------- |
 | GET    | `/api/search` | Member | The dropdown for `q` (2–200 characters, trimmed): each kind with matches, its total and best 3; with `type`, the results page |
 
-Without `type`, the answer is `{groups}`: each kind with matches, in the fixed kind order, with its total and best 3. With `type`, it is `{items, total, kinds}`: that kind's matches in rank order, `limit` (1–100, default 50) from `offset`, their exact total, and every kind's total in the fixed kind order, a kind without matches at 0.
+Without `type`, the answer is `{groups}`: each kind with matches, in the fixed kind order, with its total and best 3. With `type`, it is `{items, total, kinds}`: that kind's matches in rank order, `limit` (1–100, default 50) from `offset`, their exact total, and every kind's total in the fixed kind order, a kind without matches at 0. With `includeArchived=true` as well, the archived matches the reader may see are added after the active ones, marked `archived`, and counted in `total` and `kinds`.
 
-A `q` shorter than 2 or longer than 200 characters after trimming is `400`, at `/q`; so is `limit` or `offset` without `type`, at `/limit` or `/offset`. A query with no letters or digits finds nothing.
+A `q` shorter than 2 or longer than 200 characters after trimming is `400`, at `/q`; so is `limit`, `offset` or `includeArchived` without `type`, at `/limit`, `/offset` or `/includeArchived`. A query with no letters or digits finds nothing.
