@@ -69,5 +69,60 @@ describe.runIf(url)("Search", () => {
       expect(await companiesFound("glo xyz")).toEqual([]);
       expect(await companiesFound("ini")).toEqual([]);
     });
+
+    it("ignores case and accents, and matches ü, ö, ä and ß with ue, oe, ae and ss", async () => {
+      await createCompany("Müller GmbH");
+      await createCompany("Straße Logistik");
+      await createCompany("Ångström Optics");
+      await createCompany("Bäcker Söhne");
+      for (const q of ["Muller", "Mueller", "Müller", "MÜLLER", "muel"]) {
+        expect(await companiesFound(q), q).toEqual(["Müller GmbH"]);
+      }
+      expect(await companiesFound("Strasse")).toEqual(["Straße Logistik"]);
+      expect(await companiesFound("straße")).toEqual(["Straße Logistik"]);
+      expect(await companiesFound("angstrom")).toEqual(["Ångström Optics"]);
+      expect(await companiesFound("Baecker Soehne")).toEqual(["Bäcker Söhne"]);
+    });
+
+    it("finds a Company by its legal name, city, VAT ID or website", async () => {
+      await createCompany("Initech", {
+        legalName: "Initrode Holding AG",
+        city: "Köln",
+        vatId: "DE 123 456 789",
+        website: "https://www.initech.de/",
+      });
+      for (const q of ["holding", "koeln", "Köln", "DE1234", "initech.de", "initech de"]) {
+        expect(await companiesFound(q), q).toEqual(["Initech"]);
+      }
+      expect(await companiesFound("https")).toEqual([]);
+      expect(await companiesFound("www")).toEqual([]);
+    });
+
+    it("finds a name with a typo in a query word of 4 or more letters", async () => {
+      await createCompany("Initech");
+      await createCompany("Definitive");
+      expect(await companiesFound("Initek")).toEqual(["Initech"]);
+      expect(await companiesFound("Ini")).toEqual(["Initech"]);
+      // "aab" is close to "aaab" (word similarity 0.8), but too short to match by typo.
+      await createCompany("Aaab Trading");
+      expect(await companiesFound("Aab")).toEqual([]);
+    });
+
+    it("never finds the legal name, city, VAT ID or website by typo", async () => {
+      await createCompany("Acme", {
+        legalName: "Initech Holding",
+        city: "Initech City",
+        vatId: "INITECH1",
+        website: "https://initech.example",
+      });
+      expect(await companiesFound("Initek")).toEqual([]);
+      expect(await companiesFound("Initech")).toEqual(["Acme"]);
+    });
+
+    it("requires every query word, whether it matches by prefix or by typo", async () => {
+      await createCompany("Initech Berlin");
+      expect(await companiesFound("Initek ber")).toEqual(["Initech Berlin"]);
+      expect(await companiesFound("Initek ham")).toEqual([]);
+    });
   });
 });
