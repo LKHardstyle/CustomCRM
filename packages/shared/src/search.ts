@@ -5,7 +5,7 @@ import { idSchema } from "./contacts.ts";
  * The kinds of record Search finds (#64, ADR 0008), in the fixed order the dropdown groups them.
  * A new kind is added here, in its place in that order.
  */
-export const SEARCH_KINDS = ["company", "contact_person"] as const;
+export const SEARCH_KINDS = ["company", "contact_person", "user"] as const;
 export const searchKindSchema = z.enum(SEARCH_KINDS);
 export type SearchKind = z.infer<typeof searchKindSchema>;
 
@@ -13,6 +13,7 @@ export type SearchKind = z.infer<typeof searchKindSchema>;
 export const searchKindLabels: Record<SearchKind, string> = {
   company: "Companies",
   contact_person: "Contact persons",
+  user: "Users",
 };
 
 /** How many results of each kind the dropdown shows. */
@@ -46,6 +47,17 @@ export const SEARCH_STATES = [
 export const searchStateSchema = z.enum(SEARCH_STATES);
 export type SearchState = z.infer<typeof searchStateSchema>;
 
+/** How a result shows its state. */
+export const searchStateLabels: Record<SearchState, string> = {
+  done: "Done",
+  won: "Won",
+  lost: "Lost",
+  ended: "Ended",
+  retired: "Retired",
+  deactivated: "Deactivated",
+  archived: "Archived",
+};
+
 /** The Company a result belongs to. */
 export const searchCompanySchema = z.object({ id: idSchema, name: z.string() });
 
@@ -71,10 +83,17 @@ export const contactPersonSearchResultSchema = z.object({
   company: searchCompanySchema,
 });
 
+/** A User: their display name, Deactivated or not. A User belongs to no Company. */
+export const userSearchResultSchema = z.object({
+  kind: z.literal("user"),
+  ...searchResultFields,
+});
+
 /** One result: each kind adds what its row in the UI needs. */
 export const searchResultSchema = z.discriminatedUnion("kind", [
   companySearchResultSchema,
   contactPersonSearchResultSchema,
+  userSearchResultSchema,
 ]);
 export type SearchResult = z.infer<typeof searchResultSchema>;
 

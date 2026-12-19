@@ -2,6 +2,7 @@ import {
   SEARCH_QUERY_MAX,
   SEARCH_QUERY_MIN,
   searchKindLabels,
+  searchStateLabels,
   type SearchResult,
 } from "@customcrm/shared";
 import { useQuery } from "@tanstack/react-query";
@@ -70,6 +71,9 @@ export function HeaderSearch(): ReactElement {
           to: "/contact-persons/$contactPersonId",
           params: { contactPersonId: result.id },
         });
+        return;
+      case "user":
+        void navigate({ to: "/interactions", search: { user: result.id } });
         return;
     }
   }
@@ -164,6 +168,12 @@ export function HeaderSearch(): ReactElement {
                         {result.title}
                         {result.company === null ? null : (
                           <span className="muted"> · {result.company.name}</span>
+                        )}
+                        {result.state === null ? null : (
+                          <>
+                            {" "}
+                            <span className="muted">{searchStateLabels[result.state]}</span>
+                          </>
                         )}
                       </div>
                     );

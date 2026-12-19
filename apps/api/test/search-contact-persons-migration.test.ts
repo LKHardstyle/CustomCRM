@@ -17,7 +17,7 @@ const INITECH = "11111111-1111-4111-8111-111111111111";
 const PETER = "33333333-3333-4333-8333-333333333333";
 const ARCHIVED = "44444444-4444-4444-8444-444444444444";
 
-/** Migration 0025 adds Contact persons to Search (#97): those created before it are found after it. */
+/** Migration 0026 adds Contact persons to Search (#97): those created before it are found after it. */
 describe.runIf(url)("Search for Contact persons created before #97", () => {
   let app: FastifyInstance;
   let db: Db;
@@ -26,10 +26,10 @@ describe.runIf(url)("Search for Contact persons created before #97", () => {
   beforeAll(async () => {
     ({ db, cleanup } = await createEmptySchema(url ?? ""));
 
-    // The database as it was before Contact persons were searchable: migrations up to 0024.
+    // The database as it was before Contact persons were searchable: migrations up to 0025.
     const before = await mkdtemp(join(tmpdir(), "migrations-"));
     for (const name of await readdir(MIGRATIONS_DIR)) {
-      if (name < "0025") await copyFile(join(MIGRATIONS_DIR, name), join(before, name));
+      if (name < "0026") await copyFile(join(MIGRATIONS_DIR, name), join(before, name));
     }
     await migrate(db, before);
     await rm(before, { recursive: true });
