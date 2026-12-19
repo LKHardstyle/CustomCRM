@@ -93,6 +93,19 @@ describe.runIf(url)("Every search box matches like Search", () => {
       });
       expect(await found("/companies", "muller xyz", companyName)).toEqual({ names: [], total: 0 });
     });
+
+    it("keeps its own order, total and paging, not Search's ranking", async () => {
+      // Search would rank "Initech" (the name is the query) first; the list stays alphabetical.
+      await createCompany("Initrode Initech");
+      await createCompany("Initech");
+      await createCompany("Initech Labs");
+      await createCompany("Globex", { city: "Initech City" });
+
+      expect(await found("/companies?limit=2&offset=1", "initech", companyName)).toEqual({
+        names: ["Initech", "Initech Labs"],
+        total: 4,
+      });
+    });
   });
 
   describe("a Company's Contact persons", () => {
