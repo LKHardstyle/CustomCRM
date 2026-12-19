@@ -67,12 +67,13 @@ Every list comes in pages (`limit` up to 100, `offset`), oldest due first, and s
 - **A Company's** and **a Contact person's** Follow-ups. A Contact person's include those planned before they moved, at the Company they were planned with.
 - **An Interaction's** Follow-ups: the ones planned after it.
 - **The navigation count** (`GET /api/follow-ups/count?today=YYYY-MM-DD`): the signed-in User's Follow-ups that aren't Done and are due on or before `today`, the browser's date.
-- There is no list of every User's Follow-ups, and no search.
+- There is no list of every User's Follow-ups. To find one by what it says, use [Search](search.md): it finds Follow-ups by words in their description, Done ones included.
 
 ## Web app
 
 - **My Follow-ups** lists the signed-in User's by default, with a choice of any User (Deactivated ones marked) and a toggle for Done ones. Overdue ones are highlighted by the browser's date. The navigation shows the count next to it.
 - The Company and Contact person pages have a **Follow-ups** tab, and each Interaction lists the Follow-ups planned after it, with **Plan follow-up** to plan one from it.
+- A Company's page with `?followUp=` (as a search result opens it) opens the Follow-ups tab with Done ones shown, loads further pages until that Follow-up is there, scrolls to it and highlights it.
 - After logging an Interaction, the User's Follow-ups at that Company that aren't Done are offered, each with **Mark done**. This is an offer only.
 - Those who may edit a Follow-up see **Edit** and **Mark done** (or **Undo**); everyone else sees it read-only.
 - Admins and the Company's Owners see **Archive** on a Follow-up. The Archived view lists archived Follow-ups, marked when they went along with their Company, each with its History and **Restore**.

@@ -2,7 +2,7 @@
 
 **Search** finds records from one box in the app header, wherever the User is. The design is ADR 0008: one search table with a row per searchable record, holding its text already folded, kept current by triggers on the source tables. See `GLOSSARY.md` for the terms.
 
-Search finds **Companies**. Further kinds of record follow (#64).
+Search finds **Companies** and **Follow-ups**. Further kinds of record follow (#64).
 
 ## Matching
 
@@ -17,6 +17,8 @@ Search finds **Companies**. Further kinds of record follow (#64).
   | Legal name, city, VAT ID                            | word prefix only |
   | Website, without its scheme, `www.` and final slash | word prefix only |
 
+- What a **Follow-up** matches on: its description, by word prefix only. It has no name, so it never matches by typo, and it is never found by its Company's name.
+
 - An **archived** record is never found. Results are always current: creating, editing, archiving and restoring a record is reflected in the next search, because the database updates the search table in the same transaction.
 
 ## Ranking
@@ -29,13 +31,14 @@ Results come in tiers, best first:
 4. the query matches another field;
 5. the query matches only with a typo.
 
-Within a tier, records come by name, ignoring case and accents.
+Within a tier, open records come before finished ones: a **Done** Follow-up comes after the open ones of the same tier, and is marked Done. Then Follow-ups come by due day, earliest first, and other records by name, ignoring case and accents. Marking a Follow-up Done or undoing that is reflected in the next search.
 
 ## The dropdown
 
 - The header box opens with `/` (when the User isn't typing elsewhere) or Ctrl+K. It searches 250 ms after the User stops typing, from 2 characters.
-- The dropdown shows each kind with matches as a group: its best 3 results and "See all N". It says when nothing matches.
-- The arrow keys move through the results, Enter opens the selected one (a Company opens its page), and Esc closes the dropdown.
+- The dropdown shows each kind with matches as a group, in a fixed order (Companies, then Follow-ups): its best 3 results and "See all N". It says when nothing matches.
+- A Follow-up result shows its description, its Company, its due day and whether it is Done.
+- The arrow keys move through the results, Enter opens the selected one (a Company opens its page; a Follow-up opens its Company's page with `?followUp=`, scrolled to it and highlighted, see [follow-ups.md](follow-ups.md#web-app)), and Esc closes the dropdown.
 
 ## API
 
