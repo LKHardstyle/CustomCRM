@@ -61,10 +61,17 @@ export function HeaderSearch(): ReactElement {
     setOpen(false);
     setSelected(undefined);
     input.current?.blur();
-    // Companies are the only kind yet: this stops compiling once there are others, which then
-    // need a `switch (result.kind)` with a place to open each.
-    result.kind satisfies "company";
-    void navigate({ to: "/companies/$companyId", params: { companyId: result.id } });
+    switch (result.kind) {
+      case "company":
+        void navigate({ to: "/companies/$companyId", params: { companyId: result.id } });
+        return;
+      case "contact_person":
+        void navigate({
+          to: "/contact-persons/$contactPersonId",
+          params: { contactPersonId: result.id },
+        });
+        return;
+    }
   }
 
   function onKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
@@ -155,6 +162,9 @@ export function HeaderSearch(): ReactElement {
                         }}
                       >
                         {result.title}
+                        {result.company === null ? null : (
+                          <span className="muted"> · {result.company.name}</span>
+                        )}
                       </div>
                     );
                   })}
