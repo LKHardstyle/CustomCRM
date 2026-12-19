@@ -43,23 +43,71 @@ function everyWordStarts(words: RawBuilder<unknown>): RawBuilder<boolean> {
   )`;
 }
 
-/** This query word starts a word of the record, or is close enough to a word of its name. */
-function wordMatches(word: RawBuilder<unknown>): RawBuilder<boolean> {
+/** This query word starts a word of these words (a `tsvector`). */
+function wordStarts(word: RawBuilder<unknown>, words: RawBuilder<unknown>): RawBuilder<boolean> {
+  return sql<boolean>`${words} @@ (quote_literal(${word}) || ':*')::tsquery`;
+}
+
+/** This query word starts one of these words, or is close enough to a word of the record's name. */
+function wordMatches(word: RawBuilder<unknown>, words: RawBuilder<unknown>): RawBuilder<boolean> {
   return sql<boolean>`(
-    s.words @@ (quote_literal(${word}) || ':*')::tsquery
+    ${wordStarts(word, words)}
     or (char_length(${word}) >= ${TYPO_MIN_LENGTH} and ${word} operator(public.<%) s.name_text)
   )`;
 }
 
 /**
- * Every query word matches. The first word is also checked on its own: the same condition, but one
- * Postgres answers from the search table's two GIN indexes before checking every word row by row.
+ * The words of the Products and Supplies on a Deal's or a Contract's lines (`l.words`), every name
+ * of a Supply: read from their own rows of the search table when searching, never stored on the
+ * Deal's or Contract's row (ADR 0008), so a renamed Product or a merged Supply is found by the
+ * names it has now. Null for other kinds, and for a Contract without lines.
  */
-const matches = sql<boolean>`cardinality(q.words) > 0
-  and ${wordMatches(sql`q.words[1]`)}
-  and not exists (
-    select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`)}
-  )`;
+const lineNames = sql`left join lateral (
+  select search_words(string_agg(i.name_text, ' ')) as words
+  from (
+    select 'product' as kind, dl.product_id as id
+    from deal_lines dl
+    where s.kind = 'deal' and dl.deal_id = s.record_id
+    union all
+    select
+      case when cl.product_id is null then 'supply' else 'product' end,
+      coalesce(cl.product_id, cl.supply_id)
+    from contract_lines cl
+    where s.kind = 'contract' and cl.contract_id = s.record_id
+  ) as line
+  join search_entries i on i.kind = line.kind and i.record_id = line.id
+) as l on true`;
+
+/** A record's words, with those of its lines' Products and Supplies. */
+const allWords = sql`(s.words || coalesce(l.words, ''::tsvector))`;
+
+/**
+ * The records the query's first word matches, found from the search table's two GIN indexes: those
+ * it matches themselves, and the Deals and Contracts with a line whose Product or Supply it starts
+ * a name of. Each is then checked against every word.
+ */
+const candidates = sql`
+  select s.kind, s.record_id
+  from search_entries s cross join q
+  where cardinality(q.words) > 0 and ${wordMatches(sql`q.words[1]`, sql`s.words`)}
+  union
+  select 'deal', dl.deal_id
+  from search_entries i cross join q
+  join deal_lines dl on dl.product_id = i.record_id
+  where i.kind = 'product' and ${wordStarts(sql`q.words[1]`, sql`i.words`)}
+  union
+  select 'contract', cl.contract_id
+  from search_entries i cross join q
+  join contract_lines cl on
+    (i.kind = 'product' and cl.product_id = i.record_id)
+    or (i.kind = 'supply' and cl.supply_id = i.record_id)
+  where i.kind in ('product', 'supply') and ${wordStarts(sql`q.words[1]`, sql`i.words`)}
+`;
+
+/** Every query word matches the record, or a Product or Supply on its lines. */
+const matches = sql<boolean>`not exists (
+  select 1 from unnest(q.words) as word where not ${wordMatches(sql`word`, allWords)}
+)`;
 
 /**
  * A record's names: a record with several (a Supply) keeps them in its name text apart, joined by
@@ -69,14 +117,14 @@ const names = sql`string_to_array(s.name_text, chr(31))`;
 
 /**
  * How well a match matches, best first: 1 a name of it is the query, 2 a name of it starts with
- * the query, 3 every query word starts a word of its names, 4 the other text matches too, 5 only
- * by typo.
+ * the query, 3 every query word starts a word of its names, 4 the other text or a line's Product
+ * or Supply matches too, 5 only by typo.
  */
 const tier = sql<number>`case
   when q.folded = any(${names}) then 1
   when exists (select 1 from unnest(${names}) as name where starts_with(name, q.folded)) then 2
   when ${everyWordStarts(sql`search_words(s.name_text)`)} then 3
-  when ${everyWordStarts(sql`s.words`)} then 4
+  when ${everyWordStarts(allWords)} then 4
   else 5
 end`;
 
@@ -93,9 +141,13 @@ interface Ranked {
 function rankedMatches(q: string, kind?: SearchKind): RawBuilder<unknown> {
   return sql`
     with q as (${foldedQuery(q)}),
+    candidates as (${candidates}),
     matched as (
       select s.kind, s.record_id, s.finished, s.name_text, ${tier} as tier
-      from search_entries s cross join q
+      from candidates c
+      join search_entries s on s.kind = c.kind and s.record_id = c.record_id
+      cross join q
+      ${lineNames}
       where not s.archived and ${matches}
         ${kind === undefined ? sql`` : sql`and s.kind = ${kind}`}
     ),

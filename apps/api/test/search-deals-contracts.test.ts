@@ -63,6 +63,21 @@ describe.runIf(url)("Search for Deals and Contracts", () => {
         expect(await found("deal", q), q).toEqual([asFound]);
       }
     });
+
+    it("are found by their Products' names, by word prefix only, below a Deal titled so", async () => {
+      const globex = await ownedCompany("Globex");
+      const licence = await product("Enterprise Licence", 100);
+      const support = await product("Support", 100);
+      await deal(globex.id, "Expansion", [support.id, licence.id]);
+      await deal(globex.id, "Licence renewal", [support.id]);
+      await deal(globex.id, "Consulting", [support.id]);
+      expect(await titles("deal", "licence")).toEqual(["Licence renewal", "Expansion"]);
+      expect(await titles("deal", "enterpr lic")).toEqual(["Expansion"]);
+      // Words of the title and of a Product's name together.
+      expect(await titles("deal", "expansion licence")).toEqual(["Expansion"]);
+      // A Product's name never matches by typo.
+      expect(await titles("deal", "Enterprize")).toEqual([]);
+    });
   });
 
   void titles;
