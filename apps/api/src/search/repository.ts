@@ -153,17 +153,6 @@ const everyWordMatchesRecord = sql<boolean>`not exists (
 )`;
 
 /**
- * A row of the search table matches: every query word matches it (through its lines too, for a Deal
- * or a Contract), or the query is a phone number that does. The same condition as Search's ranked
- * query, which splits it into a union only so that Postgres can use the indexes. Parenthesised
- * whole, as callers add conditions with `and`.
- */
-const recordMatches = sql<boolean>`(
-  (cardinality(q.words) > 0 and ${everyWordMatchesRecord})
-  or ${phoneMatches}
-)`;
-
-/**
  * The rows of the search table the query (`q`, in scope) matches, of `kind` if given, among those
  * `where` keeps, each selecting `columns`. A union of the records the query's words match
  * themselves, those a phone number matches (only read for a query that may be one), and the Deals
@@ -206,17 +195,18 @@ function matchingRows(
 /**
  * Whether the record of this kind with this id matches the query as Search matches it, archived or
  * not: for the other search boxes (#106), which keep their own filters, order and paging. A record
- * without a row in the search table (a merged Supply) never matches.
+ * without a row in the search table (a merged Supply) never matches. The rows come from the same
+ * union as Search's, so the query's first word is looked up in the search table's indexes rather
+ * than every row of the kind being checked word by word.
  */
 export function searchFinds(
   kind: SearchKind,
-  q: string,
+  query: string,
   id: Expression<string>,
 ): RawBuilder<boolean> {
   return sql<boolean>`${id} in (
-    select s.record_id
-    from search_entries s cross join (${foldedQuery(q)}) as q
-    where s.kind = ${kind} and ${recordMatches}
+    with q as not materialized (${foldedQuery(query)})
+    ${matchingRows(sql`s.record_id`, sql<boolean>`s.kind = ${kind}`, kind)}
   )`;
 }
 
