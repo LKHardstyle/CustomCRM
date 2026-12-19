@@ -866,14 +866,8 @@ export async function listArchivedCompanies(
     .where("c.archived_at", "is not", null)
     .where((eb) => readerHasAdminPowersAt(db, reader, eb.ref("c.id")));
   if (options.search !== undefined && options.search !== "") {
-    const pattern = likePattern(options.search);
-    query = query.where((eb) =>
-      eb.or([
-        eb("c.name", "ilike", pattern),
-        eb("c.legal_name", "ilike", pattern),
-        eb("c.city", "ilike", pattern),
-      ]),
-    );
+    const search = options.search;
+    query = query.where((eb) => searchFinds("company", search, eb.ref("c.id")));
   }
 
   const [rows, count] = await Promise.all([
@@ -926,17 +920,8 @@ export async function listArchivedContactPersons(
     .where("cp.archived_at", "is not", null)
     .where((eb) => readerHasAdminPowersAt(db, reader, eb.ref("cp.company_id")));
   if (options.search !== undefined && options.search !== "") {
-    const pattern = likePattern(options.search);
-    query = query.where((eb) =>
-      eb.or([
-        eb("cp.first_name", "ilike", pattern),
-        eb("cp.last_name", "ilike", pattern),
-        eb(sql<string>`cp.first_name || ' ' || cp.last_name`, "ilike", pattern),
-        eb("cp.email", "ilike", pattern),
-        eb("cp.job_title", "ilike", pattern),
-        eb("c.name", "ilike", pattern),
-      ]),
-    );
+    const search = options.search;
+    query = query.where((eb) => searchFinds("contact-person", search, eb.ref("cp.id")));
   }
 
   const [rows, count] = await Promise.all([

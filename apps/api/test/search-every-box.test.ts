@@ -143,4 +143,50 @@ describe.runIf(url)("Every search box matches like Search", () => {
       expect(await found(path, "olt", personName)).toEqual({ names: [], total: 0 });
     });
   });
+
+  describe("the Archived view", () => {
+    async function archive(path: string): Promise<void> {
+      const res = await call("POST", `${path}/archive`, { version: 1 });
+      expect(res.statusCode).toBe(204);
+    }
+
+    it("finds archived Companies and Contact persons like Search, and only archived ones", async () => {
+      const muller = await createCompany("Müller Bau");
+      const initech = await createCompany("Initech");
+      await createCompany("Muller Active");
+      await createCompany("Definitive Software").then((c) => archive(`/companies/${c.id}`));
+      const person = await call("POST", `/companies/${initech.id}/contact-persons`, {
+        firstName: "Jürgen",
+        lastName: "Gibbons",
+        phone: "+49 30 1234",
+      });
+      expect(person.statusCode).toBe(201);
+      await archive(`/contact-persons/${person.json<ContactPerson>().id}`);
+      await archive(`/companies/${muller.id}`);
+      await archive(`/companies/${initech.id}`);
+
+      expect(await found("/archived/companies", "Muller", companyName)).toEqual({
+        names: ["Müller Bau"],
+        total: 1,
+      });
+      expect(await found("/archived/companies", "Initek", companyName)).toEqual({
+        names: ["Initech"],
+        total: 1,
+      });
+      expect(await found("/archived/companies", "ini", companyName)).toEqual({
+        names: ["Initech"],
+        total: 1,
+      });
+
+      const personName = (item: Record<string, unknown>): unknown => item["lastName"];
+      expect(await found("/archived/contact-persons", "gibons jurgen", personName)).toEqual({
+        names: ["Gibbons"],
+        total: 1,
+      });
+      expect(await found("/archived/contact-persons", "4930", personName)).toEqual({
+        names: ["Gibbons"],
+        total: 1,
+      });
+    });
+  });
 });
