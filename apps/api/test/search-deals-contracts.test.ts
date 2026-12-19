@@ -20,7 +20,7 @@ const url = testDatabaseUrl();
  */
 describe.runIf(url)("Search for Deals and Contracts", () => {
   const t = interactionsBed(url ?? "");
-  const { product, opened } = dealHelpers(t);
+  const { product, editProduct, opened, lost } = dealHelpers(t);
   const { ownedCompany } = contractHelpers(t);
 
   async function search(q: string): Promise<SearchDropdown> {
@@ -36,6 +36,11 @@ describe.runIf(url)("Search for Deals and Contracts", () => {
   }
   const titles = async (kind: SearchKind, q: string): Promise<string[]> =>
     (await found(kind, q)).map((result) => result.title);
+
+  async function ok(path: string, body: object, status = 200): Promise<void> {
+    const res = await t.call("POST", path, body);
+    expect(res.statusCode, res.body).toBe(status);
+  }
 
   /** Opens a Deal at the Company selling these Products, one each. */
   async function deal(companyId: string, title: string, productIds: string[]): Promise<Deal> {
@@ -77,6 +82,51 @@ describe.runIf(url)("Search for Deals and Contracts", () => {
       expect(await titles("deal", "expansion licence")).toEqual(["Expansion"]);
       // A Product's name never matches by typo.
       expect(await titles("deal", "Enterprize")).toEqual([]);
+    });
+
+    it("are marked Won or Lost, after open ones of the same tier, as soon as decided", async () => {
+      const globex = await ownedCompany("Globex");
+      const support = await product("Support", 100);
+      const won = await deal(globex.id, "Licence A", [support.id]);
+      const lostOne = await deal(globex.id, "Licence B", [support.id]);
+      await deal(globex.id, "Licence C", [support.id]);
+      await deal(globex.id, "Licence", [support.id]);
+      await ok(`/deals/${won.id}/win`, { version: 1, term: "ongoing" });
+      await lost(lostOne.id, { version: 1 });
+      const results = await found("deal", "licence");
+      expect(results.map((r) => [r.title, r.state])).toEqual([
+        // An exact title still comes first: finished ranks within a tier only.
+        ["Licence", null],
+        ["Licence C", null],
+        ["Licence A", "won"],
+      ]);
+      const { groups } = await search("licence");
+      expect(groups.find((g) => g.kind === "deal")?.total).toBe(4);
+    });
+
+    it("are no longer found once archived, alone or with their Company, and again once restored", async () => {
+      const globex = await ownedCompany("Globex");
+      const support = await product("Support", 100);
+      const alone = await deal(globex.id, "Licence alone", [support.id]);
+      await deal(globex.id, "Licence along", [support.id]);
+      await ok(`/deals/${alone.id}/archive`, { version: 1 }, 204);
+      expect(await titles("deal", "licence")).toEqual(["Licence along"]);
+      await ok(`/deals/${alone.id}/restore`, { version: 2 });
+      expect(await titles("deal", "licence")).toEqual(["Licence alone", "Licence along"]);
+
+      await ok(`/companies/${globex.id}/archive`, { version: 1 }, 204);
+      expect(await titles("deal", "licence")).toEqual([]);
+      await ok(`/companies/${globex.id}/restore`, { version: 2 });
+      expect(await titles("deal", "licence")).toEqual(["Licence alone", "Licence along"]);
+    });
+
+    it("are found by their Products' new names, once renamed", async () => {
+      const globex = await ownedCompany("Globex");
+      const licence = await product("Licence", 100);
+      await deal(globex.id, "Expansion", [licence.id]);
+      await editProduct(licence.id, { version: licence.version, name: "Subscription" });
+      expect(await titles("deal", "licence")).toEqual([]);
+      expect(await titles("deal", "subscr")).toEqual(["Expansion"]);
     });
   });
 
