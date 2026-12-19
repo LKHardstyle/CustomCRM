@@ -7,9 +7,14 @@ import { useSignedInUser } from "../signedInUser.ts";
  * Where each kind of search result opens (docs/domain/search.md): a Company, a Contact person
  * and a Supply their pages, a Follow-up or an Interaction its Company's page scrolled to it and
  * highlighted, a User their Interactions list. A Product opens the Catalogue in Admin settings for
- * an Admin, who keeps Products there, and its read-only page for anyone else.
+ * an Admin, who keeps Products there, and its read-only page for anyone else. An archived result of
+ * any kind opens in the Archived view, as archived records do: on its kind's tab, found there by
+ * its title.
  */
 function resultLocation(result: SearchResult, isAdmin: boolean) {
+  if (result.state === "archived") {
+    return linkOptions({ to: "/archived", search: { kind: result.kind, search: result.title } });
+  }
   switch (result.kind) {
     case "company":
       return linkOptions({ to: "/companies/$companyId", params: { companyId: result.id } });
